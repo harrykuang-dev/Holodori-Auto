@@ -56,10 +56,14 @@ The builder verifies the component format, Python ABI, architecture, dependency 
 python -m unittest discover -s tests -v
 python tools/check_models_runtime.py --report work/source-model-runtime.json
 python tools/smoke_test.py --report work/source-ui.json
+python main.py --check-raft-search-only --report work/source-raft-search.json
 python tools/verify_bundle.py dist/Holodori-Auto/Holodori-Auto.exe --report work/packaged-contents.json
 python tools/check_models_runtime.py --executable dist/Holodori-Auto/Holodori-Auto.exe --report work/packaged-model-runtime.json
 python tools/smoke_test.py --executable dist/Holodori-Auto/Holodori-Auto.exe --report work/packaged-ui.json
+.\dist\Holodori-Auto\Holodori-Auto.exe --check-raft-search-only --report work/packaged-raft-search.json
 ```
+
+The Raft Chess check verifies a forced win and the longest survival in a forced loss using fixed 4×4 positions. It runs offline without capturing or clicking the game.
 
 The UI checks cover all five features with temporary preferences and without game input. GitHub Actions retries a native Tk event-loop watchdog timeout in a fresh process. Assertions and exhausted retries fail the workflow. Run the GPU preflights on supported hardware. For example, `python main.py --check-jump-model-only --backend directml --report work/jump-directml.json` uses synthetic pixels without opening the game.
 
@@ -71,4 +75,4 @@ Holodori-Auto 的五個功能都在 `components/` 維護，共用 `main.py` 入�
 
 標準版提供 DirectML。NVIDIA 使用者可另外安裝 TensorRT 元件到執行檔旁的 `accelerators/tensorrt/`。跳繩需要相容的硬體 GPU。料理可回退至 CPU。兩個功能共用加速元件，各自保留模型和快取。料理模型由 `tools/fetch_models.py` 下載並按大小、SHA-256 與 manifest 核對。
 
-請用上方命令執行單元測試、模型預檢與五個功能的原始碼及可攜版介面檢查。測試會使用暫存設定，介面檢查不操作遊戲。來源提交與開發流程收錄於[來源紀錄](SOURCE-ORIGINS.json)及[維護文件](UPDATING.md)。
+請用上方命令執行單元測試、模型預檢與五個功能的原始碼及可攜版介面檢查。測試會使用暫存設定，介面檢查不操作遊戲。`--check-raft-search-only` 使用固定的 4×4 盤面離線驗證強制勝法與必敗時能撐最久的走法。來源提交與開發流程收錄於[來源紀錄](SOURCE-ORIGINS.json)及[維護文件](UPDATING.md)。

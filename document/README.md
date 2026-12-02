@@ -8,6 +8,6 @@
 | Fishing / 釣魚 | [Recognition, assets and offline diagnostics](fishing/DEVELOPMENT.md) |
 | Jump Rope / 跳繩 | [Capture, timing, model runtime and diagnostics](jump-rope/DEVELOPMENT.md) |
 | Cooking / 料理 | [Development and diagnostics](cooking/DEVELOPMENT.md) · [Inference runtime](cooking/INFERENCE.md) · [Models](cooking/MODELS.md) |
-| Raft Chess / 浮台棋 | [Screen recognition, board tracking and validation](raft-chess.md) |
+| Raft Chess / 浮台棋 | [Screen recognition, recovery, and 4×4 search](raft-chess.md) |
 
 Use `python main.py` from the repository root to run Holodori-Auto. The feature references link to original documentation for historical commands, datasets and releases. The shared build, tests and release layout are described in the program architecture.
