@@ -469,6 +469,45 @@ class PukaTrackingTests(unittest.TestCase):
         self.assertEqual(clicks, [vision.point(1), vision.point(5, selected=True),
                                  vision.point(5), vision.point(2, selected=True)])
 
+    def test_post_click_unmatched_board_rereads_even_with_matching_reserves(self):
+        solver = import_module('solver')
+        prior = solver.Position((1, 4, 0, 0, 0, 0, 4, -3, 0, 2, -1, 0), (3,))
+        actual = solver.Position((*prior.board[:8], -2, *prior.board[9:]), prior.blue)
+        submitted = solver.Move(-solver.DOLPHIN, 5)
+        reply = actual.next(submitted).next(solver.Move(8, 5))
+        next_move = solver.Move(0, 4)
+        game = SimpleNamespace(seconds=0., clicks=[])
+        clock = SimpleNamespace(monotonic=lambda: game.seconds,
+                                sleep=lambda seconds: setattr(game, 'seconds', game.seconds + seconds))
+        game.click = lambda x, y: game.clicks.append((x, y))
+
+        def capture():
+            if len(game.clicks) == 2:
+                return 'result_ok'
+            return 'opponent turn' if game.seconds < 2. else 'board'
+
+        def observe(_frame, *, rows, timestamp):
+            self.assertEqual(rows, prior.rows)
+            self.assertGreaterEqual(timestamp, 6.)
+            return vision.PositionSample(timestamp, tuple(piece or None for piece in reply.board),
+                                         tuple(piece == 0 for piece in reply.board), reply.blue, reply.orange)
+
+        game.capture = capture
+        notify = Mock()
+        with (patch.object(pilot, 'time', clock),
+              patch.object(pilot, 'classify_screen', side_effect=lambda scene: scene),
+              patch.object(pilot, 'is_ready', side_effect=lambda scene: scene == 'board'),
+              patch.object(pilot, 'hand_inventory', return_value=(reply.blue, reply.orange)),
+              patch.object(vision, 'observe_board', return_value=[(piece,) for piece in reply.board]),
+              patch.object(pilot, 'observe_position', side_effect=observe),
+              patch.object(pilot, 'select_move'),
+              patch.object(pilot, 'choose', side_effect=[submitted, next_move]) as choose):
+            self.assertEqual(pilot.play_match(game, None, prior, notify), 'result_ok')
+
+        self.assertEqual([invocation.args[0] for invocation in choose.call_args_list], [prior, reply])
+        self.assertEqual(game.clicks, [vision.point(5, selected=True), vision.point(4, selected=True)])
+        notify.assert_called_once_with('waiting_board')
+
     def test_recovery_counts_separated_votes_and_requires_clear_empty_rafts(self):
         solver = import_module('solver')
         board = (1, 4, 0, 0, 0, 0, 4, -3, -2, 2, -1, 0)
