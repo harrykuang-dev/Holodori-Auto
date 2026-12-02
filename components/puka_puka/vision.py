@@ -68,7 +68,11 @@ class VisionError(ValueError):
     pass
 
 
-class ReserveMismatch(VisionError):
+class ReplyTrackingMismatch(VisionError):
+    pass
+
+
+class ReserveMismatch(ReplyTrackingMismatch):
     pass
 
 
@@ -355,7 +359,7 @@ def match_position(frame, candidates, *, previous, hands):
     fewest_hidden = min((hidden for hidden, _ in ranked), default=0)
     matching = [candidate for hidden, candidate in ranked if hidden == fewest_hidden]
     if len(matching) != 1:
-        raise VisionError("暫時無法從棋帽確認唯一的合法局面")
+        raise ReplyTrackingMismatch("暫時無法從棋帽確認唯一的合法局面")
     confirmed = matching[0]
     changes = [i for i, (before, piece) in enumerate(zip(previous.board, confirmed.board)) if before != piece]
     if changes and all(len(observations[i]) > 1 for i in changes):

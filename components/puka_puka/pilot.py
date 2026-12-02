@@ -6,7 +6,7 @@ from functools import partial
 
 from solver import BLUE, KING, NAMES, Position, moves, recommend, square, terminal
 from stages import CHALLENGE_ENTRIES, CLICK, MENU_STATES, REFILL_STATES, RESULT_STATES, classify_screen
-from vision import (ReserveMismatch, VisionError, hand_inventory, hand_read, highlighted, is_ready,
+from vision import (ReplyTrackingMismatch, VisionError, hand_inventory, hand_read, highlighted, is_ready,
                     match_position, observe_position, point, read_position, selected_layout_visible,
                     selected_piece, source_arrow)
 
@@ -303,7 +303,7 @@ def play_match(game, frame, pos, notify):
                     if scene != "board":
                         raise
                     now = time.monotonic()
-                    if mismatch_since is None and isinstance(error, ReserveMismatch):
+                    if mismatch_since is None and isinstance(error, ReplyTrackingMismatch):
                         mismatch_since = now
                     if mismatch_since is None or now - mismatch_since < 4:
                         raise
