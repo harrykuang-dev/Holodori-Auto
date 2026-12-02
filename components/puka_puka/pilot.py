@@ -176,10 +176,20 @@ def wait_menu(game, allowed, seconds=30, *, stable_for=0):
 
 def prepare(game, notify, *, auto_refill=False):
     entries = {"hub", "stage_start"} | CHALLENGE_ENTRIES
-    allowed = {"tutorial", "board", "team_auto", "team_start", "result_ok", *entries} | POST_MATCH_OVERLAYS
+    allowed = ({"tutorial", "board", "team_auto", "team_start"}
+               | entries | POST_MATCH_OVERLAYS | RESULT_STATES)
     retry_entry = None
     refilled = False
     notify("waiting_entry")
+
+    def read_board_or_result(frame):
+        scene = classify_screen(frame)
+        if scene == "board":
+            return read_position(frame)
+        if scene in RESULT_STATES:
+            return scene
+        return None
+
     while True:
         state = wait_menu(game, allowed | REFILL_STATES, 50, stable_for=.55)
         if state in REFILL_STATES or state == "challenge_low_energy":
@@ -192,23 +202,30 @@ def prepare(game, notify, *, auto_refill=False):
                 retry_entry = "challenge_continue"
                 allowed.discard(state)
                 game.click(*CLICK[retry_entry])
-                state = wait_menu(game, REFILL_STATES | {retry_entry, "board"}, stable_for=.55)
+                state = wait_menu(game, REFILL_STATES | RESULT_STATES | {retry_entry, "board"}, stable_for=.55)
         if state in REFILL_STATES:
             try:
-                wait_menu(game, {"refill"}, 4, stable_for=.45)
+                state = wait_menu(game, {"refill"} | RESULT_STATES, 4, stable_for=.45)
             except StopPlay as error:
                 raise StopPlay('無法確認一瓶道具的補充選項。') from error
+            if state in RESULT_STATES:
+                return state
             notify("refilling")
             game.click(*CLICK["refill"])
             refilled = True
             if retry_entry:
                 allowed.add(retry_entry)
             state = wait_menu(game, allowed, stable_for=.55)
+        if state in RESULT_STATES:
+            return state
         if state == "board":
-            return wait_for(game, read_position, 8, stable_for=.4)
+            frame, ready = wait_for(game, read_board_or_result, 8, stable_for=.4)
+            if isinstance(ready, str) and ready in RESULT_STATES:
+                return ready
+            return frame, ready
         game.click(*CLICK[state])
         allowed.remove(state)
-        if state in ("stage_start", "challenge_continue", "tutorial", "team_auto", "team_start"):
+        if state in ("stage_start", "challenge_continue", "team_auto", "team_start"):
             allowed -= entries
         if state == 'team_start':
             allowed.discard('team_auto')
@@ -320,7 +337,11 @@ def play_match(game, frame, pos, notify):
 
 def run(game, rounds, notify, *, auto_refill=False):
     for number in range(1, rounds + 1):
-        frame, pos = prepare(game, notify, auto_refill=auto_refill)
-        result = play_match(game, frame, pos, notify)
-        settle(game, result, notify)
+        entry = prepare(game, notify, auto_refill=auto_refill)
+        if isinstance(entry, str):
+            result = entry
+        else:
+            frame, pos = entry
+            result = play_match(game, frame, pos, notify)
         notify("completed", number, rounds)
+        settle(game, result, notify)

@@ -60,6 +60,9 @@ class PukaScreenTests(unittest.TestCase):
     def test_event_next_uses_shared_settlement_controls(self):
         self.frame[29:72, 46:106] = 245
         self.frame[805:854, 1280:1525] = (235, 174, 53)
+        self.assertIsNone(stages.classify_screen(self.frame))
+        self.frame[788:792, 1265:1480] = 245
+        self.frame[868:875, 1265:1480] = 245
         self.assertEqual(stages.classify_screen(self.frame), 'result')
 
         self.frame[41:100, 1515:1595] = 245
@@ -81,6 +84,8 @@ class PukaScreenTests(unittest.TestCase):
     def test_result_confirmation_uses_the_checkmark_with_a_reward_card(self):
         self.frame[29:72, 46:106] = 245
         self.frame[805:854, 1280:1525] = (235, 174, 53)
+        self.frame[788:792, 1265:1480] = 245
+        self.frame[868:875, 1265:1480] = 245
         self.frame[395:425, 1060:1495] = 245
         self.frame[440:550, 1430:1495] = 245
         self.assertEqual(stages.classify_screen(self.frame), 'result')
@@ -190,11 +195,58 @@ class PukaEntryTests(unittest.TestCase):
         self.assertEqual(game.click.call_args_list, [call(*stages.CLICK[state])
             for state in ('event_next', 'reward', 'stage_start')])
 
-    def test_start_from_a_pending_result_confirmation(self):
-        game = self.game('result_ok', 'challenge_continue', 'board')
+    def test_start_on_tutorial_can_still_enter_a_stage(self):
+        game = self.game('tutorial', 'stage_start', 'board')
         self.assertEqual(pilot.prepare(game, Mock()), ('board', 'ready position'))
-        self.assertEqual(game.click.call_args_list, [call(*stages.CLICK[state])
-            for state in ('result_ok', 'challenge_continue')])
+        self.assertEqual(game.click.call_args_list,
+                         [call(*stages.CLICK['tutorial']), call(*stages.CLICK['stage_start'])])
+
+    def test_start_can_resume_any_result_page(self):
+        for result in sorted(stages.RESULT_STATES):
+            with self.subTest(result=result):
+                game = self.game(result, 'challenge_continue')
+                notify = Mock()
+                events = Mock()
+                events.attach_mock(notify, 'notify')
+                events.attach_mock(game.click, 'click')
+
+                pilot.run(game, 1, notify)
+
+                self.assertEqual(game.click.call_args_list, [call(*stages.CLICK[result])])
+                self.assertLess(events.mock_calls.index(call.notify('completed', 1, 1)),
+                                events.mock_calls.index(call.click(*stages.CLICK[result])))
+                self.assertEqual(notify.call_args_list.count(call('completed', 1, 1)), 1)
+
+    def test_results_count_once_even_with_multiple_settlement_pages(self):
+        game = self.game('board', 'result_details', 'result_ok', 'event_next', 'reward',
+                         'challenge_continue', 'board', 'challenge_continue')
+        notify = Mock()
+        events = Mock()
+        events.attach_mock(notify, 'notify')
+        events.attach_mock(game.click, 'click')
+        results = iter(('result', 'result_ok'))
+
+        def finish_round(*_):
+            game.scene = next(results)
+            return game.scene
+
+        with patch.object(pilot, 'play_match', side_effect=finish_round) as play:
+            pilot.run(game, 2, notify)
+
+        self.assertEqual(play.call_count, 2)
+        self.assertEqual([event for event in notify.call_args_list if event.args[0] == 'completed'],
+                         [call('completed', 1, 2), call('completed', 2, 2)])
+        self.assertLess(events.mock_calls.index(call.notify('completed', 1, 2)),
+                        events.mock_calls.index(call.click(*stages.CLICK['result'])))
+        self.assertEqual(game.click.call_args_list.count(call(*stages.CLICK['challenge_continue'])), 1)
+
+    def test_stopping_during_settlement_keeps_the_completed_round(self):
+        game = self.game('result')
+        game.click.side_effect = InterruptedError
+        notify = Mock()
+        with self.assertRaises(InterruptedError):
+            pilot.run(game, 1, notify)
+        notify.assert_any_call('completed', 1, 1)
 
     def test_waits_for_the_game_to_center_the_next_stage(self):
         frames = iter(('level_menu', 'stage_start', 'level_menu', *('stage_start',) * 5))
@@ -318,7 +370,7 @@ class PukaSettlementTests(unittest.TestCase):
                 self.assertEqual(len(waits), 1)
                 prepare.assert_called_once_with(game, notify, auto_refill=True)
                 game.click.assert_called_once_with(*stages.CLICK['event_next'])
-                notify.assert_called_with('completed', 1, 1)
+                self.assertEqual(notify.call_args_list, [call('completed', 1, 1), call('waiting_result')])
 
 
 class PukaTrackingTests(unittest.TestCase):

@@ -170,14 +170,21 @@ def result_confirmation(frame):
     return False
 
 
+def result_button_outline(frame):
+    for top, bottom in ((779, 807), (850, 883)):
+        light = frame[top:bottom, 1265:1480].min(axis=2) > 211
+        if np.count_nonzero(light.mean(axis=1) > .65) < 2:
+            return False
+    return True
+
+
 def result_screen(frame):
     if not hammer(frame) or not blue_button(frame[805:854, 1280:1525], .60):
         return None
     if result_confirmation(frame):
         return "result_ok"
     if not white(frame[297:639, 793:1502], .83):
-        # Both victory and defeat can initially land on the stadium splash.
-        return 'result'
+        return 'result' if result_button_outline(frame) else None
     b, g, r = bgr(frame[520:592, 834:1168])
     colorful = (np.maximum(np.maximum(b, g), r)-np.minimum(np.minimum(b, g), r) > 65)
     return 'win_details' if colorful.mean() > .18 else 'result_details'
