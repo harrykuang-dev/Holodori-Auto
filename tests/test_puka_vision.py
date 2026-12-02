@@ -322,6 +322,86 @@ class PukaSettlementTests(unittest.TestCase):
 
 
 class PukaTrackingTests(unittest.TestCase):
+    def test_post_click_reserve_mismatch_rereads_and_continues_the_match(self):
+        solver = import_module('solver')
+        board = (0, 1, 0, 0, 0, 0, 0, -4, 0, 0, -4, -1)
+        prior = solver.Position(board, (2,), (2, 3))
+        actual = solver.Position(board, (2, 3), (2, 3))
+        submitted = solver.Move(1, 5)
+        after = actual.next(submitted)
+        reply = after.next(solver.Move(-solver.DOLPHIN, 3))
+        next_move = solver.Move(5, 2)
+        game = SimpleNamespace(seconds=0., submitted_at=None, selection=False, finished=False)
+        clock = SimpleNamespace(monotonic=lambda: game.seconds,
+                                sleep=lambda seconds: setattr(game, 'seconds', game.seconds + seconds))
+
+        def capture():
+            if game.finished:
+                return 'result_ok'
+            if game.selection:
+                return 'selected'
+            if game.submitted_at is None:
+                return 'initial'
+            elapsed = game.seconds - game.submitted_at
+            if elapsed < 2.:
+                return 'opponent turn'
+            if elapsed < 8.:
+                return 'old board'
+            if elapsed < 10.:
+                return 'after our move'
+            return 'opponent reply'
+
+        positions = {'initial': prior, 'old board': actual, 'after our move': after, 'opponent reply': reply}
+        clicks = []
+        sample_times = []
+
+        def scene(frame):
+            if frame in positions:
+                return 'board'
+            return 'result_ok' if frame == 'result_ok' else None
+
+        def hands(frame):
+            pos = positions[frame]
+            return pos.blue, pos.orange
+
+        def observe(frame, *, rows, timestamp):
+            self.assertEqual(rows, actual.rows)
+            sample_times.append(timestamp - game.submitted_at)
+            pos = positions[frame]
+            return vision.PositionSample(timestamp, tuple(piece or None for piece in pos.board),
+                                         tuple(piece == 0 for piece in pos.board), pos.blue, pos.orange)
+
+        def click(x, y):
+            clicks.append((x, y))
+            if game.selection:
+                game.selection = False
+                if game.submitted_at is None:
+                    game.submitted_at = game.seconds
+                else:
+                    game.finished = True
+            else:
+                if game.submitted_at is not None:
+                    self.assertEqual(capture(), 'opponent reply')
+                game.selection = True
+
+        game.capture = capture
+        game.click = click
+        with (patch.object(pilot, 'time', clock),
+              patch.object(pilot, 'is_ready', side_effect=positions.__contains__),
+              patch.object(pilot, 'classify_screen', side_effect=scene),
+              patch.object(pilot, 'read_position', side_effect=lambda frame, **_: positions[frame]),
+              patch.object(pilot, 'hand_inventory', side_effect=hands),
+              patch.object(pilot, 'selection_ready', side_effect=lambda frame, *_: frame == 'selected'),
+              patch.object(pilot, 'observe_position', side_effect=observe),
+              patch.object(pilot, 'choose', side_effect=[submitted, next_move]) as choose):
+            self.assertEqual(pilot.play_match(game, 'initial', prior, Mock()), 'result_ok')
+
+        self.assertGreaterEqual(sample_times[0], 6.)
+        self.assertLess(sample_times[0], 6.3)
+        self.assertEqual([invocation.args[0] for invocation in choose.call_args_list], [prior, reply])
+        self.assertEqual(clicks, [vision.point(1), vision.point(5, selected=True),
+                                 vision.point(5), vision.point(2, selected=True)])
+
     def test_recovery_counts_separated_votes_and_requires_clear_empty_rafts(self):
         solver = import_module('solver')
         board = (1, 4, 0, 0, 0, 0, 4, -3, -2, 2, -1, 0)
