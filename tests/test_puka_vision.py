@@ -322,6 +322,46 @@ class PukaSettlementTests(unittest.TestCase):
 
 
 class PukaTrackingTests(unittest.TestCase):
+    def test_failed_preclick_check_rereads_the_same_turn_and_chooses_again(self):
+        solver = import_module('solver')
+        real = solver.Position((1, 4, 0, 0, 0, 0, 4, -3, -2, 2, -1, 0), (3,))
+        missed = solver.Position((*real.board[:8], 0, *real.board[9:]), real.blue)
+        correct_move = solver.Move(0, 4)
+        game = SimpleNamespace(scene='board', seconds=0.)
+        clock = SimpleNamespace(monotonic=lambda: game.seconds,
+                                sleep=lambda seconds: setattr(game, 'seconds', game.seconds + seconds))
+        game.capture = lambda: game.scene
+        clicks = []
+
+        def click(x, y):
+            clicks.append((x, y))
+            game.scene = 'selected' if len(clicks) == 1 else 'result_ok'
+
+        def observe(_frame, *, rows, timestamp):
+            self.assertEqual(rows, 3)
+            self.assertGreaterEqual(timestamp, 4.)
+            pieces = tuple(piece or None for piece in real.board)
+            if round(timestamp / .14) % 2:
+                pieces = (*pieces[:8], None, *pieces[9:])
+            return vision.PositionSample(timestamp, pieces, tuple(piece == 0 for piece in real.board),
+                                         real.blue, real.orange)
+
+        def choose(pos, *_):
+            return solver.Move(-solver.DOLPHIN, 5) if pos == missed else correct_move
+
+        game.click = click
+        with (patch.object(pilot, 'time', clock),
+              patch.object(pilot, 'read_position', return_value=real),
+              patch.object(pilot, 'observe_position', side_effect=observe, create=True) as recovered,
+              patch.object(pilot, 'is_ready', side_effect=lambda frame: frame == 'board'),
+              patch.object(pilot, 'classify_screen', side_effect=lambda frame: frame),
+              patch.object(pilot, 'selection_ready', side_effect=lambda frame, *_: frame == 'selected'),
+              patch.object(pilot, 'choose', side_effect=choose) as selected):
+            self.assertEqual(pilot.play_match(game, 'board', missed, Mock()), 'result_ok')
+        self.assertGreaterEqual(recovered.call_count, 8)
+        self.assertEqual([call.args[0] for call in selected.call_args_list], [missed, real])
+        self.assertEqual(clicks, [vision.point(0), vision.point(4, selected=True)])
+
     def test_selection_rechecks_a_transient_board_mismatch_before_clicking(self):
         solver = import_module('solver')
         move = solver.Move(2, 5)
@@ -396,6 +436,7 @@ class PukaTrackingTests(unittest.TestCase):
         game.click = click
         with (patch.object(pilot, 'time', clock),
               patch.object(pilot, 'read_position', side_effect=read_position),
+              patch.object(pilot, 'observe_position', create=True) as recovered,
               patch.object(pilot, 'next_player_position', return_value=expected),
               patch.object(pilot, 'classify_screen', return_value='board'),
               patch.object(pilot, 'selection_ready', side_effect=lambda frame, *_: frame == 'selection'),
@@ -403,3 +444,4 @@ class PukaTrackingTests(unittest.TestCase):
               patch.object(pilot, 'choose', side_effect=[deploy, next_move])):
             with self.assertRaises(NextSelection):
                 pilot.play_match(game, 'initial', prior, Mock())
+        recovered.assert_not_called()
