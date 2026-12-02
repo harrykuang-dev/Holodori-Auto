@@ -362,6 +362,8 @@ class PukaTrackingTests(unittest.TestCase):
 
         def hands(frame):
             pos = positions[frame]
+            if frame == 'old board' and round((game.seconds - game.submitted_at) / .14) % 2:
+                return prior.blue, pos.orange
             return pos.blue, pos.orange
 
         def observe(frame, *, rows, timestamp):
@@ -391,6 +393,8 @@ class PukaTrackingTests(unittest.TestCase):
               patch.object(pilot, 'classify_screen', side_effect=scene),
               patch.object(pilot, 'read_position', side_effect=lambda frame, **_: positions[frame]),
               patch.object(pilot, 'hand_inventory', side_effect=hands),
+              patch.object(vision, 'observe_board',
+                           side_effect=lambda frame, **_: [(piece,) for piece in positions[frame].board]),
               patch.object(pilot, 'selection_ready', side_effect=lambda frame, *_: frame == 'selected'),
               patch.object(pilot, 'observe_position', side_effect=observe),
               patch.object(pilot, 'choose', side_effect=[submitted, next_move]) as choose):

@@ -68,6 +68,10 @@ class VisionError(ValueError):
     pass
 
 
+class ReserveMismatch(VisionError):
+    pass
+
+
 def quads(left):
     for i in range(0, len(left), 2):
         a, b = left[i:i+2]
@@ -331,7 +335,7 @@ def read_board(frame, *, rows=None):
 def match_position(frame, candidates, *, previous, hands):
     candidates = {pos for pos in candidates if (pos.blue, pos.orange) == hands}
     if not candidates:
-        raise VisionError("預期狀態為空")
+        raise ReserveMismatch("預期狀態為空")
     observations = tuple(observe_board(frame, tracking=True, rows=previous.rows))
 
     def hidden_count(pos):

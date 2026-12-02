@@ -6,9 +6,9 @@ from functools import partial
 
 from solver import BLUE, KING, NAMES, Position, moves, recommend, square, terminal
 from stages import CHALLENGE_ENTRIES, CLICK, MENU_STATES, REFILL_STATES, RESULT_STATES, classify_screen
-from vision import (VisionError, hand_inventory, hand_read, highlighted, is_ready, match_position,
-                    observe_position, point, read_position, selected_layout_visible, selected_piece,
-                    source_arrow)
+from vision import (ReserveMismatch, VisionError, hand_inventory, hand_read, highlighted, is_ready,
+                    match_position, observe_position, point, read_position, selected_layout_visible,
+                    selected_piece, source_arrow)
 
 
 POST_MATCH_OVERLAYS = {"reward", "event_next"}
@@ -262,28 +262,54 @@ def play_match(game, frame, pos, notify):
         game.click(*point(move.target, selected=True, rows=pos.rows))
         after = pos.next(move)
         history.extend((pos, after))
+        mismatch_since = None
+        reply_window = None
 
         def read_reply(new_frame, previous=pos, submitted=move):
             return next_player_position(new_frame, previous, submitted)
 
         def read_next(new_frame):
+            nonlocal mismatch_since, reply_window
             scene = classify_screen(new_frame)
+            if scene != "board":
+                mismatch_since = reply_window = None
             if scene in endings:
                 return scene
             # Do not accept the old board or end-of-turn animation as the opponent's response.
             if after.turn not in after.board:
                 return None
-            return read_reply(new_frame)
+            if reply_window is None:
+                try:
+                    return read_reply(new_frame)
+                except VisionError as error:
+                    if scene != "board":
+                        raise
+                    now = time.monotonic()
+                    if mismatch_since is None and isinstance(error, ReserveMismatch):
+                        mismatch_since = now
+                    if mismatch_since is None or now - mismatch_since < 4:
+                        raise
+                    reply_window = BoardWindow(pos.rows)
+                    notify("waiting_board")
+            recovered = reply_window(new_frame)
+            if recovered.board in (pos.board, after.board):
+                reply_window.confirmed = None
+                raise VisionError("等待對方完成落子")
+            return recovered
 
         # The result splash can flash before the stage's tutorial overlay opens.
         frame, reply = wait_for(game, read_next, 32, stable_for=.7)
         if isinstance(reply, str):
             return reply
         pos = reply
-        read_current = read_reply
-        changes = [f"{square(i)}={NAMES[abs(p)] or '空'}" for i, p in enumerate(pos.board)
-                   if p != after.board[i]]
-        notify("reply", move.label(), "，".join(changes))
+        if reply_window is None:
+            read_current = read_reply
+            changes = [f"{square(i)}={NAMES[abs(p)] or '空'}" for i, p in enumerate(pos.board)
+                       if p != after.board[i]]
+            notify("reply", move.label(), "，".join(changes))
+        else:
+            history.clear()
+            read_current = BoardWindow(pos.rows, confirmed=pos)
         if history.count(pos) >= 2:
             try:
                 return wait_menu(game, endings, 2.5, stable_for=.55)
