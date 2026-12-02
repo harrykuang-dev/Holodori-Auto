@@ -135,7 +135,8 @@ def select_move(game, pos, move, read_current):
 
 
 def choose(pos, history, notify):
-    result, depth, choices, _ = recommend(pos, history, seconds=4, online=True)
+    seconds = 15.0 if pos.rows == 4 else 4.0
+    result, depth, choices, _ = recommend(pos, history, seconds=seconds, online=True)
     move = choices[0]
     notify("move", move.label(), result, depth)
     return move

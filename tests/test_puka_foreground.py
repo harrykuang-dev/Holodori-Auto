@@ -5,7 +5,7 @@ from queue import SimpleQueue
 import sys
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 
 COMPONENT = Path(__file__).resolve().parents[1] / 'components' / 'puka_puka'
@@ -44,10 +44,23 @@ class ForegroundTests(unittest.TestCase):
     def test_windows_refusal_does_not_start_play(self):
         app = SimpleNamespace(messages=SimpleQueue(), stop_event=Mock())
         with patch.object(ui, 'GameWindow', side_effect=OSError('foreground refused')), \
+             patch.object(ui, 'warmup_native_search'), \
              patch.object(ui, 'run') as run:
             ui.PukaPukaApp.play(app, 1, auto_refill=False)
         run.assert_not_called()
         self.assertEqual(app.messages.get_nowait(), ('error', 'foreground refused'))
+
+    def test_search_is_warmed_before_activating_the_game(self):
+        app = SimpleNamespace(messages=SimpleQueue(), stop_event=Mock())
+        events = Mock()
+        with (patch.object(ui, 'warmup_native_search', events.warmup),
+              patch.object(ui, 'GameWindow', events.window),
+              patch.object(ui, 'run', events.run)):
+            ui.PukaPukaApp.play(app, 1, auto_refill=False)
+
+        self.assertEqual(events.mock_calls[:2], [call.warmup(), call.window(app.stop_event.is_set)])
+        self.assertEqual(app.messages.get_nowait(), ('playing',))
+        self.assertEqual(app.messages.get_nowait(), ('finished',))
 
     def test_shortcut_dispatches_only_the_current_generation(self):
         for generation, should_start in [(1, False), (2, True)]:

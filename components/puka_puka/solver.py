@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from functools import cache, lru_cache
 from http.client import HTTPException
 import json
+from threading import Lock
 import time
 from urllib.parse import urlencode
 from urllib.request import urlopen
@@ -23,6 +24,26 @@ TABLEBASE_ROWS = 3
 MATE = 100_000
 MATERIAL = (0, 0, 190, 230, 100, 340)
 KING_ADVANCE = (0, 12, 55, 230)
+NATIVE_SEARCH_SOURCE = "原生搜尋"
+
+_native_search = None
+_native_lock = Lock()
+
+
+def warmup_native_search() -> bool:
+    """Compile the optional 4×4 engine before a timed recommendation."""
+    global _native_search
+    with _native_lock:
+        if _native_search is None:
+            try:
+                from native_search import search, warmup
+
+                warmup()
+            except Exception:
+                _native_search = False
+            else:
+                _native_search = search
+        return bool(_native_search)
 
 
 def square(index):
@@ -116,9 +137,9 @@ def ordering(pos, move):
             bool(target), piece == TURTLE and move.source >= 0 and move.target % 4 == goal(pos.turn))
 
 
-def solve(pos, history=(), seconds=2.0, max_depth=12):
+def solve(pos, history=(), seconds=2.0, max_depth=12, *, deadline=None):
     """Return (result, plies, tied moves). None means the search couldn't prove it."""
-    stop_at = time.monotonic() + seconds
+    stop_at = time.monotonic() + seconds if deadline is None else deadline
     counts = Counter(history)
     visits = 0
 
@@ -194,9 +215,11 @@ def evaluate(pos):
     return score * pos.turn
 
 
-def search_moves(pos, history, seconds, max_depth=16):
+def search_moves(pos, history, seconds, max_depth=16, *, deadline=None):
     """Rank legal moves with completed iterations of alpha-beta search."""
-    deadline = time.monotonic() + seconds
+    shared_deadline = deadline is not None
+    if deadline is None:
+        deadline = time.monotonic() + seconds
     counts = Counter(history)
     counts[pos] += 1
     nodes = 0
@@ -260,6 +283,8 @@ def search_moves(pos, history, seconds, max_depth=16):
                 score = -visit(children[move], limit - 1, 1, -MATE, -alpha + 1)
                 scores[move] = score
                 alpha = max(alpha, score)
+            if shared_deadline and time.monotonic() >= deadline:
+                break
             depth, ranked = limit, scores
     except TimeoutError:
         pass
@@ -317,9 +342,39 @@ def probe(pos):
     return {m: data[child] for m, child in legal.items()}
 
 
+def _recommend_challenge(pos, history, seconds, started):
+    deadline = started + seconds
+    history = tuple(history)
+    search = _native_search
+    if search and time.monotonic() < deadline:
+        try:
+            outcome, depth, choices = search(pos, history, deadline=deadline)
+        except ValueError:
+            pass
+        else:
+            if choices or outcome in (-1, 1):
+                return outcome, depth, choices, NATIVE_SEARCH_SOURCE
+
+    proof_deadline = started + min(.5, seconds / 4)
+    if time.monotonic() < proof_deadline:
+        outcome, depth, proven = solve(pos, history, deadline=proof_deadline)
+        if proven or outcome in (-1, 1):
+            return outcome, depth, proven, "本地证明"
+    outcome = terminal(pos)
+    if outcome is not None:
+        return outcome, 0, [], "本地证明"
+    if time.monotonic() >= deadline:
+        first = next(moves(pos), None)
+        return None, 0, [first] if first is not None else [], "本地估算"
+    outcome, depth, choices = search_moves(pos, history, seconds, deadline=deadline)
+    return outcome, depth, choices, "本地估算" if outcome is None else "本地证明"
+
+
 def recommend(pos, history=(), seconds=2.0, online=False):
-    proof_budget = min(.5, seconds / 4)
     started = time.monotonic()
+    if pos.rows == 4:
+        return _recommend_challenge(pos, history, seconds, started)
+    proof_budget = min(.5, seconds / 4)
     outcome, depth, proven = solve(pos, history, proof_budget)
     remaining = max(0., seconds - (time.monotonic() - started))
     if proven or terminal(pos) is not None:

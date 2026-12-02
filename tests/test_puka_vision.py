@@ -374,6 +374,17 @@ class PukaSettlementTests(unittest.TestCase):
 
 
 class PukaTrackingTests(unittest.TestCase):
+    def test_four_row_search_has_a_15_second_budget(self):
+        solver = import_module('solver')
+        board = (0, 1, 0, 0, 0, 2, 0, -1, 0, 0, 0, -4)
+        move = solver.Move(1, 2)
+        for position, budget in ((solver.Position(board), 4.),
+                                 (solver.Position(board + (0,) * 4), 15.)):
+            with (self.subTest(rows=position.rows),
+                  patch.object(pilot, 'recommend', return_value=(1, 1, [move], 'proof')) as search):
+                self.assertEqual(pilot.choose(position, [], Mock()), move)
+                search.assert_called_once_with(position, [], seconds=budget, online=True)
+
     def test_post_click_reserve_mismatch_rereads_and_continues_the_match(self):
         solver = import_module('solver')
         board = (0, 1, 0, 0, 0, 0, 0, -4, 0, 0, -4, -1)

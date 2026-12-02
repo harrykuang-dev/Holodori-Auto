@@ -10,6 +10,7 @@ from holodori.global_hotkey import GlobalHotkey
 from holodori.modules import BY_ID
 from holodori.settings import parse_stop_hotkey
 from pilot import run
+from solver import warmup_native_search
 from win_window import GameWindow, key
 
 
@@ -320,6 +321,7 @@ class PukaPukaApp:
             self.messages.put((kind, *args))
 
         try:
+            warmup_native_search()
             game = GameWindow(self.stop_event.is_set)
             notify('playing')
             run(game, target, notify, auto_refill=auto_refill)

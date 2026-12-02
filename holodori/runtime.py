@@ -385,6 +385,36 @@ def check_jump_model():
         raise SystemExit(1)
 
 
+def check_raft_search():
+    """Run the packaged Raft Chess solver without capturing or clicking the game."""
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--check-raft-search-only', action='store_true')
+    parser.add_argument('--report', type=Path, required=True)
+    args = parser.parse_args()
+    report = args.report.resolve()
+    try:
+        activate_source('puka_puka')
+        from solver import NATIVE_SEARCH_SOURCE, Move, Position, recommend, warmup_native_search
+
+        if not warmup_native_search():
+            raise RuntimeError('The native Raft Chess solver could not start')
+        won = Position((0, 0, 0, 0, 0, 1, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0))
+        lost = Position((0, 1, 4, 0, 0, 2, 0, 0, -3, 0, 0, -2, 0, -1, 0, -4), (), (3,))
+        win, defeat = [recommend(pos, seconds=15) for pos in (won, lost)]
+        if win != (1, 1, [Move(5, 6)], NATIVE_SEARCH_SOURCE):
+            raise ValueError(f'Unexpected result for the forced win: {win!r}')
+        if defeat[:2] != (-1, 3) or not defeat[2] or defeat[3] != NATIVE_SEARCH_SOURCE:
+            raise ValueError(f'Unexpected result for the forced loss: {defeat!r}')
+        result = dict(passed=True, backend=win[3], winning_plies=win[1], longest_loss_plies=defeat[1])
+    except Exception:
+        result = dict(passed=False, error=traceback.format_exc())
+    result['game_inputs_sent'] = 0
+    report.parent.mkdir(parents=True, exist_ok=True)
+    write_json(report, result)
+    if not result['passed']:
+        raise SystemExit(1)
+
+
 def defer_hotkey_start(upstream):
     """Keep constructor defaults unregistered until shared settings are applied."""
     original = upstream.GlobalHotkey

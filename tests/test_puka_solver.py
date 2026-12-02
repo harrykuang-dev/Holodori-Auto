@@ -1,6 +1,7 @@
 """Check Raft Chess move selection when a proof is unavailable."""
 
 from importlib import import_module
+from itertools import chain, repeat
 from pathlib import Path
 import sys
 import unittest
@@ -90,3 +91,32 @@ class RaftSolverTests(unittest.TestCase):
         self.assertTrue(set(choices) <= set(solver.moves(position)))
         with self.assertRaises(ValueError):
             solver.table_code(position)
+
+
+class NativeRaftSolverTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        with patch.object(sys, "path", [str(COMPONENT), *sys.path]):
+            if not solver.warmup_native_search():
+                raise AssertionError("The native 4x4 solver could not start")
+
+    def test_native_search_returns_a_proven_win(self):
+        position = solver.Position((0, 0, 0, 0, 0, 1, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0))
+        result = solver.recommend(position, seconds=15)
+        self.assertEqual(result, (1, 1, [solver.Move(5, 6)], solver.NATIVE_SEARCH_SOURCE))
+
+    def test_native_search_only_offers_the_longest_forced_losses(self):
+        position = solver.Position((0, 1, 4, 0, 0, 2, 0, 0, -3, 0, 0, -2, 0, -1, 0, -4), (), (3,))
+        outcome, distance, choices, source = solver.recommend(position, seconds=15)
+        self.assertEqual((outcome, distance, source), (-1, 3, solver.NATIVE_SEARCH_SOURCE))
+        self.assertEqual(set(choices), {solver.Move(src, dest) for src, dest in
+                                       ((1, 0), (2, 3), (5, 0), (5, 8), (5, 10))})
+
+    def test_native_timeout_keeps_the_last_complete_layer(self):
+        native = import_module("native_search")
+        position = solver.Position((1, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, -2, 0, 0, -1, -4),
+                                   (3, 4), (3,))
+        expected = solver.search_moves(position, (), 0, max_depth=1)
+        with patch.object(native.time, "monotonic", side_effect=chain((0., 0., 0.), repeat(16.))):
+            result = native.search(position, (), deadline=15)
+        self.assertEqual(result, expected)

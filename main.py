@@ -13,6 +13,9 @@ def main():
     elif '--check-jump-model-only' in sys.argv:
         from holodori.runtime import check_jump_model
         check_jump_model()
+    elif '--check-raft-search-only' in sys.argv:
+        from holodori.runtime import check_raft_search
+        check_raft_search()
     elif '--worker' in sys.argv:
         from holodori.runtime import cooking_worker
         cooking_worker()
