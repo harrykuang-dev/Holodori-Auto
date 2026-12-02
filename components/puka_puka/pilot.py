@@ -1,12 +1,14 @@
 """Read a solo match, choose moves, and verify each click against the next frame."""
 
 import time
+from collections import deque
 from functools import partial
 
-from solver import BLUE, NAMES, moves, recommend, square, terminal
+from solver import BLUE, KING, NAMES, Position, moves, recommend, square, terminal
 from stages import CHALLENGE_ENTRIES, CLICK, MENU_STATES, REFILL_STATES, RESULT_STATES, classify_screen
 from vision import (VisionError, hand_inventory, hand_read, highlighted, is_ready, match_position,
-                    point, read_position, selected_layout_visible, selected_piece, source_arrow)
+                    observe_position, point, read_position, selected_layout_visible, selected_piece,
+                    source_arrow)
 
 
 POST_MATCH_OVERLAYS = {"reward", "event_next"}
@@ -14,6 +16,66 @@ POST_MATCH_OVERLAYS = {"reward", "event_next"}
 
 class StopPlay(RuntimeError):
     pass
+
+
+class PreClickCheckFailed(StopPlay):
+    pass
+
+
+class BoardWindow:
+    def __init__(self, rows, confirmed=None):
+        self.rows = rows
+        self.samples = deque(maxlen=8)
+        self.confirmed = confirmed
+
+    @staticmethod
+    def agreed(votes):
+        for value, times in votes.items():
+            if (len(times) >= 3 and times[-1] - times[0] >= .35
+                    and all(len(other_times) < 2 for other, other_times in votes.items() if other != value)):
+                return value
+        return None
+
+    def square(self, index):
+        if all(sample.empty[index] for sample in self.samples):
+            return 0
+        votes = {}
+        for sample in self.samples:
+            piece = sample.pieces[index]
+            if piece is not None:
+                votes.setdefault(piece, []).append(sample.timestamp)
+        agreed = self.agreed(votes)
+        if agreed is not None:
+            return agreed
+        if self.confirmed:
+            known = self.confirmed.board[index]
+            if known and all(len(times) < 2 for piece, times in votes.items() if piece != known):
+                return known
+        return None
+
+    def __call__(self, frame):
+        try:
+            if not is_ready(frame):
+                raise VisionError("等待我方回合")
+            sample = observe_position(frame, rows=self.rows, timestamp=time.monotonic())
+        except VisionError:
+            self.samples.clear()
+            self.confirmed = None
+            raise
+        self.samples.append(sample)
+        if len(self.samples) < self.samples.maxlen:
+            raise VisionError("正在重新讀取棋盤")
+        board = tuple(self.square(index) for index in range(self.rows * 4))
+        if None in board or board.count(KING) != 1 or board.count(-KING) != 1:
+            raise VisionError("尚未確認重新讀取的棋盤")
+        hands = {}
+        for sample in self.samples:
+            hands.setdefault((sample.blue, sample.orange), []).append(sample.timestamp)
+        agreed_hands = self.agreed(hands)
+        if agreed_hands is None:
+            raise VisionError("尚未確認候補棋子")
+        self.confirmed = Position(board, *agreed_hands)
+        return self.confirmed
 
 
 def next_player_position(frame, pos, move):
@@ -55,9 +117,14 @@ def select_move(game, pos, move, read_current):
             raise VisionError("求解期间棋盘已变化")
         return pos
 
-    for _ in range(2):
+    for attempt in range(2):
         # Retry a source click only after confirming the same unselected board.
-        frame, _ = wait_for(game, unchanged, 4, stable_for=.3)
+        try:
+            frame, _ = wait_for(game, unchanged, 4, stable_for=.3)
+        except StopPlay as error:
+            if attempt == 0:
+                raise PreClickCheckFailed(str(error)) from error
+            raise
         game.click(*source_point(frame, pos, move))
         deadline = time.monotonic() + 4
         while time.monotonic() < deadline:
@@ -170,7 +237,28 @@ def play_match(game, frame, pos, notify):
         if terminal(pos) is not None or not any(moves(pos)):
             return wait_menu(game, endings, 32, stable_for=.7)
         move = choose(pos, history, notify)
-        select_move(game, pos, move, read_current)
+        try:
+            select_move(game, pos, move, read_current)
+        except PreClickCheckFailed:
+            notify("waiting_board")
+            recovery = BoardWindow(pos.rows)
+
+            def read_recovery(new_frame):
+                scene = classify_screen(new_frame)
+                if scene in endings:
+                    return scene
+                return recovery(new_frame)
+
+            frame, recovered = wait_for(game, read_recovery, 8)
+            if isinstance(recovered, str):
+                return recovered
+            if recovered != pos:
+                history.clear()
+            pos = recovered
+            if terminal(pos) is not None or not any(moves(pos)):
+                return wait_menu(game, endings, 32, stable_for=.7)
+            move = choose(pos, history, notify)
+            select_move(game, pos, move, BoardWindow(pos.rows, confirmed=pos))
         game.click(*point(move.target, selected=True, rows=pos.rows))
         after = pos.next(move)
         history.extend((pos, after))

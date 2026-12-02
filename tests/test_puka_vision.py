@@ -322,6 +322,40 @@ class PukaSettlementTests(unittest.TestCase):
 
 
 class PukaTrackingTests(unittest.TestCase):
+    def test_recovery_counts_separated_votes_and_requires_clear_empty_rafts(self):
+        solver = import_module('solver')
+        board = (1, 4, 0, 0, 0, 0, 4, -3, -2, 2, -1, 0)
+        for votes, blanks, result in (
+                ((-2, None, None, -2, None, None, -2, None), (), -2),
+                ((-2, None, 2, -2, None, 2, -2, None), (), None),
+                ((-2, -2, -2, None, None, None, None, None), (), None),
+                ((None,) * 8, range(8), 0),
+                ((None,) * 8, range(7), None)):
+            with self.subTest(votes=votes, blanks=blanks):
+                window = pilot.BoardWindow(3)
+                clock = SimpleNamespace(monotonic=Mock())
+
+                def observe(index, *, rows, timestamp):
+                    pieces = tuple(piece or None for piece in board)
+                    empty = tuple(index in blanks if square == 8 else piece == 0
+                                  for square, piece in enumerate(board))
+                    return vision.PositionSample(timestamp, (*pieces[:8], votes[index], *pieces[9:]),
+                                                 empty, (3,), ())
+
+                with (patch.object(pilot, 'time', clock),
+                      patch.object(pilot, 'is_ready', return_value=True),
+                      patch.object(pilot, 'observe_position', side_effect=observe)):
+                    for index in range(7):
+                        clock.monotonic.return_value = index * .15
+                        with self.assertRaises(vision.VisionError):
+                            window(index)
+                    clock.monotonic.return_value = 1.05
+                    if result is None:
+                        with self.assertRaises(vision.VisionError):
+                            window(7)
+                    else:
+                        self.assertEqual(window(7), solver.Position((*board[:8], result, *board[9:]), (3,)))
+
     def test_failed_preclick_check_rereads_the_same_turn_and_chooses_again(self):
         solver = import_module('solver')
         real = solver.Position((1, 4, 0, 0, 0, 0, 4, -3, -2, 2, -1, 0), (3,))
@@ -402,8 +436,9 @@ class PukaTrackingTests(unittest.TestCase):
                       patch.object(pilot, 'source_point', return_value=(10, 10)),
                       patch.object(pilot, 'selection_ready', side_effect=lambda frame, *_: frame == 'selected')):
                     if changed:
-                        with self.assertRaises(pilot.StopPlay):
+                        with self.assertRaises(pilot.StopPlay) as stopped:
                             pilot.select_move(game, 'initial', move, lambda frame: frame)
+                        self.assertNotIsInstance(stopped.exception, pilot.PreClickCheckFailed)
                     else:
                         pilot.select_move(game, 'initial', move, lambda frame: frame)
                 self.assertEqual(game.click.call_count, 1 if changed else 2)

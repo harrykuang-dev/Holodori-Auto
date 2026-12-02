@@ -1,5 +1,6 @@
 """Read the chess hats and verify language-independent controls."""
 
+from dataclasses import dataclass
 from functools import lru_cache
 
 import cv2
@@ -265,9 +266,7 @@ def resolve_hat_side(patch, row, markers, kind):
     return predicted
 
 
-def observe_board(frame, *, tracking=False, rows=None):
-    if rows is None:
-        rows = board_rows(frame) if is_ready(frame) else 3
+def _observe_tiles(frame, *, rows, tracking=False):
     if back_row_obscured(frame):
         raise VisionError("等待提示移開後排棋帽")
     for index in range(rows * 4):
@@ -291,17 +290,23 @@ def observe_board(frame, *, tracking=False, rows=None):
             # A nearly unmarked deck excludes a neighboring hat leaking into this crop.
             if abs(choices[0]) != TURTLE or (markers[3] == markers[4] == 0):
                 choices = (0,)
-        if rows == 4 and not tracking and choices == (0,) and floor and (
-                floor.painted >= 2 or markers[3] == ORANGE or markers[4] == BLUE):
-            raise VisionError(f"尚未確認 {square(index)} 的棋帽")
         if not tracking and len(choices) == 2 and abs(choices[0]) != KING:
             if (piece := resolve_hat_side(patch, row, markers, abs(choices[0]))) is not None:
                 choices = (piece,)
+        yield choices, markers, floor
+
+
+def observe_board(frame, *, tracking=False, rows=None):
+    if rows is None:
+        rows = board_rows(frame) if is_ready(frame) else 3
+    for index, (choices, markers, floor) in enumerate(_observe_tiles(frame, tracking=tracking, rows=rows)):
+        if rows == 4 and not tracking and choices == (0,) and floor and (
+                floor.painted >= 2 or markers[3] == ORANGE or markers[4] == BLUE):
+            raise VisionError(f"尚未確認 {square(index)} 的棋帽")
         yield choices
 
 
-def read_board(frame, *, rows=None):
-    observations = list(observe_board(frame, rows=rows))
+def _resolve_crowns(observations):
     crowns = [(index, choices) for index, choices in enumerate(observations)
               if abs(choices[0]) == KING]
     if len(crowns) != 2:
@@ -312,6 +317,11 @@ def read_board(frame, *, rows=None):
         raise VisionError("暫時無法確認兩枚隊長的朝向")
     leader, opponent = assignments[0]
     observations[first], observations[second] = (leader,), (opponent,)
+
+
+def read_board(frame, *, rows=None):
+    observations = list(observe_board(frame, rows=rows))
+    _resolve_crowns(observations)
     for index, choices in enumerate(observations):
         if len(choices) != 1:
             raise VisionError(f"{square(index)} 的帽子朝向不明")
@@ -447,6 +457,33 @@ def hand_read(frame, side):
 def hand_inventory(frame):
     return tuple(tuple(sorted(piece for _, _, piece in hand_read(frame, side)))
                  for side in (BLUE, ORANGE))
+
+
+@dataclass(frozen=True)
+class PositionSample:
+    timestamp: float
+    pieces: tuple[int | None, ...]
+    empty: tuple[bool, ...]
+    blue: tuple[int, ...]
+    orange: tuple[int, ...]
+
+
+def observe_position(frame, *, rows, timestamp):
+    tiles = list(_observe_tiles(frame, rows=rows))
+    observations = [choices for choices, _, _ in tiles]
+    try:
+        _resolve_crowns(observations)
+    except VisionError:
+        pass  # Keep the signed votes from squares we could read in this frame.
+    pieces = tuple(choices[0] if len(choices) == 1 and choices[0] else None for choices in observations)
+    # One isolated edge color can belong to a neighboring piece. A compatible
+    # marking pattern or multiple colored edges rules out a clear blank.
+    empty = tuple(choices == (0,) and markers.count(0) >= 3
+                  and markers.count(BLUE) + markers.count(ORANGE) <= 1
+                  and markers[3] != ORANGE and markers[4] != BLUE
+                  and not (floor and floor.compatible)
+                  for choices, markers, floor in tiles)
+    return PositionSample(timestamp, pieces, empty, *hand_inventory(frame))
 
 
 def read_position(frame, *, rows=None):
