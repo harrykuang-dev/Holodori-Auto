@@ -14,9 +14,31 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'outputs/kitchen-bot'))
 import result_reader as reader
 import diagnostic_store as diagnostics
+from screen_state import ScreenState
 
 
 class Results(unittest.TestCase):
+    def test_dish_goal_requires_the_badge_title_and_next_button(self):
+        import cv2
+        screen_state = ScreenState()
+        for hue in (74, 20):
+            for y1, y2, x1, x2 in ((244, 282, 1004, 1136), (176, 212, 757, 899)):
+                with self.subTest(hue=hue, badge=(x1, y1)):
+                    hsv = np.zeros((864, 1536, 3), np.uint8)
+                    hsv[29:76, 32:89] = (0, 0, 255)
+                    hsv[y1:y2, x1:x2] = (hue, 150, 220)
+                    blank_result = cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR)
+                    self.assertEqual(screen_state.classify(blank_result)['phase'], 'unknown')
+                    hsv[760:810, 1190:1460] = (98, 200, 250)
+                    image = cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR)
+                    self.assertEqual(screen_state.classify(image)['result_kind'], 'dish_goal')
+                    recording = Mock()
+                    model = SimpleNamespace(normalize=lambda frame: (frame, 0, 1), screen_state=screen_state)
+                    _, result = reader.collect_result(recording, model, image, True)
+                    self.assertEqual(result['reason'], 'dish_goal_result')
+                    self.assertIsNone(result['score'])
+                    recording.frame_after.assert_not_called()
+
     def test_held_out_result_screens_and_jpeg_variants(self):
         import cv2
         examples=np.load(ROOT/'tests/fixtures/result-screens.npz')

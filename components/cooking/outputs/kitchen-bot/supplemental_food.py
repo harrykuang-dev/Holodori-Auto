@@ -48,6 +48,8 @@ class SupplementalFood:
         return extras
 
     def propose(self, planner, perception, frame):
+        if planner.bursting:
+            return planner.propose(perception)
         before = copy.deepcopy(planner.__dict__)
         action = planner.propose(perception)
         if action['kind'] not in {'wait', 'shuffle'}:

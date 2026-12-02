@@ -72,6 +72,7 @@ class CookingApp:
         if self.model.get() not in MODEL_FILES:self.model.set(DEFAULT_MODEL)
         self.games = tk.StringVar(value=str(settings.get('games', 5)))
         self.developer_mode = tk.BooleanVar(value=bool(settings.get('developer_mode', False)))
+        self.burst_after_dish = tk.BooleanVar(value=settings.get('burst_after_dish', False) is True)
         self.start_key = tk.StringVar(value=settings.get('start_key', 'F8'))
         self.stop_key = tk.StringVar(value=settings.get('stop_key', 'Esc'))
         try:
@@ -159,6 +160,9 @@ class CookingApp:
             second.grid_configure(row=1 if stacked else 0,column=0 if stacked else 1)
         model_row.bind('<Configure>',fit_models)
         self.hint.bind('<Configure>',lambda e:self.hint.configure(wraplength=max(self.px(130),e.width)))
+        self.burst_option = ttk.Checkbutton(form, variable=self.burst_after_dish,
+                                           style='Page.TCheckbutton', command=self.save_settings)
+        self.burst_option.grid(row=6, column=0, columnspan=2, sticky='w', pady=self.px(6))
         controls=ttk.Frame(main);controls.grid(row=5,column=0,sticky='ew',pady=(0,self.px(12)));controls.columnconfigure((0,1),weight=1,uniform='buttons')
         self.start_button=ttk.Button(controls,command=self.start,style='Primary.TButton',image=(self.theme.operation_icons['play'],'disabled',self.theme.disabled_play_icon),compound='left')
         self.start_button.grid(row=0,column=0,sticky='ew',padx=(0,self.px(6)))
@@ -243,7 +247,10 @@ class CookingApp:
         return 'break'
 
     def save_settings(self):
-        (DATA/'settings.json').write_text(json.dumps({'language':self.language.get(),'games':self.games.get().strip(),'developer_mode':self.developer_mode.get(),'start_key':self.start_key.get(),'stop_key':self.stop_key.get(),'model':self.model.get()},ensure_ascii=False),encoding='utf8')
+        settings = {'language':self.language.get(),'games':self.games.get().strip(),
+                    'developer_mode':self.developer_mode.get(),'burst_after_dish':self.burst_after_dish.get(),
+                    'start_key':self.start_key.get(),'stop_key':self.stop_key.get(),'model':self.model.get()}
+        (DATA/'settings.json').write_text(json.dumps(settings,ensure_ascii=False),encoding='utf8')
 
     def with_keys(self,text):
         return (text.replace('F8','{start-key}').replace('Esc','{stop-key}')
@@ -253,7 +260,7 @@ class CookingApp:
         self.end_capture()
         self.root.title('Hololive Dreams — '+self.tr('title'))
         for widget,key in ((self.title,'title'),(self.instructions,'instructions'),(self.language_label,'language'),
-                           (self.games_label,'games'),(self.record,'developer'),(self.start_button,'start'),
+                           (self.games_label,'games'),(self.record,'developer'),(self.burst_option,'burst_tray'),(self.start_button,'start'),
                            (self.stop_button,'stop'),(self.model_label,'model'),
                            (self.start_key_label,'start_key'),(self.stop_key_label,'stop_key')):
             widget.configure(text=self.tr(key))
@@ -277,7 +284,7 @@ class CookingApp:
         can_start=(unlocked and self.run_state in ('idle','finished','error')) or (available and bool(self.child) and self.run_state=='ready')
         self.start_button.configure(state='normal' if can_start else 'disabled')
         self.stop_button.configure(state='normal' if available and self.child and self.run_state!='stopping' else 'disabled')
-        for widget in (self.games_entry,self.record,*self.model_choices):
+        for widget in (self.games_entry,self.record,self.burst_option,*self.model_choices):
             widget.configure(state='normal' if unlocked else 'disabled')
         self.model_help.configure(state='normal' if not self.closing and self.run_state not in ('running','starting','waiting_focus') else 'disabled')
         self.developer_help.configure(state='normal' if not self.closing else 'disabled')
@@ -386,6 +393,7 @@ class CookingApp:
         args += ['--start-key',self.start_key.get(),'--stop-key',self.stop_key.get(),'--model',self.model.get()]
         args += ['--wait-for-start','--state-file',str(self.state_path)]
         if self.session_developer: args.append('--developer-mode')
+        if self.burst_after_dish.get(): args.append('--burst-after-dish')
         command = [sys.executable] + args if getattr(sys, 'frozen', False) else [sys.executable, str(ROOT/'gui.py')] + args
         try:
             self.child = subprocess.Popen(command, cwd=ROOT, stdout=self.stream, stderr=subprocess.STDOUT,
@@ -522,6 +530,7 @@ def worker():
     parser.add_argument('--worker', action='store_true'); parser.add_argument('--games', type=int, required=True)
     parser.add_argument('--output', type=Path, required=True); parser.add_argument('--control-file', type=Path, required=True)
     parser.add_argument('--developer-mode', action='store_true')
+    parser.add_argument('--burst-after-dish', action='store_true')
     parser.add_argument('--start-key',default='F8'); parser.add_argument('--stop-key',default='Esc'); parser.add_argument('--autostart',action='store_true')
     parser.add_argument('--model', choices=tuple(MODEL_FILES), default=DEFAULT_MODEL)
     parser.add_argument('--wait-for-start',action='store_true')
@@ -629,6 +638,7 @@ def run_worker(args,store=None):
     sys.argv=['standalone.py','--games',str(args.games),'--output',str(args.output),'--point-model',str(selected_point_model)]
     if args.autostart: sys.argv.append('--autostart')
     if args.wait_for_start:sys.argv.append('--wait-for-focus')
+    if args.burst_after_dish:sys.argv.append('--burst-after-dish')
     standalone.main(model=checked,status_callback=lambda state:publish_state(args.state_file,state,model=args.model))
 
 

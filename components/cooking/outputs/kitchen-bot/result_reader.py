@@ -65,6 +65,8 @@ def collect_result(recording,model,last_frame,natural_end,timeout=3.0):
     while first is not None:
         canonical,_,_=model.normalize(first)
         state=model.screen_state.classify(canonical)
+        if state.get('result_kind') == 'dish_goal':
+            return first, {'score':None,'completed_dishes':None,'verified':False,'reason':'dish_goal_result'}
         reading=reader.read(canonical,state);last_reading=reading
         key=(reading['score'],reading['completed_dishes']) if reading['verified'] else None
         now=time.monotonic()

@@ -63,6 +63,7 @@ class Lifecycle(unittest.TestCase):
             app.start()
             child=app.child
             self.assertIn('--wait-for-start',child.command)
+            self.assertNotIn('--burst-after-dish',child.command)
             self.assertEqual(app.run_state,'loading')
             self.assertTrue(app.start_requested)
             app.start();app.messages.put(('start',None));app.poll()
@@ -75,6 +76,17 @@ class Lifecycle(unittest.TestCase):
             self.assertEqual(app.run_state,'starting')
             self.assertFalse(app.start_requested)
             app.poll();focus.assert_called_once()
+
+    def test_burst_checkbox_is_saved_forwarded_and_locked_during_play(self):
+        app = self.app
+        self.assertFalse(app.burst_after_dish.get())
+        self.assertTrue(app.burst_option.instate(['!disabled']))
+        app.burst_option.invoke()
+        settings = json.loads((gui.DATA / 'settings.json').read_text(encoding='utf8'))
+        self.assertIs(settings['burst_after_dish'], True)
+        app.start()
+        self.assertIn('--burst-after-dish', app.child.command)
+        self.assertTrue(app.burst_option.instate(['disabled']))
 
     def test_idle_hotkey_loads_selected_model_and_settings(self):
         app=self.app;app.model.set('resnet101');app.games.set('10')

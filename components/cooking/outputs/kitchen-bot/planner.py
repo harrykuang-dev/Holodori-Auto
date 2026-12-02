@@ -4,10 +4,13 @@ import time,math
 from radius_policy import exposed_radius
 
 class Planner:
-    def __init__(self):
+    def __init__(self, burst_after_dish=False):
         self.recipe=None;self.order=None;self.inventory=Counter();self.pending=None;self.planned=None;self.staged=False
         self.shuffle_at=0;self.bad=[];self.completed=0;self.sequence=0
         self.unknown_since=None
+        self.burst_after_dish = burst_after_dish
+        self.bursting = False
+        self.burst_next_order = None
     def point(self,result,x,y):
         return {'x':round(x*result['scale']),'y':round(y*result['scale']+result['top'])}
     def propose(self,r):
@@ -17,12 +20,15 @@ class Planner:
         if phase in ['burst','ending','results']:
             return {'kind':'stop','reason':'tray burst or closing game animation'}
         if phase=='unknown':
+            self.burst_next_order = None
             if self.unknown_since is None:self.unknown_since=now
             settling = 10 if self.order is None and self.recipe is None else 2
             if now-self.unknown_since<settling:return {'kind':'wait','reason':'screen transition settling'}
             return {'kind':'stop','reason':'gameplay UI absent after settling'}
         self.unknown_since=None
         if r.get('complete_overlay'):
+            if self.burst_after_dish and self.order is not None:
+                self.bursting = True
             if self.order:self.completed=max(self.completed,self.order)
             return {'kind':'continue','reason':'dismiss completed dish',**self.point(r,760,700)}
         if r['overlay']:
@@ -31,12 +37,24 @@ class Planner:
             # Read the fixed gameplay cards after dismissal; animated overlay
             # layouts should never replace a confirmed recipe.
             self.staged=False;self.pending=None
+            self.burst_next_order = None
             return {'kind':'continue','reason':'order/transition overlay',**self.point(r,760,760)}
         counters=[v['remaining'] for v in r['counters']]
-        if all(n is None for n in counters):return {'kind':'wait','reason':'ingredient cards are animating'}
+        if all(n is None for n in counters):
+            self.burst_next_order = None
+            return {'kind':'wait','reason':'ingredient cards are animating'}
         order=r.get('order')
         if order is None and sum(n is not None for n in counters)<2:
             return {'kind':'stop','reason':'gameplay UI is absent; inspect the window'}
+        if self.burst_after_dish and not self.bursting:
+            if order is not None and order == self.burst_next_order:
+                self.bursting = True
+                self.burst_next_order = None
+            elif self.order is not None and order == self.order + 1 and order <= 99:
+                self.burst_next_order = order
+                return {'kind':'wait','reason':'confirming the next order before filling the tray'}
+            else:
+                self.burst_next_order = None
         if order is not None and 1<=order<=99 and (self.order is None or order>self.order):
             self.completed=max(self.completed,order-1)
             self.order=order;self.inventory.clear();self.pending=None
@@ -152,20 +170,28 @@ class Planner:
             if c['cx']<350 or c['cx']>1190 or c['cy']<185 or c['cy']>720:continue
             if any(math.hypot(c['cx']-x,c['cy']-y)<25 for x,y,t in self.bad):continue
             available.append(c)
-        targets=[c for c in available if c['label'] in active]
         occupied=sum(self.inventory.values())
-        if occupied>=4:targets=[c for c in targets if self.inventory[c['label']]>=1]
-        if occupied>=6:targets=[c for c in targets if self.inventory[c['label']]==2]
-        finishing=[c for c in available if self.inventory[c['label']]==2]
-        if occupied>=4 and finishing:
-            targets=finishing
+        if self.bursting:
+            # The seventh pick bursts a full tray unless it completes a triple.
+            targets = sorted(
+                (c for c in available if self.inventory[c['label']] < 2),
+                key=lambda c: (self.inventory[c['label']], c['label'] in active, -c['radius'], -c['confidence']),
+            )
+        else:
+            targets=[c for c in available if c['label'] in active]
+            if occupied>=4:targets=[c for c in targets if self.inventory[c['label']]>=1]
+            if occupied>=6:targets=[c for c in targets if self.inventory[c['label']]==2]
+            finishing=[c for c in available if self.inventory[c['label']]==2]
+            if occupied>=4 and finishing:
+                targets=finishing
+            targets=sorted(targets,key=lambda c:c['radius']+45*self.inventory[c['label']]+c['confidence']*10,reverse=True)
         if targets:
-            def score(c):return c['radius']+45*self.inventory[c['label']]+c['confidence']*10
-            targets=sorted(targets,key=score,reverse=True)
             for option in targets[:3]:
                 option_needed=option['label'] in active
                 planned={**option,'counters':counters,'needed':option_needed}
                 proposal={'kind':'food','reason':'needed ingredient' if option_needed else 'finish tray triple','label':option['label'],'confidence':option['confidence'],'radius':option['radius'],'x':option['x'],'y':option['y']}
+                if self.bursting:
+                    proposal['reason'] = 'fill tray with different foods'
                 if option.get('radius_guard'):
                     proposal['radius_guard']=option['radius_guard']
                     proposal['minimum_point_score']=.995
@@ -177,7 +203,10 @@ class Planner:
         # The interval only debounces a missed input; the rendered button,
         # rather than an assumed cooldown duration, determines availability.
         if r.get('shuffle',{}).get('ready',False) and now-self.shuffle_at>=5.0:
-            return {'kind':'shuffle','reason':'needed ingredients hidden',**self.point(r,235,750)}
+            reason = 'different foods hidden' if self.bursting else 'needed ingredients hidden'
+            return {'kind':'shuffle','reason':reason,**self.point(r,235,750)}
+        if self.bursting:
+            return {'kind':'wait','reason':'waiting for a different food'}
         # Non-target triples can free space. Start only with enough visibly
         # distinct pieces and room for the entire triple.
         grouped={}

@@ -163,7 +163,8 @@ def play(args,model,autostart=False,status_callback=None):
     round_started_at=time.time()
     directory=args.output/('standalone-'+str(int(time.time()*1000)))
     directory.mkdir(parents=True,exist_ok=True)
-    desktop=Desktop(args.title);recording=Recording(desktop,directory,args.fps);writer=FrameWriter();planner=Planner()
+    desktop=Desktop(args.title);recording=Recording(desktop,directory,args.fps);writer=FrameWriter()
+    planner = Planner(burst_after_dish=args.burst_after_dish)
     print('Ready. Focus the game at its Order screen, then press F8. F8 pauses; Escape exits.',flush=True)
     print('Recording/log directory: '+str(directory.resolve()),flush=True)
     paused=not autostart;fresh_after=time.monotonic();number=0;last_report=0;last_frame=None;started=time.monotonic() if autostart else None;natural_end=False;last_lossless=0
@@ -222,7 +223,7 @@ def play(args,model,autostart=False,status_callback=None):
                         for attempt in action.get('motion_attempts',[]):
                             if attempt.get('validation'):attempt['validation']['frame']=validation_file
                         if action['kind']=='food':
-                            followup=None if action.get('source') in ['supplement','local_relocation'] else select_followup(action,perception,planner.inventory)
+                            followup=None if planner.bursting or action.get('source') in ['supplement','local_relocation'] else select_followup(action,perception,planner.inventory)
                             if followup:
                                 tracked_followup=adjusted_point(frame,stamp,latest[1],latest[0],(followup['x'],followup['y']),lead=0)
                                 inputs.write(json.dumps({'decision':number,'kind':'followup_check','stage':'baseline_tracking','accepted':tracked_followup is not None,'label':followup['label'],'point':[followup['x'],followup['y']],'frame_age_ms':round((latest[0]-stamp)*1000),'at':round(time.time()*1000)})+'\n');inputs.flush()
@@ -320,6 +321,7 @@ def main(model=None,status_callback=None):
     parser.add_argument('--autostart',action='store_true',help='Start after model loading only if the game is foreground.')
     parser.add_argument('--wait-for-focus',action='store_true',help='After an explicit start request, wait for the game foreground.')
     parser.add_argument('--games',type=int,default=5,help='Positive number of games; defaults to five.')
+    parser.add_argument('--burst-after-dish', action='store_true', help='Fill the tray with different foods after completing one dish.')
     args=parser.parse_args()
     if args.games<1:parser.error('--games must be positive')
     if model is None:model=load_models(args.point_model)
@@ -348,7 +350,7 @@ def main(model=None,status_callback=None):
                     for chunk in iter(lambda:stream.read(1024*1024),b''):digest.update(chunk)
                 fingerprints['models/'+file.name]=digest.hexdigest()
         version=hashlib.sha256(json.dumps(fingerprints,sort_keys=True).encode()).hexdigest()[:16]
-        (session/'version.json').write_text(json.dumps({'version':version,'files':fingerprints,'requested_games':args.games,'capture_fps':args.fps},indent=2),encoding='utf8')
+        (session/'version.json').write_text(json.dumps({'version':version,'files':fingerprints,'requested_games':args.games,'capture_fps':args.fps,'burst_after_dish':args.burst_after_dish},indent=2),encoding='utf8')
         print(f'Fixed-version batch {version}: {args.games} games. Session: {session.resolve()}',flush=True)
         print('Ready. Focus the game at its results, kitchen menu, or Order screen, then press F8. Escape exits.',flush=True)
         if args.wait_for_focus:
