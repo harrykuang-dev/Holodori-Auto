@@ -50,6 +50,8 @@ class FluentTheme:
         self.fields()
         s.configure('Page.TCheckbutton', background=BG)
         s.map('Page.TCheckbutton', background=[('active',BG)])
+        s.configure('Card.TCheckbutton', background=SURFACE)
+        s.map('Card.TCheckbutton', background=[('disabled', SURFACE), ('active', SURFACE)])
         s.configure('Vertical.TScrollbar', background='#D6D6D6', troughcolor=SURFACE,
                     borderwidth=0, arrowsize=0, width=self.px(6))
         s.map('Vertical.TScrollbar', background=[('pressed','#999999'),('active','#ADADAD')])

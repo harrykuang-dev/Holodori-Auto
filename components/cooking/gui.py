@@ -161,8 +161,8 @@ class CookingApp:
         model_row.bind('<Configure>',fit_models)
         self.hint.bind('<Configure>',lambda e:self.hint.configure(wraplength=max(self.px(130),e.width)))
         self.burst_option = ttk.Checkbutton(form, variable=self.burst_after_dish,
-                                           style='Page.TCheckbutton', command=self.save_settings)
-        self.burst_option.grid(row=6, column=0, columnspan=2, sticky='w', pady=self.px(6))
+                                           style='Card.TCheckbutton', command=self.save_settings)
+        self.burst_option.grid(row=6, column=0, columnspan=2, sticky='w', pady=(self.px(6), 0))
         controls=ttk.Frame(main);controls.grid(row=5,column=0,sticky='ew',pady=(0,self.px(12)));controls.columnconfigure((0,1),weight=1,uniform='buttons')
         self.start_button=ttk.Button(controls,command=self.start,style='Primary.TButton',image=(self.theme.operation_icons['play'],'disabled',self.theme.disabled_play_icon),compound='left')
         self.start_button.grid(row=0,column=0,sticky='ew',padx=(0,self.px(6)))
