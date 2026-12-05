@@ -1,11 +1,8 @@
-"""Localized model selection and automatic loading on Start."""
+"""Localized Cooking interface and automatic model loading."""
 UI = {
     '繁體中文': {
         'instructions': '先進入食材妙廚房遊戲，再點擊「開始」',
-        'load': '載入模型', 'model': '辨識模型', 'help': '辨識模型說明', 'close': '關閉',
-        'resnet18': '標準', 'resnet101': '進階',
-        'help18': '運算需求較低，適合優先考慮速度與資源用量的電腦。',
-        'help101': '運算需求較高，適合效能較充足的電腦。',
+        'close': '關閉',
         'idle': '等待開始', 'loading': '正在載入模型…',
         'ready': '模型已載入；點擊「開始」或在遊戲中按 F8',
         'starting': '準備開始…', 'waiting_focus': '等待遊戲前景；切回料理畫面後開始',
@@ -16,10 +13,7 @@ UI = {
     },
     '简体中文': {
         'instructions': '先进入拼配厨房游戏，再点击「开始」',
-        'load': '加载模型', 'model': '识别模型', 'help': '识别模型说明', 'close': '关闭',
-        'resnet18': '标准', 'resnet101': '进阶',
-        'help18': '运算需求较低，适合优先考虑速度与资源用量的电脑。',
-        'help101': '运算需求较高，适合性能较充足的电脑。',
+        'close': '关闭',
         'idle': '等待开始', 'loading': '正在加载模型…',
         'ready': '模型已加载；点击「开始」或在游戏中按 F8',
         'starting': '准备开始…', 'waiting_focus': '等待游戏前台；切回料理画面后开始',
@@ -30,10 +24,7 @@ UI = {
     },
     'English': {
         'instructions': 'Open Collect Cooking, then click “Start”.',
-        'load': 'Load model', 'model': 'Recognition model', 'help': 'Recognition models', 'close': 'Close',
-        'resnet18': 'Standard', 'resnet101': 'Advanced',
-        'help18': 'Lower computing requirements. Choose it when speed and resource use are the priority.',
-        'help101': 'Higher computing requirements. Suitable for more powerful PCs.',
+        'close': 'Close',
         'idle': 'Waiting to start', 'loading': 'Loading models…',
         'ready': 'Model loaded; click Start or press F8 in the game',
         'starting': 'Preparing to start…', 'waiting_focus': 'Waiting for the game; return to Collect Cooking to start',
@@ -46,11 +37,8 @@ UI = {
 
 # The game names below match LangClientCommon clientId 691271528243200.
 UI['日本語'] = dict(
+    close='閉じる',
     instructions='先に「そろえてクッキング」を開き、「開始」をクリック',
-    load='モデルを読み込む', model='認識モデル', help='認識モデルの説明', close='閉じる',
-    resnet18='標準', resnet101='高性能',
-    help18='処理負荷が低く、速度とリソース使用量を優先するパソコンに適しています。',
-    help101='処理負荷が高く、性能に余裕のあるパソコンに適しています。',
     idle='開始待ち', loading='モデルを読み込み中…',
     ready='読み込み完了。「開始」をクリックするか、ゲーム内で F8', starting='開始準備中…',
     waiting_focus='ゲームの表示待ち。「そろえてクッキング」に戻ると開始します',
@@ -59,11 +47,8 @@ UI['日本語'] = dict(
     shortcut='開始キーでモデルを読み込んで開始し、実行中は一時停止／再開します。停止キーで終了します。',
 )
 UI['한국어'] = dict(
+    close='닫기',
     instructions='먼저 모아 쿠킹을 열고 「시작」을 누르세요',
-    load='모델 불러오기', model='인식 모델', help='인식 모델 설명', close='닫기',
-    resnet18='표준', resnet101='고급',
-    help18='연산 요구량이 낮아 속도와 자원 사용량을 우선하는 컴퓨터에 적합합니다.',
-    help101='연산 요구량이 높아 성능에 여유가 있는 컴퓨터에 적합합니다.',
     idle='시작 대기 중', loading='모델을 불러오는 중…',
     ready='모델 준비 완료. 「시작」을 누르거나 게임에서 F8', starting='시작 준비 중…',
     waiting_focus='게임 대기 중. 모아 쿠킹 화면으로 돌아가면 시작합니다',
@@ -72,11 +57,8 @@ UI['한국어'] = dict(
     shortcut='시작 키로 모델을 불러오고 시작하며, 실행 중에는 일시 정지/재개합니다. 중지 키로 종료합니다.',
 )
 UI['Indonesian'] = dict(
+    close='Tutup',
     instructions='Buka Collect Cooking, lalu klik “Mulai”.',
-    load='Muat model', model='Model pengenalan', help='Penjelasan model', close='Tutup',
-    resnet18='Standar', resnet101='Lanjutan',
-    help18='Kebutuhan komputasi lebih rendah. Cocok untuk komputer yang mengutamakan kecepatan dan penggunaan sumber daya.',
-    help101='Kebutuhan komputasi lebih tinggi. Cocok untuk komputer dengan performa lebih tinggi.',
     idle='Menunggu mulai', loading='Memuat model…',
     ready='Model siap; klik “Mulai” atau tekan F8 di dalam game', starting='Bersiap memulai…',
     waiting_focus='Menunggu game; kembali ke Collect Cooking untuk memulai',

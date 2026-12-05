@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+from holodori.windows import client_geometry, find_window, mouse_button, move_cursor
 from ctypes import wintypes
 import signal
 import sys
@@ -42,23 +43,7 @@ def enable_dpi_awareness() -> None:
 
 def find_game_window(title):
     """Window lookup without holding Python's GIL during native calls."""
-    user = ctypes.windll.user32
-    foreground = user.GetForegroundWindow
-    foreground.argtypes = ()
-    foreground.restype = wintypes.HWND
-    text = user.GetWindowTextW
-    text.argtypes = (wintypes.HWND, wintypes.LPWSTR, ctypes.c_int)
-    text.restype = ctypes.c_int
-    current = foreground()
-    if current:
-        caption = ctypes.create_unicode_buffer(512)
-        text(current,caption,len(caption))
-        if caption.value == title:
-            return current
-    find = user.FindWindowW
-    find.argtypes = (wintypes.LPCWSTR, wintypes.LPCWSTR)
-    find.restype = wintypes.HWND
-    return find(None,title)
+    return find_window(title, prefer_foreground=True)
 
 
 class WindowCapture:
@@ -105,9 +90,8 @@ class WindowCapture:
         return True
 
     def client_rect(self) -> tuple[int, int, int, int]:
-        left, top, right, bottom = win32gui.GetClientRect(self.hwnd)
-        x1, y1 = win32gui.ClientToScreen(self.hwnd, (left, top))
-        x2, y2 = win32gui.ClientToScreen(self.hwnd, (right, bottom))
+        x1, y1, width, height = client_geometry(self.hwnd)
+        x2, y2 = x1 + width, y1 + height
         if x2 <= x1 or y2 <= y1:
             raise RuntimeError("遊戲視窗沒有可擷取的客戶區域")
         return x1, y1, x2, y2
@@ -173,7 +157,7 @@ class MouseController:
         if root != self.window.hwnd:
             raise RuntimeError("操作位置被其他視窗遮擋，已停止。")
         if win32api.GetCursorPos() != screen:
-            win32api.SetCursorPos(screen)
+            move_cursor(screen)
             self.input_move_count = getattr(self,'input_move_count',0)+1
 
     def gameplay_point(self, width: int, height: int) -> tuple[float, float]:
@@ -201,7 +185,7 @@ class MouseController:
             return
         self.held = True
         try:
-            win32api.mouse_event(win32con.MOUSEEVENTF_LEFTDOWN, 0, 0)
+            mouse_button(True)
             self.input_down_count = getattr(self,'input_down_count',0)+1
             time.sleep(duration)
         finally:
@@ -221,7 +205,7 @@ class MouseController:
             return
         self.held = True
         try:
-            win32api.mouse_event(win32con.MOUSEEVENTF_LEFTDOWN, 0, 0)
+            mouse_button(True)
             self.input_down_count = getattr(self,'input_down_count',0)+1
         except Exception:
             self.release()
@@ -230,13 +214,13 @@ class MouseController:
     def release(self) -> None:
         if not self.held:
             return
-        win32api.mouse_event(win32con.MOUSEEVENTF_LEFTUP, 0, 0)
+        mouse_button(False)
         self.held = False
 
     def close(self) -> None:
         self.release()
         try:
-            win32api.SetCursorPos(self.original_position)
+            move_cursor(self.original_position)
         except Exception:
             pass
 

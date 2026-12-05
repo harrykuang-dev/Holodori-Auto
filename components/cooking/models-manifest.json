@@ -1,8 +1,7 @@
 {
   "format": "onnx-v1",
-  "point_model_default": "resnet18",
+  "point_model_default": "resnet101",
   "point_model_options": [
-    "resnet18",
     "resnet101"
   ],
   "files": {
@@ -21,14 +20,6 @@
     "models/inference/point-classifier-resnet101.onnx": {
       "sha256": "dba20ea26795f53d79aaab332fde2a69b6bb18346d75d7dc7d9cd48710f8f961",
       "bytes": 170097404
-    },
-    "models/inference/point-classifier-resnet18.json": {
-      "sha256": "65be7d7332909f1642ac112f15da29184eea35d88c720976971f53528e421c5b",
-      "bytes": 1335
-    },
-    "models/inference/point-classifier-resnet18.onnx": {
-      "sha256": "42529369351c9677c2680782db4341dc89f4650722cdfef50c79637e8a8898c2",
-      "bytes": 44761211
     },
     "models/inference/segmenter-adapted.json": {
       "sha256": "b1cb82e6e607f4d694765be6d7ae243c4c48de16ac0afe2bacb6fd3576e680d2",

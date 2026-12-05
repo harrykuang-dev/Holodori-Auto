@@ -198,9 +198,8 @@
     "vision.py": "7ef7de267dc25cebc05c9a3e3cda7b87152ab4bcacfb65680b40a0854c7de9ff",
     "worker.py": "7acd2039392f90d76b005aa8b44f66327cbc8839b54ffd9d92a56ac3c3530f6f"
   },
-  "point_model_default": "resnet18",
+  "point_model_default": "resnet101",
   "point_model_options": [
-    "resnet18",
     "resnet101"
   ],
   "radius_profile": "required_65",

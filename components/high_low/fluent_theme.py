@@ -1,7 +1,9 @@
 """Fluent-style surfaces rendered with native, keyboard-accessible ttk controls."""
+
+from holodori.tk_theme import paint_photo
 import tkinter as tk
 from tkinter import ttk
-from PIL import Image, ImageDraw, ImageFont, ImageTk
+from PIL import ImageFont
 
 BG, SURFACE, TEXT, MUTED = '#f5f5f5', '#ffffff', '#242424', '#616161'
 ACCENT, HOVER, PRESSED = '#6d43aa', '#603b97', '#533282'
@@ -52,13 +54,8 @@ class FluentTheme:
             ('Vertical.Scrollbar.thumb',dict(expand=True,sticky='nswe'))]))])
 
     def raster(self, size, painter):
-        size=tuple(max(1,self.px(n)) for n in size)
-        image=Image.new('RGBA',tuple(n*4 for n in size))
-        painter(ImageDraw.Draw(image),image.size,4*self.px(1))
-        image=image.resize(size,Image.Resampling.LANCZOS)
-        photo=ImageTk.PhotoImage(image,master=self.root)
-        self.images.append(photo)
-        return photo
+        dimensions = tuple(max(1, self.px(n)) for n in size)
+        return paint_photo(self.root, self.images, dimensions, self.px(1), painter)
 
     def rounded(self, fill, border, radius, background, size=(240,48)):
         def paint(draw,size,unit):

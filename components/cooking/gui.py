@@ -1,4 +1,6 @@
 """Portable Windows launcher. Heavy model imports happen only in the worker."""
+
+from holodori.storage import write_json
 import argparse
 import json
 import os
@@ -24,7 +26,7 @@ sys.path.insert(0,str(BOT))
 from app_settings import parse_stop_hotkey, captured_hotkey, hotkeys_conflict
 from global_hotkey import GlobalHotkey
 from game_window import request_game_foreground
-from model_selection import DEFAULT_MODEL, MODEL_FILES, point_model
+from model_selection import DEFAULT_MODEL, point_model
 from ui_text import UI
 DATA = Path(os.environ.get('LOCALAPPDATA', str(Path.home()))) / 'CollectCookingAuto'
 
@@ -68,8 +70,6 @@ class CookingApp:
             pass
         self.language = tk.StringVar(value=settings.get('language', '繁體中文'))
         if self.language.get() not in TEXT: self.language.set('繁體中文')
-        self.model = tk.StringVar(value=settings.get('model', DEFAULT_MODEL))
-        if self.model.get() not in MODEL_FILES:self.model.set(DEFAULT_MODEL)
         self.games = tk.StringVar(value=str(settings.get('games', 5)))
         self.developer_mode = tk.BooleanVar(value=bool(settings.get('developer_mode', False)))
         self.burst_after_dish = tk.BooleanVar(value=settings.get('burst_after_dish', False) is True)
@@ -142,27 +142,10 @@ class CookingApp:
             entry.bind('<FocusOut>',self.end_capture)
             self.shortcut_entries.append(entry)
         root.bind('<Button-1>',self.cancel_capture,add='+')
-        model_heading=ttk.Frame(form,style='Surface.TFrame')
-        model_heading.grid(row=5,column=0,sticky='w',padx=(0,self.px(12)),pady=self.px(6))
-        self.model_label=ttk.Label(model_heading,style='Card.TLabel');self.model_label.pack(side='left')
-        self.model_help=ttk.Button(model_heading,image=self.theme.help_icon,style='Info.TButton',
-                                   command=self.show_model_help,takefocus=True)
-        self.model_help.pack(side='left',padx=(self.px(4),0))
-        model_row=ttk.Frame(form,style='Surface.TFrame')
-        model_row.grid(row=5,column=1,sticky='ew',pady=self.px(6))
-        self.model_choices=[]
-        for key in MODEL_FILES:
-            choice=ttk.Radiobutton(model_row,text=key.replace('resnet','ResNet'),variable=self.model,value=key,command=self.save_settings)
-            choice.grid(row=0,column=len(self.model_choices),sticky='w',padx=(0,self.px(10)));self.model_choices.append(choice)
-        def fit_models(event):
-            second=self.model_choices[1]
-            stacked=event.width < sum(c.winfo_reqwidth() for c in self.model_choices)+self.px(20)
-            second.grid_configure(row=1 if stacked else 0,column=0 if stacked else 1)
-        model_row.bind('<Configure>',fit_models)
         self.hint.bind('<Configure>',lambda e:self.hint.configure(wraplength=max(self.px(130),e.width)))
         self.burst_option = ttk.Checkbutton(form, variable=self.burst_after_dish,
                                            style='Card.TCheckbutton', command=self.save_settings)
-        self.burst_option.grid(row=6, column=0, columnspan=2, sticky='w', pady=(self.px(6), 0))
+        self.burst_option.grid(row=5, column=0, columnspan=2, sticky='w', pady=(self.px(6), 0))
         controls=ttk.Frame(main);controls.grid(row=5,column=0,sticky='ew',pady=(0,self.px(12)));controls.columnconfigure((0,1),weight=1,uniform='buttons')
         self.start_button=ttk.Button(controls,command=self.start,style='Primary.TButton',image=(self.theme.operation_icons['play'],'disabled',self.theme.disabled_play_icon),compound='left')
         self.start_button.grid(row=0,column=0,sticky='ew',padx=(0,self.px(6)))
@@ -249,8 +232,8 @@ class CookingApp:
     def save_settings(self):
         settings = {'language':self.language.get(),'games':self.games.get().strip(),
                     'developer_mode':self.developer_mode.get(),'burst_after_dish':self.burst_after_dish.get(),
-                    'start_key':self.start_key.get(),'stop_key':self.stop_key.get(),'model':self.model.get()}
-        (DATA/'settings.json').write_text(json.dumps(settings,ensure_ascii=False),encoding='utf8')
+                    'start_key':self.start_key.get(),'stop_key':self.stop_key.get()}
+        write_json(DATA / 'settings.json', settings)
 
     def with_keys(self,text):
         return (text.replace('F8','{start-key}').replace('Esc','{stop-key}')
@@ -261,14 +244,13 @@ class CookingApp:
         self.root.title('Hololive Dreams — '+self.tr('title'))
         for widget,key in ((self.title,'title'),(self.instructions,'instructions'),(self.language_label,'language'),
                            (self.games_label,'games'),(self.record,'developer'),(self.burst_option,'burst_tray'),(self.start_button,'start'),
-                           (self.stop_button,'stop'),(self.model_label,'model'),
+                           (self.stop_button,'stop'),
                            (self.start_key_label,'start_key'),(self.stop_key_label,'stop_key')):
             widget.configure(text=self.tr(key))
-        for key,choice in zip(MODEL_FILES,self.model_choices):choice.configure(text=self.tr(key))
         self.hotkeys.configure(text=self.tr('shortcut'))
         self.render_status()
         self.count.configure(text=self.completion_text(self.completed))
-        self.close_model_help()
+        self.close_help()
         self.save_settings()
 
     def tr(self,key):
@@ -284,9 +266,8 @@ class CookingApp:
         can_start=(unlocked and self.run_state in ('idle','finished','error')) or (available and bool(self.child) and self.run_state=='ready')
         self.start_button.configure(state='normal' if can_start else 'disabled')
         self.stop_button.configure(state='normal' if available and self.child and self.run_state!='stopping' else 'disabled')
-        for widget in (self.games_entry,self.record,self.burst_option,*self.model_choices):
+        for widget in (self.games_entry,self.record,self.burst_option):
             widget.configure(state='normal' if unlocked else 'disabled')
-        self.model_help.configure(state='normal' if not self.closing and self.run_state not in ('running','starting','waiting_focus') else 'disabled')
         self.developer_help.configure(state='normal' if not self.closing else 'disabled')
         self.configure_hotkeys()
 
@@ -297,31 +278,7 @@ class CookingApp:
         self.render_status()
         self.set_controls()
 
-    def show_model_help(self):
-        if self.closing:return
-        if self.help_dialog is not None and self.help_dialog.winfo_exists():
-            self.help_dialog.lift();return
-        self.end_capture()
-        dialog=tk.Toplevel(self.root);dialog.withdraw();self.help_dialog=dialog
-        dialog.title(self.tr('help'));dialog.transient(self.root);dialog.resizable(False,False);dialog.configure(bg=BG)
-        panel=ttk.Frame(dialog,padding=self.px(20));panel.pack(fill='both',expand=True)
-        wrap=min(self.px(420),self.root.winfo_screenwidth()-self.px(100))
-        for name in ('resnet18','resnet101'):
-            card=ttk.Frame(panel,style='Card.TFrame',padding=self.px(16));card.pack(fill='x',pady=(0,self.px(12)))
-            ttk.Label(card,text=self.tr(name),style='Card.TLabel',font=('Segoe UI',11,'bold')).pack(anchor='w')
-            ttk.Label(card,text=self.tr('help18' if name=='resnet18' else 'help101'),style='CardMuted.TLabel',
-                      wraplength=wrap,justify='left').pack(anchor='w',pady=(self.px(8),0))
-        ttk.Button(panel,text=self.tr('close'),style='Primary.TButton',command=self.close_model_help).pack(anchor='e')
-        dialog.protocol('WM_DELETE_WINDOW',self.close_model_help)
-        dialog.bind('<Escape>',lambda _:self.close_model_help())
-        dialog.update_idletasks()
-        width,height=dialog.winfo_reqwidth(),dialog.winfo_reqheight()
-        x=max(0,min(self.root.winfo_rootx()+(self.root.winfo_width()-width)//2,self.root.winfo_screenwidth()-width))
-        y=max(0,min(self.root.winfo_rooty()+(self.root.winfo_height()-height)//2,self.root.winfo_screenheight()-height))
-        dialog.geometry(f'{width}x{height}+{x}+{y}');dialog.deiconify()
-        self.set_controls()
-
-    def close_model_help(self):
+    def close_help(self):
         if self.help_dialog is not None:
             self.help_dialog.destroy();self.help_dialog=None
         self.set_controls()
@@ -358,9 +315,9 @@ class CookingApp:
         link.pack(anchor='w',pady=(self.px(12),0))
         link.bind('<Button-1>',lambda _:webbrowser.open(PROJECT_URL))
         link.bind('<Return>',lambda _:webbrowser.open(PROJECT_URL))
-        ttk.Button(panel,text=self.tr('close'),style='Primary.TButton',command=self.close_model_help).pack(anchor='e')
-        dialog.protocol('WM_DELETE_WINDOW',self.close_model_help)
-        dialog.bind('<Escape>',lambda _:self.close_model_help())
+        ttk.Button(panel,text=self.tr('close'),style='Primary.TButton',command=self.close_help).pack(anchor='e')
+        dialog.protocol('WM_DELETE_WINDOW',self.close_help)
+        dialog.bind('<Escape>',lambda _:self.close_help())
         dialog.update_idletasks()
         width,height=dialog.winfo_reqwidth(),dialog.winfo_reqheight()
         x=max(0,min(self.root.winfo_rootx()+(self.root.winfo_width()-width)//2,self.root.winfo_screenwidth()-width))
@@ -390,7 +347,7 @@ class CookingApp:
         self.toggle_path.write_text('0',encoding='ascii')
         self.stream = self.log_path.open('w', encoding='utf8'); self.log_position = 0
         args = ['--worker', '--games', str(games), '--output', str(self.session/'runs'), '--control-file', str(self.stop_path)]
-        args += ['--start-key',self.start_key.get(),'--stop-key',self.stop_key.get(),'--model',self.model.get()]
+        args += ['--start-key',self.start_key.get(),'--stop-key',self.stop_key.get(),'--model',DEFAULT_MODEL]
         args += ['--wait-for-start','--state-file',str(self.state_path)]
         if self.session_developer: args.append('--developer-mode')
         if self.burst_after_dish.get(): args.append('--burst-after-dish')
@@ -532,7 +489,7 @@ def worker():
     parser.add_argument('--developer-mode', action='store_true')
     parser.add_argument('--burst-after-dish', action='store_true')
     parser.add_argument('--start-key',default='F8'); parser.add_argument('--stop-key',default='Esc'); parser.add_argument('--autostart',action='store_true')
-    parser.add_argument('--model', choices=tuple(MODEL_FILES), default=DEFAULT_MODEL)
+    parser.add_argument('--model', choices=(DEFAULT_MODEL,), default=DEFAULT_MODEL)
     parser.add_argument('--wait-for-start',action='store_true')
     parser.add_argument('--state-file',type=Path)
     parser.add_argument('--check-model-only',action='store_true',help='Load and verify the chosen model, then exit without game capture or input.')
@@ -577,7 +534,7 @@ def check_result_screen(args):
 
 
 def run_worker(args,store=None):
-    selected_point_model=point_model(ROOT,args.model)
+    selected_point_model=point_model(ROOT)
     # Windowed executables may have no Python standard streams, even when
     # their native handles were redirected by the launcher.
     args.output.parent.mkdir(parents=True, exist_ok=True)

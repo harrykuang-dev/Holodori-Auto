@@ -1,4 +1,6 @@
 """Bounded local diagnostics; image encoding never runs on the control thread."""
+
+from holodori.diagnostic_io import diagnostic_zip, encode_jpeg
 from collections import deque
 from pathlib import Path
 import json
@@ -20,7 +22,7 @@ def compact_jpeg(frame):
     scale = min(1., 1280/w)
     small = cv2.resize(frame, (round(w*scale), round(h*scale)), interpolation=cv2.INTER_AREA) if scale < 1 else frame
     for quality in (82, 72, 62, 50, 38):
-        ok, encoded = cv2.imencode('.jpg', small, [cv2.IMWRITE_JPEG_QUALITY, quality])
+        ok, encoded = encode_jpeg(small, quality)
         if not ok:
             raise OSError('JPEG encoding failed')
         if encoded.nbytes <= IMAGE_LIMIT:
@@ -30,7 +32,7 @@ def compact_jpeg(frame):
     while encoded.nbytes > IMAGE_LIMIT:
         h, w = small.shape[:2]
         small = cv2.resize(small, (max(1, round(w*.8)), max(1, round(h*.8))), interpolation=cv2.INTER_AREA)
-        ok, encoded = cv2.imencode('.jpg', small, [cv2.IMWRITE_JPEG_QUALITY, 50])
+        ok, encoded = encode_jpeg(small, 50)
         if not ok:
             raise OSError('JPEG encoding failed')
     return encoded.tobytes(), small.shape[:2], 50
@@ -167,7 +169,7 @@ class DiagnosticWriter:
         paths = list(dict.fromkeys(paths))
         output = self.directory/('diagnostics-'+time.strftime('%Y-%m-%d_%H-%M-%S')+'.zip')
         temporary = output.with_suffix('.zip.tmp')
-        with zipfile.ZipFile(temporary, 'w', zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
+        with diagnostic_zip(temporary) as archive:
             for path in paths:
                 if path.is_file():
                     archive.write(path, path.name)

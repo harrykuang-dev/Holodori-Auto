@@ -34,12 +34,12 @@ SKIP_DIRECTORIES = {
 SKIP_SUFFIXES = {".pyc", ".pyo", ".zip", ".7z", ".log", ".spec", ".pt", ".engine"}
 REQUIRED_MODULES = (
     "PyInstaller", "cv2", "numpy", "PIL", "tkinter", "win32api", "win32event",
-    "win32gui", "win32ui", "pygetwindow", "mss", "pydirectinput", "ddddocr",
+    "win32gui", "win32ui", "mss", "ddddocr",
     "onnxruntime", "numba", "llvmlite", "dxcam",
 )
 RUNTIME_DISTRIBUTIONS = (
-    "numpy", "opencv-python", "Pillow", "pywin32", "PyGetWindow", "mss",
-    "PyDirectInput", "ddddocr", "onnxruntime-directml", "numba", "llvmlite", "dxcam",
+    "numpy", "opencv-python", "Pillow", "pywin32", "mss",
+    "ddddocr", "onnxruntime-directml", "numba", "llvmlite", "dxcam",
     "comtypes", "PyInstaller",
     "pyinstaller-hooks-contrib",
 )
@@ -58,6 +58,8 @@ def runtime_file(relative: Path) -> bool:
     name = relative.name.lower()
     if "license" in name or "notice" in name or name == "copying":
         return ".git" not in relative.parts
+    if name in {'point-classifier-resnet18.onnx', 'point-classifier-resnet18.json'}:
+        return False
     if any(part in SKIP_DIRECTORIES for part in relative.parts):
         return False
     if relative.suffix.lower() in SKIP_SUFFIXES:

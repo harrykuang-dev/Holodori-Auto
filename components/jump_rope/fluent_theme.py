@@ -1,4 +1,6 @@
 """Cached rounded surfaces for native, keyboard-accessible ttk widgets."""
+
+from holodori.tk_theme import paint_photo
 from itertools import count
 import tkinter as tk
 from tkinter import ttk
@@ -173,12 +175,8 @@ class FluentTheme:
             ('Vertical.Scrollbar.thumb', {'expand': True, 'sticky': 'nswe'})]})])
 
     def raster(self, size, paint):
-        size = tuple(max(1, self.px(n)) for n in size)
-        image = Image.new('RGBA', tuple(n*4 for n in size))
-        paint(ImageDraw.Draw(image), image.size, 4*self.px(1))
-        photo = ImageTk.PhotoImage(image.resize(size, Image.Resampling.LANCZOS), master=self.root)
-        self.images.append(photo)
-        return photo
+        dimensions = tuple(max(1, self.px(n)) for n in size)
+        return paint_photo(self.root, self.images, dimensions, self.px(1), paint)
 
     def rounded(self, fill, border, radius, background, size=(240, 44)):
         def paint(draw, size, unit):

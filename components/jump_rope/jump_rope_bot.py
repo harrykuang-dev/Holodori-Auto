@@ -1,9 +1,10 @@
 """Full-frame event prediction and nonblocking 25ms jump input."""
+from holodori.windows import client_to_screen, mouse_button, move_cursor
 from collections import deque
 from dataclasses import asdict
 import ctypes,logging,threading,time
 import cv2
-import win32api,win32con,win32gui
+import win32api,win32gui
 from window_control import BotConfig,WindowController,GameNotFoundError
 from vision import GameCapture,StartupScreen,StartupNavigator,NoFreshFrameError,RecoveredFrameGap,FocusLostError
 from shared_gate import EventRoundGate
@@ -55,8 +56,8 @@ class JumpRopeBot(WindowController):
             if context['expires_ns'] is not None and called>context['expires_ns']:raise InputRejected('expired_or_superseded_frame')
             context['native_down_begin_ns']=called
         else:context['native_up_begin_ns']=time.perf_counter_ns()
-        flag=win32con.MOUSEEVENTF_LEFTDOWN if command=='down' else win32con.MOUSEEVENTF_LEFTUP
-        win32api.mouse_event(flag,0,0);returned=time.perf_counter_ns()
+        mouse_button(command == 'down')
+        returned=time.perf_counter_ns()
         if command=='down':
             context['down_ns']=returned;self.control.commit_jump(returned)
             self.last_tap_at=returned/1e9;self.input_times.append(self.last_tap_at)
@@ -74,8 +75,8 @@ class JumpRopeBot(WindowController):
         if not self.gate_type.gameplay_visible(frame):self.reset_evidence('hud_changed');return False
         point=self.gate_type.jump_position(frame)
         if point is None:raise RuntimeError('Jump button not found in current frame')
-        h,w=frame.shape[:2];screen_point=win32gui.ClientToScreen(self._hwnd,(round(w*point[0]),round(h*point[1])))
-        if win32api.GetCursorPos()!=screen_point:win32api.SetCursorPos(screen_point)
+        h,w=frame.shape[:2];screen_point=client_to_screen(self._hwnd,(round(w*point[0]),round(h*point[1])))
+        if win32api.GetCursorPos()!=screen_point:move_cursor(screen_point)
         context=dict(frame_id=self.frame_id,source_size=(w,h),expires_ns=decision.valid_until_ns,capture_ns=stamp,down_ns=None)
         return self.pulse.press(context,valid_until_ns=decision.valid_until_ns)
     def _loop(self):

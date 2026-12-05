@@ -4,6 +4,8 @@ Frames are written by the existing diagnostic worker, never the input callback.
 Each flushed append leaves a complete JSON document. No system query runs in
 the capture loop. Retention limits are explicit in the final record.
 """
+
+from holodori.diagnostic_io import diagnostic_zip, verify_zip
 from collections import Counter
 from datetime import datetime
 import hashlib
@@ -209,14 +211,12 @@ class SessionDiagnostics:
         if temporary.stat().st_size > limit:
             temporary.unlink(missing_ok=True)
             raise RuntimeError('Diagnostic ZIP exceeds the attachment budget; diagnostics.json is preserved')
-        with zipfile.ZipFile(temporary) as archive:
-            if archive.testzip() is not None:
-                raise RuntimeError('Diagnostic ZIP verification failed')
+        verify_zip(temporary)
         temporary.replace(self.archive)
         return self.archive
 
     def _zip(self, path, files):
-        with zipfile.ZipFile(path, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
+        with diagnostic_zip(path) as archive:
             for file in sorted(files):
                 archive.write(file, file.relative_to(self.directory).as_posix(),
                               compress_type=zipfile.ZIP_STORED if file.suffix == '.jpg' else zipfile.ZIP_DEFLATED)

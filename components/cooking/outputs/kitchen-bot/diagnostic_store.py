@@ -1,4 +1,6 @@
 """Complete on-disk event logs with bounded, opt-in game screenshots."""
+
+from holodori.diagnostic_io import diagnostic_zip, encode_jpeg
 from collections import Counter, OrderedDict
 import io
 import hashlib
@@ -10,7 +12,6 @@ import queue
 import re
 import threading
 import time
-import zipfile
 import zlib
 
 MAX_ARCHIVE_BYTES = 20_000_000
@@ -162,12 +163,12 @@ class Store:
                 ratio=min(1,1536/max(original))
                 if ratio<1:frame=cv2.resize(frame,None,fx=ratio,fy=ratio,interpolation=cv2.INTER_AREA)
                 for quality in (82,70,55):
-                    ok,data=cv2.imencode('.jpg',frame,[cv2.IMWRITE_JPEG_QUALITY,quality])
+                    ok,data=encode_jpeg(frame, quality)
                     if not ok:raise ValueError('JPEG encoder unavailable')
                     if len(data)<=MAX_IMAGE_BYTES:break
                 if len(data)>MAX_IMAGE_BYTES:
                     frame=cv2.resize(frame,None,fx=.65,fy=.65,interpolation=cv2.INTER_AREA)
-                    ok,data=cv2.imencode('.jpg',frame,[cv2.IMWRITE_JPEG_QUALITY,65])
+                    ok,data=encode_jpeg(frame, 65)
                 if not ok or len(data)>MAX_IMAGE_BYTES:
                     self.dropped['oversized_images']+=1;continue
                 with self.lock:
@@ -186,7 +187,7 @@ class Store:
         original=[frame.shape[1],frame.shape[0]]
         ratio=min(1,1536/max(original))
         if ratio<1:frame=cv2.resize(frame,None,fx=ratio,fy=ratio,interpolation=cv2.INTER_AREA)
-        ok,data=cv2.imencode('.jpg',frame,[cv2.IMWRITE_JPEG_QUALITY,92])
+        ok,data=encode_jpeg(frame, 92)
         if not ok:raise RuntimeError('Final result screenshot encoding failed')
         name=self.relative(path);saved='round-screenshots/'+name+'.jpg'
         file=self.root/saved;file.parent.mkdir(parents=True,exist_ok=True)
@@ -288,7 +289,7 @@ class Store:
             self.details['final_screenshots']=len(self.final_images)
             entries['image-index.json']=json.dumps(index,ensure_ascii=False,indent=2).encode('utf8')
             entries['diagnostic.json']=json.dumps(self.scrub(self.details),ensure_ascii=False,indent=2).encode('utf8')
-            with zipfile.ZipFile(pending,'w',zipfile.ZIP_DEFLATED,compresslevel=6) as archive:
+            with diagnostic_zip(pending) as archive:
                 for name in ('trace.jsonl','inputs.jsonl','round-results.jsonl'):
                     archive.write(self.root/name,name)
                 for info in self.final_images.values():
@@ -348,7 +349,7 @@ class Store:
                     if archive is not None:archive.close()
                     path=self.root/f'diagnostic-part-{len(staged)+1:03d}.pending'
                     staged.append(path)
-                    archive=zipfile.ZipFile(path,'w',zipfile.ZIP_DEFLATED,compresslevel=6)
+                    archive=diagnostic_zip(path)
                     estimate=22
                 archive.writestr(name,data);estimate+=cost
             if archive is not None:archive.close();archive=None

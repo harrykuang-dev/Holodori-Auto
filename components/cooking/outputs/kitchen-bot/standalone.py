@@ -6,6 +6,7 @@ F8 starts/pauses, Escape exits. Never clicks while another window has focus.
 from image_io import read_image
 import os,argparse,ctypes as C,json,queue,threading,time,hashlib,shutil
 from ctypes import wintypes as W
+from holodori.windows import bind_mouse_api, client_geometry, find_window, mouse_button, move_cursor
 from pathlib import Path
 import cv2,numpy as np
 from perception import Perception
@@ -27,17 +28,6 @@ class BitmapHeader(C.Structure):
               ('image_size',W.DWORD),('xppm',W.LONG),('yppm',W.LONG),
               ('used',W.DWORD),('important',W.DWORD)]
 
-class MouseInput(C.Structure):
-    _fields_=[('dx',W.LONG),('dy',W.LONG),('data',W.DWORD),
-              ('flags',W.DWORD),('time',W.DWORD),('extra',C.c_size_t)]
-class KeyboardInput(C.Structure):
-    _fields_=[('vk',W.WORD),('scan',W.WORD),('flags',W.DWORD),
-              ('time',W.DWORD),('extra',C.c_size_t)]
-class InputUnion(C.Union):
-    _fields_=[('mouse',MouseInput),('keyboard',KeyboardInput)]
-class Input(C.Structure):
-    _fields_=[('type',W.DWORD),('value',InputUnion)]
-
 class Desktop:
     def __init__(self,title):
         self.u=C.WinDLL('user32',use_last_error=True)
@@ -53,8 +43,7 @@ class Desktop:
         bind(self.u,'GetDC',[W.HWND],W.HDC)
         bind(self.u,'ReleaseDC',[W.HWND,W.HDC],C.c_int)
         bind(self.u,'GetAsyncKeyState',[C.c_int],C.c_short)
-        bind(self.u,'SetCursorPos',[C.c_int,C.c_int],W.BOOL)
-        bind(self.u,'SendInput',[W.UINT,C.POINTER(Input),C.c_int],W.UINT)
+        bind_mouse_api(self.u)
         bind(self.u,'IsWindow',[W.HWND],W.BOOL)
         bind(self.u,'IsIconic',[W.HWND],W.BOOL)
         bind(self.g,'CreateCompatibleDC',[W.HDC],W.HDC)
@@ -65,7 +54,7 @@ class Desktop:
         bind(self.g,'DeleteDC',[W.HDC],W.BOOL)
         try:self.u.SetProcessDpiAwarenessContext(C.c_void_p(-4))
         except AttributeError:self.u.SetProcessDPIAware()
-        self.hwnd=self.u.FindWindowW(None,title)
+        self.hwnd=find_window(title, user32=self.u)
         if not self.hwnd:raise RuntimeError('Game window not found: '+title)
         if self.u.IsIconic(self.hwnd):raise RuntimeError('Game window minimized: '+title)
         rect=W.RECT()
@@ -96,10 +85,10 @@ class Desktop:
     def focused(self):
         return self.u.IsWindow(self.hwnd) and not self.u.IsIconic(self.hwnd) and self.u.GetForegroundWindow()==self.hwnd
     def origin(self):
-        rect=W.RECT();point=W.POINT(0,0)
-        if not self.u.GetClientRect(self.hwnd,C.byref(rect)) or (rect.right,rect.bottom)!=(self.w,self.h):raise RuntimeError('Game window resized or closed; restart the program')
-        if not self.u.ClientToScreen(self.hwnd,C.byref(point)):raise C.WinError(C.get_last_error())
-        return point.x,point.y
+        x, y, width, height = client_geometry(self.hwnd, user32=self.u)
+        if (width, height) != (self.w, self.h):
+            raise RuntimeError('Game window resized or closed; restart the program')
+        return x, y
     def capture(self):
         if not self.focused():return None
         x,y=self.origin()
@@ -110,18 +99,17 @@ class Desktop:
         if not 0<=x<self.w or not 0<=y<self.h:raise RuntimeError('Click is outside the game')
         ox,oy=self.origin()
         cursor_started=time.monotonic()
-        if not self.u.SetCursorPos(ox+x,oy+y):raise C.WinError(C.get_last_error())
+        move_cursor((ox + x, oy + y), user32=self.u)
         # Unity samples its pointer during the game loop. Give it a render
         # frame to see the move before the button-down arrives.
         time.sleep(.025)
         if self.should_stop() or not self.focused():return False
-        down=Input(0,InputUnion(mouse=MouseInput(0,0,0,2,0,0)))
-        up=Input(0,InputUnion(mouse=MouseInput(0,0,0,4,0,0)))
         mouse_down_started=time.monotonic()
-        if self.u.SendInput(1,C.byref(down),C.sizeof(Input))!=1:raise C.WinError(C.get_last_error())
-        try:time.sleep(.025)
+        mouse_button(True, user32=self.u)
+        try:
+            time.sleep(.025)
         finally:
-            if self.u.SendInput(1,C.byref(up),C.sizeof(Input))!=1:raise C.WinError(C.get_last_error())
+            mouse_button(False, user32=self.u)
         self.last_click_profile={'cursor_move_started':cursor_started,'mouse_down_dispatch_started':mouse_down_started,'mouse_up_completed':time.monotonic()}
         return True
     def close(self):
@@ -317,7 +305,7 @@ def main(model=None,status_callback=None):
     parser.add_argument('--seconds',type=int,default=300);parser.add_argument('--fps',type=int,default=20)
     parser.add_argument('--output',type=Path,default=Path(__file__).resolve().parent/'runs')
     parser.add_argument('--diagnostic-lossless-interval',type=float,default=2.0,help='Minimum seconds between failed tracking PNG pairs.')
-    parser.add_argument('--point-model',default=str(model_path('point-classifier-resnet18')))
+    parser.add_argument('--point-model',default=str(model_path('point-classifier-resnet101')))
     parser.add_argument('--autostart',action='store_true',help='Start after model loading only if the game is foreground.')
     parser.add_argument('--wait-for-focus',action='store_true',help='After an explicit start request, wait for the game foreground.')
     parser.add_argument('--games',type=int,default=5,help='Positive number of games; defaults to five.')

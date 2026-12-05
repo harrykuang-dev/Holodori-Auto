@@ -1,4 +1,6 @@
 """Lightweight native interface. All Tk operations run on the main thread."""
+
+from holodori.storage import write_json
 import ctypes
 try:
     ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
@@ -167,9 +169,7 @@ class HololiveBotUI:
         data = dict(language=self.language.get(), start_key=self.start_key,
                     stop_key=self.stop_key, strategy=self.strategy.get())
         try:
-            temporary = SETTINGS_FILE.with_suffix('.tmp')
-            temporary.write_text(json.dumps(data,ensure_ascii=False),encoding='utf-8')
-            temporary.replace(SETTINGS_FILE)
+            write_json(SETTINGS_FILE, data)
         except OSError: pass
 
     def build(self):

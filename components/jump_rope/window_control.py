@@ -4,6 +4,7 @@ import ctypes,logging,threading,time
 from dataclasses import dataclass
 from pathlib import Path
 import win32api,win32con,win32gui
+from holodori.windows import client_to_screen, find_window, mouse_button, move_cursor
 from vision import RoundGate,StartupScreen
 from timing_control import DEFAULT_TIMING_POSITION,validate_timing_position
 LOG=logging.getLogger('jump-rope-auto')
@@ -72,7 +73,7 @@ class WindowController:
             reset=getattr(self,'reset_evidence',None)
             if reset:reset('focus_lost')
             if self._mouse_down:
-                win32api.mouse_event(win32con.MOUSEEVENTF_LEFTUP,0,0)
+                mouse_button(False)
                 self._mouse_down=False
         ready=self.focus_recovery.ensure(self._hwnd,stopped=self._stopped,release=release)
         if self.focus_recovery.successes!=before:
@@ -88,7 +89,7 @@ class WindowController:
             return self._stop.is_set() or self._external_stop()
 
     def find_game(self) -> int:
-            hwnd = win32gui.FindWindow(self.config.window_class, self.config.window_title)
+            hwnd = find_window(self.config.window_title, self.config.window_class)
             if not hwnd or not win32gui.IsWindow(hwnd):
                 raise GameNotFoundError(
                     f'找不到遊戲視窗 "{self.config.window_title}"。請先開啟遊戲。'
@@ -160,8 +161,8 @@ class WindowController:
             x, y = StartupScreen.BUTTONS[action]
             left, top, right, bottom = win32gui.GetClientRect(self._hwnd)
             client = (round((right-left)*x), round((bottom-top)*y))
-            win32api.SetCursorPos(win32gui.ClientToScreen(self._hwnd, client))
-            win32api.mouse_event(win32con.MOUSEEVENTF_LEFTDOWN, 0, 0)
+            move_cursor(client_to_screen(self._hwnd, client))
+            mouse_button(True)
             self._mouse_down = True
             self.focus_recovery.note('menu_input_down',action=action,client_point=client)
             self.menu_actions.append((action, self._clock()))
@@ -170,7 +171,7 @@ class WindowController:
                 # Hold across several Unity frames so a newly opened page receives it.
                 self._sleep(0.12)
             finally:
-                win32api.mouse_event(win32con.MOUSEEVENTF_LEFTUP, 0, 0)
+                mouse_button(False)
                 self._mouse_down = False
                 self.focus_recovery.note('menu_input_up',action=action)
             return True

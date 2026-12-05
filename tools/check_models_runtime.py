@@ -1,4 +1,4 @@
-"""Warm both original cooking model options without desktop capture or input.
+"""Warm the Cooking ResNet101 model without desktop capture or input.
 
 The upstream --check-model-only path loads and exercises the real inference
 kernels using synthetic arrays, then exits before creating a game adapter.
@@ -17,7 +17,7 @@ import traceback
 
 
 ROOT = Path(__file__).resolve().parents[1]
-MODELS = ("resnet18", "resnet101")
+MODELS = ("resnet101",)
 
 
 def worker_command(model: str, directory: Path, executable: Path | None) -> list[str]:

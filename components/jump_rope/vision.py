@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes
+from holodori.windows import client_geometry
 from pathlib import Path
 import sys
 import time
@@ -82,8 +83,7 @@ class ScreenCapture:
             raise RuntimeError('遊戲視窗已關閉')
         if (win32gui.IsIconic(self.hwnd) or win32gui.GetForegroundWindow() != self.hwnd):
             raise FocusLostError('高速擷取需要遊戲在前景且未最小化')
-        _, _, width, height = win32gui.GetClientRect(self.hwnd)
-        x, y = win32gui.ClientToScreen(self.hwnd, (0, 0))
+        x, y, width, height = client_geometry(self.hwnd)
         user = ctypes.windll.user32
         vx, vy = user.GetSystemMetrics(76), user.GetSystemMetrics(77)
         vw, vh = user.GetSystemMetrics(78), user.GetSystemMetrics(79)

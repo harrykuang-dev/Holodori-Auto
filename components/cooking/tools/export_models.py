@@ -29,7 +29,6 @@ def export(destination):
         'segmenter-adapted': 'outputs/kitchen-bot/segmenter-adapted.pt',
         'segmenter-positive-surfaces': 'outputs/kitchen-bot/segmenter-positive-surfaces.pt',
         'icon-classifier': 'outputs/kitchen-bot/icon-classifier.pt',
-        'point-classifier-resnet18': 'outputs/kitchen-labeler/point-classifier-resnet18.pt',
         'point-classifier-resnet101': 'outputs/kitchen-labeler/point-classifier-resnet101.pt',
     }
     for name, relative in checkpoints.items():

@@ -5,10 +5,11 @@ the first launch when available.
 """
 from __future__ import annotations
 
+from holodori.storage import write_json
+
 import json
 import os
 from pathlib import Path
-import tempfile
 
 from .physical_keys import NAMED_KEYS, captured_hotkey, parse_stop_hotkey as _parse_stop_hotkey
 
@@ -95,20 +96,4 @@ def load_settings() -> dict:
 def save_settings(settings: dict) -> None:
     """Validate first, then atomically replace only the shared settings file."""
     normalized = normalize_settings(settings)
-    destination = settings_path()
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    temporary = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            mode='w', encoding='utf-8', dir=destination.parent,
-            prefix='.settings-', suffix='.tmp', delete=False,
-        ) as stream:
-            temporary = Path(stream.name)
-            json.dump(normalized, stream, ensure_ascii=False, indent=2)
-            stream.write('\n')
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, destination)
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
+    write_json(settings_path(), normalized, indent=2, newline=True)

@@ -10,7 +10,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 ALLOWED = {'models/inference/'+name+extension
            for name in ('icon-classifier','segmenter-adapted','segmenter-positive-surfaces',
-                        'point-classifier-resnet18','point-classifier-resnet101')
+                        'point-classifier-resnet101')
            for extension in ('.onnx','.json')}
 
 

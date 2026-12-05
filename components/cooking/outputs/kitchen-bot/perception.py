@@ -24,7 +24,7 @@ def constrain_recipe(cards):
     return out
 
 class Perception:
-    def __init__(self,point_model='point-classifier-resnet18.onnx',backend=None):
+    def __init__(self,point_model='point-classifier-resnet101.onnx',backend=None):
         cv2.setNumThreads(2)
         self.runtime=InferenceRuntime(backend)
         self.model=ModelSession('segmenter-adapted',self.runtime)

@@ -13,7 +13,6 @@ Keep `_internal` beside the EXE. Python, the inference libraries and all five mo
 ## Features
 
 - Recognizes recipe ingredients, remaining quantities and tray contents, then plans ingredient picks, clearing triples and plate shuffles.
-- Two recognition options: **Standard** (ResNet18) and **Advanced** (ResNet101). Standard has lower computing requirements; Advanced suits more powerful PCs.
 - Start automatically loads and warms up the selected model, then brings the game to the foreground and begins. The point classifier also verifies on-demand supplemental candidates.
 - Configurable game target, with automatic continuation after a completed game.
 - Six interface languages: English, Traditional Chinese, Japanese, Korean, Indonesian and Simplified Chinese. The language choice applies to the program interface.

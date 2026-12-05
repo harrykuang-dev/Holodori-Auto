@@ -18,8 +18,7 @@ def start():
     global child,stream
     if child is not None and child.poll() is None:return
     stream=(root_path/'launcher.log').open('w',encoding='utf8')
-    point_model='../kitchen-labeler/point-classifier-human.pt' if (root_path.parent/'kitchen-labeler/point-classifier-human.pt').exists() else 'point-classifier.pt'
-    child=subprocess.Popen([sys.executable,str(root_path/'standalone.py'),'--point-model',point_model,'--games',games.get()],cwd=root_path,stdout=stream,stderr=subprocess.STDOUT,creationflags=subprocess.CREATE_NO_WINDOW)
+    child=subprocess.Popen([sys.executable,str(root_path/'standalone.py'),'--games',games.get()],cwd=root_path,stdout=stream,stderr=subprocess.STDOUT,creationflags=subprocess.CREATE_NO_WINDOW)
     status.set('Loading models. Return to game and press F8 after Ready appears in launcher.log.')
     window.after(1000,monitor)
 def monitor():

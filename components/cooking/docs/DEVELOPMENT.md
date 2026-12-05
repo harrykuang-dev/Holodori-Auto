@@ -29,10 +29,10 @@ py -3.13 -m venv .venv-runtime
 封裝程式可只載入與暖機模型，核對後退出：
 
 ```powershell
-.\Collect-Cooking-Auto-v1.1.2.exe --worker --model resnet18 --check-model-only --games 1 --output .\model-check\runs --control-file .\model-check\stop
+.\Collect-Cooking-Auto-v1.1.2.exe --worker --model resnet101 --check-model-only --games 1 --output .\model-check\runs --control-file .\model-check\stop
 ```
 
-將 `resnet18` 改成 `resnet101` 可核對進階模型。環境變數 `COOKING_INFERENCE_BACKEND=cpu` 可核對CPU路徑。結果包含實際後端、精度、GPU、暖機狀態與PyTorch載入檢查；此命令不建立遊戲擷取或輸入介面。
+環境變數 `COOKING_INFERENCE_BACKEND=cpu` 可核對CPU路徑。結果包含實際後端、精度、GPU、暖機狀態與PyTorch載入檢查；此命令不建立遊戲擷取或輸入介面。
 
 ## 診斷格式
 
@@ -55,7 +55,7 @@ GUI開發者模式在正常停止或例外結束後產生ZIP，每個ZIP硬上�
 開發用直接CLI保留完整記錄入口：
 
 ```powershell
-.\.venv\Scripts\python.exe outputs\kitchen-bot\standalone.py --point-model models/inference/point-classifier-resnet18.onnx --games 5
+.\.venv\Scripts\python.exe outputs\kitchen-bot\standalone.py --point-model models/inference/point-classifier-resnet101.onnx --games 5
 ```
 
 此入口預設保存原生尺寸錄影及完整逐幀資料，容量需求與GUI診斷包不同。

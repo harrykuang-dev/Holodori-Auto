@@ -623,7 +623,7 @@ class EmbeddedSession:
             elif action == 'dialog' and self.smoke:
                 # Test original help dialogs, without starting any automation.
                 method = {'high_low': 'show_strategy_help', 'fishing': 'show_developer_help',
-                          'jump_rope': 'show_help', 'cooking': 'show_model_help',
+                          'jump_rope': 'show_help', 'cooking': 'show_developer_help',
                           'puka_puka': 'show_help'}[self.spec.id]
                 getattr(self.app, method)()
                 self.root.after(150, self.close_dialogs)

@@ -32,7 +32,7 @@ FIELDS = {
         "target": "3", "timing": 0.65, "diagnostics": True, "score_mode": "custom", "score_amount": "125",
     },
     "cooking": {
-        "model": "resnet101", "games": "3", "developer_mode": True,
+        "games": "3", "developer_mode": True,
     },
     "puka_puka": {"rounds": "7", "auto_refill": True},
 }

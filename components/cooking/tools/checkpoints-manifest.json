@@ -1,8 +1,7 @@
 {
   "runtime_version": "1788474ecc76cfb8",
-  "point_model_default": "resnet18",
+  "point_model_default": "resnet101",
   "point_model_options": [
-    "resnet18",
     "resnet101"
   ],
   "files": {
@@ -21,10 +20,6 @@
     "outputs/kitchen-labeler/point-classifier-resnet101.pt": {
       "sha256": "89de05b4e15da51e9117dfa7cfb5c69973a20e79f1165fa8811ff26b94e30619",
       "bytes": 170884299
-    },
-    "outputs/kitchen-labeler/point-classifier-resnet18.pt": {
-      "sha256": "17dd93c60b7cbc3042775c0c471257747aa194f5f71fa611e0b71d9e0d1202ad",
-      "bytes": 44849995
     }
   },
   "radius_profile": "required_65",

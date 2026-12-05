@@ -1,6 +1,8 @@
 """Bounded per-round images and observations for one session-wide diagnostic."""
 from __future__ import annotations
 
+from holodori.diagnostic_io import encode_jpeg
+
 from collections import Counter, defaultdict, deque
 from contextlib import nullcontext
 from pathlib import Path
@@ -17,7 +19,7 @@ JPEG_LIMIT = 96 * 1024
 
 def jpeg_bytes(frame):
     for quality in (85, 75, 65, 50, 35, 20):
-        ok, data = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, quality])
+        ok, data = encode_jpeg(frame, quality)
         if ok and len(data) <= JPEG_LIMIT:
             return data.tobytes()
     raise RuntimeError('Diagnostic screenshot exceeds its size budget')

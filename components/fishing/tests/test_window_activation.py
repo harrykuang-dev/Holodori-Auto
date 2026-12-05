@@ -1,7 +1,7 @@
 """All Win32 calls are mocked; never activates or sends keys to a game."""
 import unittest
 from unittest.mock import Mock, patch
-from auto_fishing import WindowCapture, run
+from auto_fishing import WindowCapture, find_game_window, run
 from gui import FishingApp
 
 
@@ -10,6 +10,15 @@ class WindowActivationTests(unittest.TestCase):
         window=WindowCapture.__new__(WindowCapture)
         window.hwnd=123
         return window
+
+    def test_window_lookup_prefers_the_foreground_game_with_the_exact_title(self):
+        with patch('auto_fishing.ctypes.windll.user32') as user32:
+            user32.GetForegroundWindow.return_value = 123
+            def title(_hwnd, caption, _size):
+                caption.value = 'hololive-Dreams'
+            user32.GetWindowTextW.side_effect = title
+            self.assertEqual(find_game_window('hololive-Dreams'), 123)
+            user32.FindWindowW.assert_not_called()
 
     def test_game_already_foreground_is_untouched_even_on_repeated_start(self):
         with (patch('auto_fishing.win32gui.GetForegroundWindow',return_value=123),

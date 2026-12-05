@@ -1,8 +1,9 @@
 """In-memory counters and validated, persistent shortcut preferences."""
+
+from holodori.storage import write_json
 import json
 import os
 from pathlib import Path
-import tempfile
 
 from holodori.physical_keys import NAMED_KEYS, captured_hotkey, parse_stop_hotkey
 
@@ -34,21 +35,8 @@ def load_shortcuts():
 
 def save_shortcuts(values):
     normalized = validated_shortcuts(values)
-    destination = shortcuts_path()
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    temporary = None
-    try:
-        with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=destination.parent,
-                                         prefix='.shortcuts-', suffix='.tmp', delete=False) as stream:
-            temporary = Path(stream.name)
-            json.dump(normalized, stream, ensure_ascii=False, indent=2)
-            stream.write('\n')
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, destination)
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
+    write_json(shortcuts_path(), normalized, indent=2, newline=True)
+
 
 def stop_hotkey_pressed(value, get_state):
     modifiers,vk = parse_stop_hotkey(value)

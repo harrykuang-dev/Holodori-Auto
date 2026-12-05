@@ -2,7 +2,6 @@
 
 No training framework is imported by this module or either runtime backend.
 """
-import contextlib
 import ctypes as C
 import hashlib
 import json
@@ -12,6 +11,8 @@ import sys
 import threading
 import numpy as np
 from gpu_adapters import directml_adapter
+from holodori.cuda import Buffer as SharedBuffer, CudaDriver as SharedCudaDriver
+from holodori.storage import write_bytes, write_json
 
 MODEL_DIRECTORY = Path(getattr(sys,'_MEIPASS',Path(__file__).resolve().parents[2]))/'models/inference'
 _TRT_LOGGER = None
@@ -35,78 +36,19 @@ def _prepare_libraries():
     activate_tensorrt_component()
 
 
-class CudaDriver:
-    """CUDA Driver API; the NVIDIA driver supplies nvcuda.dll."""
+class CudaDriver(SharedCudaDriver):
     def __init__(self):
-        self.lib = C.WinDLL('nvcuda.dll') if os.name == 'nt' else C.CDLL('libcuda.so.1')
-        pointer = C.c_void_p; device_pointer = C.c_uint64
-        signatures = {
-            'cuInit':[C.c_uint], 'cuDriverGetVersion':[C.POINTER(C.c_int)],
-            'cuDeviceGetCount':[C.POINTER(C.c_int)], 'cuDeviceGet':[C.POINTER(C.c_int),C.c_int],
-            'cuDeviceGetName':[C.c_char_p,C.c_int,C.c_int],
-            'cuDeviceGetAttribute':[C.POINTER(C.c_int),C.c_int,C.c_int],
-            'cuDevicePrimaryCtxRetain':[C.POINTER(pointer),C.c_int],
-            'cuDevicePrimaryCtxRelease_v2':[C.c_int],
-            'cuCtxPushCurrent_v2':[pointer], 'cuCtxPopCurrent_v2':[C.POINTER(pointer)],
-            'cuStreamCreate':[C.POINTER(pointer),C.c_uint],
-            'cuStreamDestroy_v2':[pointer], 'cuStreamSynchronize':[pointer],
-            'cuMemAlloc_v2':[C.POINTER(device_pointer),C.c_size_t],
-            'cuMemFree_v2':[device_pointer],
-            'cuMemHostAlloc':[C.POINTER(pointer),C.c_size_t,C.c_uint],
-            'cuMemFreeHost':[pointer],
-            'cuMemcpyHtoDAsync_v2':[device_pointer,pointer,C.c_size_t,pointer],
-            'cuMemcpyDtoHAsync_v2':[pointer,device_pointer,C.c_size_t,pointer],
-        }
-        for name, args in signatures.items():
-            function = getattr(self.lib,name); function.argtypes=args;function.restype=C.c_int
-        self.call('cuInit',0)
-        count=C.c_int();self.call('cuDeviceGetCount',C.byref(count))
-        if count.value<1:raise RuntimeError('No NVIDIA CUDA GPU')
-        device=C.c_int();self.call('cuDeviceGet',C.byref(device),0);self.device=device.value
-        major=C.c_int();minor=C.c_int();version=C.c_int();name=C.create_string_buffer(256)
-        self.call('cuDeviceGetAttribute',C.byref(major),75,self.device)
-        self.call('cuDeviceGetAttribute',C.byref(minor),76,self.device)
-        self.call('cuDriverGetVersion',C.byref(version))
-        self.call('cuDeviceGetName',name,256,self.device)
-        if (major.value,minor.value)<(7,5):raise RuntimeError('TensorRT requires a Turing or newer GPU')
-        self.info={'gpu':name.value.decode(errors='replace'),'compute':f'{major.value}.{minor.value}',
-                   'driver_api':version.value,'device':self.device}
-        self.context=C.c_void_p();self.call('cuDevicePrimaryCtxRetain',C.byref(self.context),self.device)
-
-    def call(self,name,*arguments):
-        result=getattr(self.lib,name)(*arguments)
-        if result:raise RuntimeError(f'CUDA {name} failed ({result})')
-
-    @contextlib.contextmanager
-    def current(self):
-        self.call('cuCtxPushCurrent_v2',self.context)
-        try:yield
-        finally:
-            previous=C.c_void_p();self.call('cuCtxPopCurrent_v2',C.byref(previous))
-
-    def __del__(self):
-        if getattr(self,'context',None):
-            try:self.call('cuDevicePrimaryCtxRelease_v2',self.device)
-            except Exception:pass
+        super().__init__(honor_disabled_mask=False)
+        # Retain the metadata format used by existing Cooking engine caches.
+        capability = self.info.pop('capability')
+        self.info['compute'] = f"{capability[0]}.{capability[1]}"
+        self.info['device'] = self.device
 
 
-class Buffer:
-    def __init__(self,driver,size):
-        self.driver=driver;self.size=size;self.device=C.c_uint64();self.host=C.c_void_p()
-        try:
-            driver.call('cuMemAlloc_v2',C.byref(self.device),size)
-            driver.call('cuMemHostAlloc',C.byref(self.host),size,0)
-            self.array=np.ctypeslib.as_array((C.c_ubyte*size).from_address(self.host.value))
-        except BaseException:
-            self.close();raise
-
-    def close(self):
-        if self.device.value:
-            try:self.driver.call('cuMemFree_v2',self.device)
-            finally:self.device=C.c_uint64()
-        if self.host.value:
-            try:self.driver.call('cuMemFreeHost',self.host)
-            finally:self.host=C.c_void_p()
+class Buffer(SharedBuffer):
+    def __init__(self, driver, size):
+        super().__init__(driver, (size,), np.uint8)
+        self.size = size
 
 
 class TensorRTSession:
@@ -174,10 +116,8 @@ class TensorRTSession:
         check_cancelled()
         if serialized is None:raise RuntimeError('TensorRT engine build failed')
         data=bytes(serialized);info={'key':key,'sha256':hashlib.sha256(data).hexdigest()}
-        temporary=file.with_suffix('.pending-'+str(os.getpid()))
-        temporary.write_bytes(data);temporary.replace(file)
-        temporary=sidecar.with_suffix('.pending-'+str(os.getpid()))
-        temporary.write_text(json.dumps(info,indent=2),encoding='utf-8');temporary.replace(sidecar)
+        write_bytes(file, data)
+        write_json(sidecar, info, indent=2)
         return data
 
     def _buffer(self,name,shape,dtype):

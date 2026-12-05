@@ -14,7 +14,7 @@ class WindowCaptureTests(unittest.TestCase):
         self.user32.GetForegroundWindow.return_value = self.window._hWnd
         self.enterContext(patch.object(auto_bot, '_user32', self.user32))
         self.enterContext(patch.object(auto_bot, '_capture_context', {'hwnd': 31}))
-        self.enterContext(patch.object(auto_bot, 'find_game_window', return_value=self.window))
+        self.enterContext(patch.object(auto_bot, 'find_game_window', return_value=self.window._hWnd))
         self.geometry = self.enterContext(patch.object(
             auto_bot, '_get_client_geometry', return_value=(100, 150, 1600, 900)))
         self.capture = self.enterContext(patch.object(auto_bot, '_capture_client_with_printwindow'))

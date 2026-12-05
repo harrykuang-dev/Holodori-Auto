@@ -89,10 +89,12 @@ class Lifecycle(unittest.TestCase):
         self.assertTrue(app.burst_option.instate(['disabled']))
 
     def test_idle_hotkey_loads_selected_model_and_settings(self):
-        app=self.app;app.model.set('resnet101');app.games.set('10')
+        app=self.app;app.games.set('10')
         app.messages.put(('start',None));app.poll()
         self.assertEqual(app.run_state,'loading')
         self.assertIn('resnet101',app.child.command)
+        self.assertFalse(hasattr(app, 'model_choices'))
+        self.assertFalse(hasattr(app, 'model_help'))
         self.assertIn('10',app.child.command)
         self.assertTrue(app.stop_listener.enabled)
         self.assertFalse(app.start_listener.enabled)
@@ -155,13 +157,13 @@ class Lifecycle(unittest.TestCase):
         self.assertEqual(app.run_state,'error')
 
     def test_help_defers_automatic_start_until_closed(self):
-        app=self.app;app.start();app.show_model_help()
+        app=self.app;app.start();app.show_developer_help()
         gui.publish_state(app.state_path,'ready')
         with patch.object(gui,'request_game_foreground') as focus:
             app.poll();focus.assert_not_called()
             self.assertTrue(app.start_requested)
             self.assertFalse(app.start_path.exists())
-            app.close_model_help();app.poll();focus.assert_called_once()
+            app.close_help();app.poll();focus.assert_called_once()
         self.assertTrue(app.start_path.exists())
 
     def test_closing_during_loading_cancels_start(self):
@@ -173,12 +175,12 @@ class Lifecycle(unittest.TestCase):
         self.assertFalse(app.start_path.exists())
 
     def test_help_blocks_idle_button_and_hotkey(self):
-        app=self.app;app.show_model_help();app.start()
+        app=self.app;app.show_developer_help();app.start()
         app.messages.put(('start',None));app.poll()
         self.assertIsNone(app.child)
         self.assertFalse(app.start_listener.enabled)
         self.assertTrue(app.start_button.instate(['disabled']))
-        app.close_model_help()
+        app.close_help()
         self.assertTrue(app.start_listener.enabled)
 
     def test_language_change_preserves_pending_start_and_progress(self):

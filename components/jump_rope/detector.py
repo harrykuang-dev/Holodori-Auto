@@ -4,6 +4,7 @@ import hashlib,json,logging,os,time
 from pathlib import Path
 import numpy as np
 from model_runtime import RopeDetector,DirectMLRopeDetector
+from holodori.storage import write_bytes, write_json
 ROOT=Path(__file__).resolve().parent
 LOG=logging.getLogger('jump-rope-auto')
 
@@ -67,9 +68,9 @@ def _resolve_engine(driver,precision,stopped):
     if serialized is None:raise RuntimeError('TensorRT model preparation failed')
     if stopped():raise InterruptedError('Model preparation stopped')
     cache.mkdir(parents=True,exist_ok=True)
-    temporary=engine.with_suffix('.tmp');temporary.write_bytes(bytes(serialized));temporary.replace(engine)
+    write_bytes(engine, bytes(serialized))
     record=dict(key=fingerprint,sha256=hashlib.sha256(bytes(serialized)).hexdigest())
-    meta_tmp=metadata.with_suffix('.tmp');meta_tmp.write_text(json.dumps(record,indent=2),encoding='utf-8');meta_tmp.replace(metadata)
+    write_json(metadata, record, indent=2)
     return engine
 
 def create_gpu_runtime(stopped,engine):

@@ -2,9 +2,9 @@
 
 > Current source / 目前原始碼 [components/cooking](../../components/cooking/). [Original reference / 原始文件](https://github.com/harrykuang-dev/Hololive-Dreams-Collect-Cooking-Auto/blob/90c09a242fe335284588d895482a25efe17c3ba6/docs/model-options.md) describes the historical standalone layout and commands. For the current program, use the [shared build and validation instructions](../ARCHITECTURE.md).
 
-介面提供「標準」（ResNet18）與「進階」（ResNet101），預設標準。選擇會保存，下次開啟沿用；執行期間不能切換，停止後可重新選擇。
+料理的點位辨識使用 ResNet101。
 
-ResNet18運算需求較低，ResNet101模型較大。介面採用單選鈕，旁邊的「？」可直接開啟兩種模型的說明。
+
 
 先進入料理遊戲，選擇模型與局數，再按「開始」或開始快捷鍵。程式會在獨立程序載入模型並暖機，完成後嘗試還原遊戲視窗並切到前景，確認遊戲位於前景後自動開始。載入中可按「停止」或停止快捷鍵取消，不會接著開始遊戲。
 

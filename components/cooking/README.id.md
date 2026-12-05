@@ -13,7 +13,6 @@ Pertahankan folder `_internal` di samping EXE. Python, pustaka inferensi dan kel
 ## Fitur
 
 - Mengenali resep, jumlah bahan yang masih diperlukan dan isi slot, lalu merencanakan pengambilan bahan, pencocokan tiga benda dan pengocokan piring.
-- Pilihan **Standar** (ResNet18) dan **Lanjutan** (ResNet101). Standar membutuhkan komputasi lebih rendah; Lanjutan sesuai untuk komputer yang lebih bertenaga.
 - Mulai memuat dan menyiapkan model yang dipilih secara otomatis, lalu membawa game ke depan dan memulai. Model klasifikasi titik juga memverifikasi kandidat tambahan sesuai kebutuhan.
 - Target jumlah permainan, kelanjutan otomatis setelah satu permainan selesai, dan berhenti ketika target tercapai.
 - Enam bahasa antarmuka: Inggris, Mandarin Tradisional, Jepang, Korea, Indonesia dan Mandarin Sederhana. Pilihan bahasa berlaku pada antarmuka program.

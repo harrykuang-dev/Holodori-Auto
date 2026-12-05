@@ -37,7 +37,7 @@ GUI開發者模式在正常停止或例外結束後產生ZIP，每個ZIP硬上�
 開發用直接CLI保留完整記錄入口：
 
 ```powershell
-python components/cooking/outputs/kitchen-bot/standalone.py --point-model components/cooking/models/inference/point-classifier-resnet18.onnx --games 5
+python components/cooking/outputs/kitchen-bot/standalone.py --point-model components/cooking/models/inference/point-classifier-resnet101.onnx --games 5
 ```
 
 此入口預設保存原生尺寸錄影及完整逐幀資料，容量需求與GUI診斷包不同。

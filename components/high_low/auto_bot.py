@@ -1,9 +1,9 @@
-import pygetwindow as gw
 import mss
+import win32api
 import numpy as np
 import cv2
-import pydirectinput
 import ctypes
+from holodori.windows import bind_mouse_api, client_geometry, largest_named_window, mouse_button, move_cursor
 from ctypes import wintypes
 import random
 import time
@@ -68,6 +68,7 @@ except Exception:
 
 _user32 = ctypes.windll.user32
 _gdi32 = ctypes.windll.gdi32
+bind_mouse_api(_user32)
 _capture_context = None
 
 _user32.GetClientRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
@@ -234,31 +235,12 @@ class HighLowCounter:
 
 # ================= 2. 视觉识别与控制 =================
 def find_game_window():
-    """Return the real game window using an exact title match.
-
-    ``getWindowsWithTitle`` performs a substring search.  A browser tab or
-    Explorer window containing the repository name therefore used to win the
-    race and get captured instead of the game.  Compare every returned window
-    title exactly and prefer the largest exact match.
-    """
-    expected = GAME_TITLE.casefold().strip()
-    matches = [
-        win for win in gw.getAllWindows()
-        if win.title.casefold().strip() == expected and getattr(win, "_hWnd", None)
-    ]
-    if not matches:
-        return None
-    return max(matches, key=lambda win: max(0, win.width) * max(0, win.height))
+    """Find the largest visible window with the exact game title."""
+    return largest_named_window(GAME_TITLE)
 
 
 def _get_client_geometry(hwnd):
-    rect = wintypes.RECT()
-    origin = wintypes.POINT(0, 0)
-    if not _user32.GetClientRect(hwnd, ctypes.byref(rect)):
-        raise ctypes.WinError()
-    if not _user32.ClientToScreen(hwnd, ctypes.byref(origin)):
-        raise ctypes.WinError()
-    return origin.x, origin.y, rect.right - rect.left, rect.bottom - rect.top
+    return client_geometry(hwnd, user32=_user32)
 
 
 def _capture_client_with_printwindow(hwnd, width, height):
@@ -314,10 +296,9 @@ def _usable_client_geometry(hwnd):
 def capture_game_window():
     global _capture_context
     _capture_context = None
-    win = find_game_window()
-    if win is None:
+    hwnd = find_game_window()
+    if hwnd is None:
         return None, 0, 0
-    hwnd = win._hWnd
     rect = _usable_client_geometry(hwnd)
     if rect is None:
         # Forcing Unity to restore during capture can leave a title-only window.
@@ -384,14 +365,19 @@ def safe_click(rel_x, rel_y, win_left, win_top):
     target_x = client_left + round(rel_x * client_width / REFERENCE_WIDTH) + offset_x
     target_y = client_top + round(rel_y * client_height / REFERENCE_HEIGHT) + offset_y
 
-    pydirectinput.moveTo(target_x, target_y)
-    time.sleep(random.uniform(0.02, 0.05))
-
-    pydirectinput.mouseDown()
-    time.sleep(random.uniform(0.05, 0.08))
-    pydirectinput.mouseUp()
-
-    time.sleep(random.uniform(0.05, 0.1))
+    if win32api.GetCursorPos() == (0, 0):
+        raise RuntimeError("Mouse fail-safe triggered at the upper-left corner")
+    move_cursor((target_x, target_y), user32=_user32)
+    # Preserve the pauses formerly applied by PyDirectInput after each action.
+    time.sleep(.1 + random.uniform(0.02, 0.05))
+    if win32api.GetCursorPos() == (0, 0) or _user32.GetForegroundWindow() != hwnd:
+        return False
+    mouse_button(True, user32=_user32)
+    try:
+        time.sleep(.1 + random.uniform(0.05, 0.08))
+    finally:
+        mouse_button(False, user32=_user32)
+    time.sleep(.1 + random.uniform(0.05, 0.1))
     return True
 
 

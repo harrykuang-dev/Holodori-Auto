@@ -1,7 +1,9 @@
 """Cooking's native ttk visual theme. Raster tiles are created once per DPI."""
+
+from holodori.tk_theme import paint_photo
 import tkinter as tk
 from tkinter import ttk
-from PIL import Image, ImageDraw, ImageFont, ImageTk
+from PIL import ImageFont
 
 BG, SURFACE, TEXT, MUTED = '#F5F5F5', '#FFFFFF', '#242424', '#616161'
 ACCENT, HOVER, PRESSED, ACTION_TEXT = '#F15B60', '#E9545A', '#E24D54', '#211010'
@@ -62,12 +64,8 @@ class FluentTheme:
         return max(1, round(value * self.scale))
 
     def photo(self, logical_size, paint):
-        size = tuple(self.px(x) for x in logical_size)
-        image = Image.new('RGBA', tuple(x * 4 for x in size))
-        paint(ImageDraw.Draw(image), image.size, self.scale * 4)
-        photo = ImageTk.PhotoImage(image.resize(size, Image.Resampling.LANCZOS), master=self.root)
-        self.images.append(photo)
-        return photo
+        dimensions = tuple(self.px(n) for n in logical_size)
+        return paint_photo(self.root, self.images, dimensions, self.scale, paint)
 
     def tile(self, fill, border, radius, background):
         def paint(draw, size, unit):
