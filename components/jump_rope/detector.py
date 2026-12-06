@@ -4,7 +4,7 @@ import hashlib,json,logging,os,time
 from pathlib import Path
 import numpy as np
 from model_runtime import RopeDetector,DirectMLRopeDetector
-from holodori.storage import write_bytes, write_json
+from holodori.inference import build_or_load_trt_engine
 ROOT=Path(__file__).resolve().parent
 LOG=logging.getLogger('jump-rope-auto')
 
@@ -42,35 +42,23 @@ def _resolve_engine(driver,precision,stopped):
     base=Path(os.environ.get('JUMPROPE_ENGINE_CACHE',str(Path(os.environ.get('LOCALAPPDATA',str(ROOT)))/'HololiveJumpRopeAuto/models')))
     cache=base/key
     engine,metadata=cache/'rope.engine',cache/'device.json'
-    if engine.exists() and metadata.exists():
-        record=json.loads(metadata.read_text())
-        if record.get('key')==fingerprint and record.get('sha256')==hashlib.sha256(engine.read_bytes()).hexdigest():return engine
-    if stopped():raise InterruptedError('Model preparation stopped')
-    LOG.info('正在為目前顯示卡準備模型；完成後才會開始操作')
-    import tensorrt as trt
-    from holodori.accelerator import load_builder_library
-    load_builder_library()
-    logger=trt.Logger(trt.Logger.WARNING);builder=trt.Builder(logger)
-    flags=(1<<int(trt.NetworkDefinitionCreationFlag.EXPLICIT_BATCH))|(1<<int(trt.NetworkDefinitionCreationFlag.STRONGLY_TYPED))
-    network=builder.create_network(flags);parser=trt.OnnxParser(network,logger)
     source=ROOT/'models'/('rope.fp16.onnx' if precision=='fp16' else 'rope.onnx')
-    if not parser.parse(source.read_bytes()):
-        raise RuntimeError('Cannot prepare model: '+'; '.join(str(parser.get_error(i)) for i in range(parser.num_errors)))
-    config=builder.create_builder_config();config.set_memory_pool_limit(trt.MemoryPoolType.WORKSPACE,1<<30)
-    config.clear_flag(trt.BuilderFlag.TF32)
-    class Progress(trt.IProgressMonitor):
-        def __init__(self):trt.IProgressMonitor.__init__(self)
-        def phase_start(self,*_):pass
-        def phase_finish(self,*_):pass
-        def step_complete(self,*_):return not stopped()
-    monitor=Progress();config.progress_monitor=monitor
-    serialized=builder.build_serialized_network(network,config)
-    if serialized is None:raise RuntimeError('TensorRT model preparation failed')
-    if stopped():raise InterruptedError('Model preparation stopped')
-    cache.mkdir(parents=True,exist_ok=True)
-    write_bytes(engine, bytes(serialized))
-    record=dict(key=fingerprint,sha256=hashlib.sha256(bytes(serialized)).hexdigest())
-    write_json(metadata, record, indent=2)
+    import tensorrt as trt
+    build_or_load_trt_engine(
+        onnx_path=source,
+        cache_file=engine,
+        sidecar_file=metadata,
+        cache_key=fingerprint,
+        trt=trt,
+        workspace_bytes=1<<30,
+        strongly_typed=True,
+        precision=precision,
+        is_cancelled=stopped,
+        cancel_message='Model preparation stopped',
+        parse_error_prefix='Cannot prepare model: ',
+        build_error_message='TensorRT model preparation failed',
+        on_build=lambda: LOG.info('正在為目前顯示卡準備模型；完成後才會開始操作'),
+    )
     return engine
 
 def create_gpu_runtime(stopped,engine):

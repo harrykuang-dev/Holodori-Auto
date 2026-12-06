@@ -12,7 +12,7 @@ import threading
 import numpy as np
 from gpu_adapters import directml_adapter
 from holodori.cuda import Buffer as SharedBuffer, CudaDriver as SharedCudaDriver
-from holodori.storage import write_bytes, write_json
+from holodori.inference import build_or_load_trt_engine, create_directml_session
 
 MODEL_DIRECTORY = Path(getattr(sys,'_MEIPASS',Path(__file__).resolve().parents[2]))/'models/inference'
 _TRT_LOGGER = None
@@ -76,49 +76,37 @@ class TensorRTSession:
              'precision':precision,'profile':2,'gpu':self.driver.info}
         identifier=hashlib.sha256(json.dumps(key,sort_keys=True).encode()).hexdigest()
         base=Path(os.environ.get('COOKING_ENGINE_CACHE',str(Path(os.environ.get('LOCALAPPDATA',Path.home()))/'CollectCookingAuto/engines')))
-        base.mkdir(parents=True,exist_ok=True)
         file=base/(self.path.stem+'-'+identifier[:24]+'.engine');sidecar=file.with_suffix('.json')
-        try:
-            info=json.loads(sidecar.read_text(encoding='utf-8'));data=file.read_bytes()
-            if not rebuild and info['key']==key and hashlib.sha256(data).hexdigest()==info['sha256']:
-                return data
-        except (OSError,ValueError,KeyError):pass
-        check_cancelled()
-        from holodori.accelerator import load_builder_library
-        load_builder_library()
-        print('Building TensorRT engine: '+self.path.stem+' ('+precision+')',flush=True)
-        builder=trt.Builder(self.logger)
-        network=builder.create_network(1<<int(trt.NetworkDefinitionCreationFlag.EXPLICIT_BATCH))
-        parser=trt.OnnxParser(network,self.logger)
-        if not parser.parse(self.path.read_bytes()):
-            raise RuntimeError('TensorRT ONNX conversion: '+'; '.join(str(parser.get_error(i)) for i in range(parser.num_errors)))
-        config=builder.create_builder_config()
-        config.set_memory_pool_limit(trt.MemoryPoolType.WORKSPACE,512*1024*1024)
-        config.builder_optimization_level=2
-        if precision!='tf32':config.clear_flag(trt.BuilderFlag.TF32)
-        if precision=='fp16':
-            if not builder.platform_has_fast_fp16:raise RuntimeError('GPU has no fast FP16 support')
-            config.set_flag(trt.BuilderFlag.FP16)
-        profile=builder.create_optimization_profile()
-        if self.metadata['kind']=='segmenter':
-            profile.set_shape('pixels',(1,3,112,112),(1,3,280,448),(1,3,280,448))
-        else:profile.set_shape('pixels',(1,3,96,96),(8,3,96,96),(32,3,96,96))
-        config.add_optimization_profile(profile)
-        class Progress(trt.IProgressMonitor):
-            def __init__(self):trt.IProgressMonitor.__init__(self)
-            def phase_start(self,name,parent,steps):pass
-            def phase_finish(self,name):pass
-            def step_complete(self,name,step):
-                stop=os.environ.get('COOKING_STOP_FILE')
-                return not (stop and Path(stop).exists())
-        monitor=Progress();config.progress_monitor=monitor
-        serialized=builder.build_serialized_network(network,config)
-        check_cancelled()
-        if serialized is None:raise RuntimeError('TensorRT engine build failed')
-        data=bytes(serialized);info={'key':key,'sha256':hashlib.sha256(data).hexdigest()}
-        write_bytes(file, data)
-        write_json(sidecar, info, indent=2)
-        return data
+
+        def configure_profile(profile):
+            if self.metadata['kind']=='segmenter':
+                profile.set_shape('pixels',(1,3,112,112),(1,3,280,448),(1,3,280,448))
+            else:
+                profile.set_shape('pixels',(1,3,96,96),(8,3,96,96),(32,3,96,96))
+
+        def cancelled():
+            stop=os.environ.get('COOKING_STOP_FILE')
+            return bool(stop and Path(stop).exists())
+
+        return build_or_load_trt_engine(
+            onnx_path=self.path,
+            cache_file=file,
+            sidecar_file=sidecar,
+            cache_key=key,
+            trt=trt,
+            logger=self.logger,
+            workspace_bytes=512*1024*1024,
+            strongly_typed=False,
+            precision=precision,
+            optimization_level=2,
+            profile_builder=configure_profile,
+            is_cancelled=cancelled,
+            cancel_message='Model loading canceled',
+            parse_error_prefix='TensorRT ONNX conversion: ',
+            build_error_message='TensorRT engine build failed',
+            rebuild=rebuild,
+            on_build=lambda: print('Building TensorRT engine: '+self.path.stem+' ('+precision+')',flush=True),
+        )
 
     def _buffer(self,name,shape,dtype):
         size=int(np.prod(shape))*np.dtype(dtype).itemsize
@@ -257,21 +245,19 @@ class ModelSession:
         if self.dml is None:self.dml={}
         if key not in self.dml:
             import onnxruntime as ort
-            options=ort.SessionOptions();options.enable_mem_pattern=False
-            options.execution_mode=ort.ExecutionMode.ORT_SEQUENTIAL
-            options.intra_op_num_threads=2;options.inter_op_num_threads=1
-            options.graph_optimization_level=ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-            if self.metadata['kind']=='classifier':options.add_free_dimension_override_by_name('batch',32)
-            else:
-                options.add_free_dimension_override_by_name('height',array.shape[2])
-                options.add_free_dimension_override_by_name('width',array.shape[3])
-            providers=[('DmlExecutionProvider',{'device_id':self.runtime.dml_device['device'],
-                        'disable_metacommands':'false'}),'CPUExecutionProvider']
-            session=ort.InferenceSession(str(self.path),sess_options=options,providers=providers)
-            session.disable_fallback()
-            if 'DmlExecutionProvider' not in session.get_providers():
-                raise RuntimeError('DirectML session silently selected CPU')
-            self.dml[key]=session
+            overrides=({'batch':32} if self.metadata['kind']=='classifier'
+                       else {'height':array.shape[2],'width':array.shape[3]})
+            self.dml[key]=create_directml_session(
+                self.path,
+                device_id=self.runtime.dml_device['device'],
+                free_dim_overrides=overrides,
+                intra_threads=2,
+                inter_threads=1,
+                graph_opt_level=ort.GraphOptimizationLevel.ORT_ENABLE_ALL,
+                allow_cpu_fallback_in_providers=True,
+                disable_metacommands='false',
+                missing_provider_message='DirectML session silently selected CPU',
+            )
         result=[value[:count] for value in self.dml[key].run(list(outputs),{'pixels':array})]
         return result[0] if len(outputs)==1 else dict(zip(outputs,result))
 

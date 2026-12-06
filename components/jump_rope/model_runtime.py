@@ -58,10 +58,10 @@ class DirectMLRopeDetector:
     backend = 'onnx-directml'
 
     def __init__(self, weights, *, size=640, device_id=None, confidence=.15, classes=(0,1),profile_prefix=None):
-        import os
         import onnxruntime as ort
         import threading
         from gpu_adapters import hardware_adapters
+        from holodori.inference import create_directml_session
         if 'DmlExecutionProvider' not in ort.get_available_providers():
             raise RuntimeError('DirectML execution provider is not installed; CPU inference is disabled')
         adapters=hardware_adapters()
@@ -69,26 +69,15 @@ class DirectMLRopeDetector:
         if not adapters:raise RuntimeError('No DirectX 12 hardware GPU is available; CPU inference is disabled')
         self.adapter=adapters[0]
         self.size,self.confidence,self.classes=size,confidence,tuple(classes)
-        options=ort.SessionOptions()
-        options.enable_mem_pattern=False
-        options.execution_mode=ort.ExecutionMode.ORT_SEQUENTIAL
-        options.add_session_config_entry('session.disable_cpu_ep_fallback','1')
-        options.intra_op_num_threads=1
-        options.inter_op_num_threads=1
-        if profile_prefix:
-            options.enable_profiling=True;options.profile_file_prefix=str(profile_prefix)
-        # DirectML selects DXGI adapters, not CUDA ordinals. On the tested NVIDIA
-        # driver a CUDA=-1 mask crashes native DML session creation even without
-        # importing Torch. Isolate it only during initialization, then restore it.
-        cuda_mask=os.environ.pop('CUDA_VISIBLE_DEVICES',None)
-        try:
-            self.session=ort.InferenceSession(str(weights),sess_options=options,
-                providers=[('DmlExecutionProvider',{'device_id':self.adapter['device_id']})])
-        finally:
-            if cuda_mask is not None:os.environ['CUDA_VISIBLE_DEVICES']=cuda_mask
-        self.session.disable_fallback()
-        if 'DmlExecutionProvider' not in self.session.get_providers():
-            raise RuntimeError('DirectML initialization failed; refusing CPU inference')
+        self.session=create_directml_session(
+            weights,
+            device_id=self.adapter['device_id'],
+            disable_cpu_ep_fallback=True,
+            intra_threads=1,
+            inter_threads=1,
+            profile_prefix=profile_prefix,
+            missing_provider_message='DirectML initialization failed; refusing CPU inference',
+        )
         self._lock=threading.Lock()
         inputs=self.session.get_inputs();outputs=self.session.get_outputs()
         if len(inputs)!=1 or len(outputs)!=1 or inputs[0].shape!=[1,3,size,size] or inputs[0].type!='tensor(float)':
