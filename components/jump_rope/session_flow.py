@@ -1,15 +1,16 @@
 """Confirm a stable score page before authorizing another round."""
 import time
-import win32api
-import win32con
 import win32gui
-from vision import GameCapture, RoundGate, StartupScreen, NoFreshFrameError, RecoveredFrameGap, FocusLostError
+from vision import GameCapture, RoundGate, StartupScreen, NoFreshFrameError, FocusLostError
 
 
 def wait_for_result_page(hwnd, *, timeout=15., clock=time.perf_counter,
-                         sleeper=time.sleep, capture_factory=GameCapture,
+                         sleeper=time.sleep, capture_factory=None,
                          screen_factory=StartupScreen, stop_requested=lambda: False,
                          ensure_foreground=None):
+    if capture_factory is None:
+        def capture_factory(window):
+            return GameCapture(window, require_fresh=False, stop_requested=stop_requested)
     capture = capture_factory(hwnd)
     screen = screen_factory()
     deadline = clock()+timeout
@@ -26,7 +27,9 @@ def wait_for_result_page(hwnd, *, timeout=15., clock=time.perf_counter,
                 continue
             try:
                 frame = capture.grab()
-            except (NoFreshFrameError, RecoveredFrameGap, FocusLostError):
+            except InterruptedError:
+                return False
+            except (NoFreshFrameError, FocusLostError):
                 confirmations=0
                 continue
             if not RoundGate.gameplay_visible(frame) and screen.identify(frame) == 'next':

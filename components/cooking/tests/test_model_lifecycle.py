@@ -291,7 +291,7 @@ class ForegroundGate(unittest.TestCase):
         states=[];checks=[]
         class Desktop:
             foreground=False
-            def __init__(self,title):self.polls=0
+            def __init__(self,title,*,target_fps):self.polls=0
             def should_stop(self):return False
             def focused(self):
                 self.polls+=1;self.foreground=self.polls>=3
@@ -318,7 +318,7 @@ class ForegroundGate(unittest.TestCase):
         import standalone
         with tempfile.TemporaryDirectory() as folder:
             stop=Path(folder)/'stop'
-            def missing(title):
+            def missing(title,*,target_fps):
                 stop.touch();raise RuntimeError('Game window not found: '+title)
             args=['standalone.py','--games','1','--wait-for-focus','--output',folder]
             with patch.object(sys,'argv',args),patch.object(standalone,'Desktop',side_effect=missing),\

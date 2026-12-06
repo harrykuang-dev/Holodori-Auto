@@ -115,7 +115,7 @@ class StrategyTests(unittest.TestCase):
         self.saved_days=[]
         image = np.zeros((1080, 1920, 3), dtype=np.uint8)
 
-        def capture():
+        def capture(**_):
             if tracking_capture[0]:
                 tracking_capture[0] = False
                 return None, 0, 0
@@ -144,7 +144,8 @@ class StrategyTests(unittest.TestCase):
             writes.append(args)
             self.saved_days.append(kwargs.get('day'))
 
-        with patch.object(bot, 'capture_game_window', side_effect=capture), \
+        with patch.object(bot, 'find_game_window', return_value=None), \
+             patch.object(bot, 'capture_game_window', side_effect=capture), \
              patch.object(bot, 'detect_game_state', side_effect=lambda _: 'ASK_CHALLENGE' if current[0] == 'SUCCESS' else current[0]), \
              patch.object(bot, 'CardRecognizer', return_value=SimpleNamespace(recognize_card=lambda *a: SimpleNamespace(card_id=20, rank='7'))), \
              patch.object(bot, 'find_all_card_rects', return_value=[(50, 400, 200, 300)]), \

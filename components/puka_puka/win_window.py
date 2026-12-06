@@ -1,16 +1,13 @@
 """Focus, capture, and click a verified game window without changing its geometry."""
 
 import ctypes
+from holodori.capture import ClientCapture
 from holodori.windows import bind, client_geometry, mouse_button, move_cursor, visible_windows
 from ctypes import wintypes
 from pathlib import PureWindowsPath
 import time
 
-import cv2
-import numpy as np
-import PIL.ImageGrab as ImageGrab
-
-from vision import HEIGHT, WIDTH, canonical
+from vision import HEIGHT, WIDTH, VisionError, canonical
 
 
 user = ctypes.WinDLL("user32", use_last_error=True)
@@ -35,7 +32,7 @@ open_process = bind(kernel, "OpenProcess", wintypes.HANDLE, wintypes.DWORD, wint
 close_process = bind(kernel, "CloseHandle", wintypes.BOOL, wintypes.HANDLE)
 image_name = bind(kernel, "QueryFullProcessImageNameW", wintypes.BOOL, wintypes.HANDLE, wintypes.DWORD,
                   wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD))
-set_dpi = bind(user, "SetProcessDpiAwarenessContext", wintypes.BOOL, wintypes.HANDLE)
+set_dpi = bind(user, "SetThreadDpiAwarenessContext", wintypes.HANDLE, wintypes.HANDLE)
 
 
 class MonitorInfo(ctypes.Structure):
@@ -111,6 +108,9 @@ class GameWindow:
     def __init__(self, stop_requested):
         set_dpi(ctypes.c_void_p(-4))
         self.stop_requested = stop_requested
+        self._capture = None
+        self._last_frame = None
+        self._after_click = None
         self.check_stop()
         current = foreground()
         if is_game_window(current) and not is_iconic(current):
@@ -154,11 +154,27 @@ class GameWindow:
         if self.rect() != self.bounds:
             raise OSError("游戏窗口位置或大小已变化")
 
+    @property
+    def frame_timestamp(self):
+        return self._last_frame
+
     def capture(self):
         self.verify_rect()
-        frame = ImageGrab.grab(bbox=self.bounds, all_screens=True)
+        if self._capture is None:
+            self._capture = ClientCapture(self.hwnd, target_fps=10)
+        packet = self._capture.read(after=self._after_click, stop_requested=self.stop_requested)
         self.verify_rect()
-        return canonical(cv2.cvtColor(np.asarray(frame), cv2.COLOR_RGB2BGR))
+        if packet is None:
+            raise VisionError("等待新的遊戲畫面")
+        x, y, width, height = packet.rect
+        if (x, y, x + width, y + height) != self.bounds:
+            raise OSError("游戏窗口位置或大小已变化")
+        self._last_frame = packet.timestamp
+        return canonical(packet.image)
+
+    def close(self):
+        if self._capture is not None:
+            self._capture.close()
 
     def click(self, x, y):
         self.verify_rect()
@@ -176,5 +192,9 @@ class GameWindow:
         observed = wintypes.POINT()
         if not cursor_position(ctypes.byref(observed)) or (observed.x, observed.y) != (target.x, target.y):
             raise OSError("鼠标位置已变化")
+        if ancestor(window_at(target), 2) != self.hwnd:
+            raise OSError("落点被其他窗口挡住")
+        self._after_click = time.monotonic()
         mouse_button(True)
         mouse_button(False)
+        self._last_frame = None

@@ -22,6 +22,10 @@ class PreClickCheckFailed(StopPlay):
     pass
 
 
+class NoFreshBoardSample(VisionError):
+    pass
+
+
 class BoardWindow:
     def __init__(self, rows, confirmed=None):
         self.rows = rows
@@ -53,11 +57,14 @@ class BoardWindow:
                 return known
         return None
 
-    def __call__(self, frame):
+    def __call__(self, frame, *, timestamp=None):
+        if timestamp is not None and self.samples and timestamp <= self.samples[-1].timestamp:
+            raise NoFreshBoardSample("等待新的棋盤畫面")
         try:
             if not is_ready(frame):
                 raise VisionError("等待我方回合")
-            sample = observe_position(frame, rows=self.rows, timestamp=time.monotonic())
+            sample = observe_position(frame, rows=self.rows,
+                                      timestamp=time.monotonic() if timestamp is None else timestamp)
         except VisionError:
             self.samples.clear()
             self.confirmed = None
@@ -113,7 +120,11 @@ def selection_ready(frame, pos, move):
 
 def select_move(game, pos, move, read_current):
     def unchanged(frame):
-        if read_current(frame) != pos:
+        if isinstance(read_current, BoardWindow):
+            observed = read_current(frame, timestamp=getattr(game, "frame_timestamp", None))
+        else:
+            observed = read_current(frame)
+        if observed != pos:
             raise VisionError("求解期间棋盘已变化")
         return pos
 
@@ -128,8 +139,13 @@ def select_move(game, pos, move, read_current):
         game.click(*source_point(frame, pos, move))
         deadline = time.monotonic() + 4
         while time.monotonic() < deadline:
-            if selection_ready(game.capture(), pos, move):
-                return
+            try:
+                selected = game.capture()
+            except VisionError:
+                pass
+            else:
+                if selection_ready(selected, pos, move):
+                    return
             time.sleep(.10)
     raise StopPlay(f"无法确认 {move.label()} 的选中标记和合法落点")
 
@@ -148,8 +164,8 @@ def wait_for(game, read, seconds, *, stable_for=0):
     first_seen = start
     error = "画面尚未就绪"
     while time.monotonic() - start < seconds:
-        frame = game.capture()
         try:
+            frame = game.capture()
             answer = read(frame)
             now = time.monotonic()
             if answer is not None and answer == last:
@@ -158,6 +174,8 @@ def wait_for(game, read, seconds, *, stable_for=0):
             else:
                 first_seen = now
             last = answer
+        except NoFreshBoardSample as reason:
+            error = str(reason)
         except VisionError as reason:
             last = None
             error = str(reason)
@@ -265,7 +283,7 @@ def play_match(game, frame, pos, notify):
                 scene = classify_screen(new_frame)
                 if scene in endings:
                     return scene
-                return recovery(new_frame)
+                return recovery(new_frame, timestamp=getattr(game, "frame_timestamp", None))
 
             frame, recovered = wait_for(game, read_recovery, 8)
             if isinstance(recovered, str):
@@ -309,7 +327,7 @@ def play_match(game, frame, pos, notify):
                         raise
                     reply_window = BoardWindow(pos.rows)
                     notify("waiting_board")
-            recovered = reply_window(new_frame)
+            recovered = reply_window(new_frame, timestamp=getattr(game, "frame_timestamp", None))
             if recovered.board in (pos.board, after.board):
                 reply_window.confirmed = None
                 raise VisionError("等待對方完成落子")

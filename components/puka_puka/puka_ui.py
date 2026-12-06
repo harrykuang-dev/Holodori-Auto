@@ -2,6 +2,7 @@
 
 from queue import Empty, SimpleQueue
 from threading import Event, Thread
+from contextlib import closing
 import tkinter as tk
 from tkinter import ttk
 
@@ -322,9 +323,9 @@ class PukaPukaApp:
 
         try:
             warmup_native_search()
-            game = GameWindow(self.stop_event.is_set)
-            notify('playing')
-            run(game, target, notify, auto_refill=auto_refill)
+            with closing(GameWindow(self.stop_event.is_set)) as game:
+                notify('playing')
+                run(game, target, notify, auto_refill=auto_refill)
         except InterruptedError:
             notify('stopped')
         except Exception as error:

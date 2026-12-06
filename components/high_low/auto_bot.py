@@ -1,8 +1,10 @@
-import mss
 import win32api
+import win32con
+import win32gui
 import numpy as np
 import cv2
 import ctypes
+from holodori.capture import CaptureUnavailable, ClientCapture
 from holodori.windows import bind_mouse_api, client_geometry, largest_named_window, mouse_button, move_cursor
 from ctypes import wintypes
 import random
@@ -60,27 +62,23 @@ def resource_path(*parts):
 
 try:
     # Must happen before Tk creates a window. It keeps Win32 coordinates,
-    # PrintWindow output and SendInput coordinates in the same DPI space.
+    # DXGI output and SendInput coordinates in the same DPI space.
     ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
 except Exception:
     pass
 
 
 _user32 = ctypes.windll.user32
-_gdi32 = ctypes.windll.gdi32
 bind_mouse_api(_user32)
 _capture_context = None
+_capture_source = None
+_capture_after = None
+_capture_timestamp = None
 
 _user32.GetClientRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
 _user32.GetClientRect.restype = wintypes.BOOL
 _user32.ClientToScreen.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.POINT)]
 _user32.ClientToScreen.restype = wintypes.BOOL
-_user32.GetDC.argtypes = [wintypes.HWND]
-_user32.GetDC.restype = wintypes.HDC
-_user32.ReleaseDC.argtypes = [wintypes.HWND, wintypes.HDC]
-_user32.ReleaseDC.restype = ctypes.c_int
-_user32.PrintWindow.argtypes = [wintypes.HWND, wintypes.HDC, wintypes.UINT]
-_user32.PrintWindow.restype = wintypes.BOOL
 _user32.IsWindowVisible.argtypes = [wintypes.HWND]
 _user32.IsWindowVisible.restype = wintypes.BOOL
 _user32.IsIconic.argtypes = [wintypes.HWND]
@@ -89,17 +87,6 @@ _user32.GetForegroundWindow.argtypes = []
 _user32.GetForegroundWindow.restype = wintypes.HWND
 _user32.SetForegroundWindow.argtypes = [wintypes.HWND]
 _user32.SetForegroundWindow.restype = wintypes.BOOL
-
-_gdi32.CreateCompatibleDC.argtypes = [wintypes.HDC]
-_gdi32.CreateCompatibleDC.restype = wintypes.HDC
-_gdi32.CreateCompatibleBitmap.argtypes = [wintypes.HDC, ctypes.c_int, ctypes.c_int]
-_gdi32.CreateCompatibleBitmap.restype = wintypes.HBITMAP
-_gdi32.SelectObject.argtypes = [wintypes.HDC, wintypes.HGDIOBJ]
-_gdi32.SelectObject.restype = wintypes.HGDIOBJ
-_gdi32.GetBitmapBits.argtypes = [wintypes.HBITMAP, wintypes.LONG, wintypes.LPVOID]
-_gdi32.GetBitmapBits.restype = wintypes.LONG
-_gdi32.DeleteObject.argtypes = [wintypes.HGDIOBJ]
-_gdi32.DeleteDC.argtypes = [wintypes.HDC]
 
 # === 动态寻框参数 ===
 CARD_WIDTH = 260
@@ -243,44 +230,6 @@ def _get_client_geometry(hwnd):
     return client_geometry(hwnd, user32=_user32)
 
 
-def _capture_client_with_printwindow(hwnd, width, height):
-    """Capture a client area even when another window covers the game."""
-    window_dc = _user32.GetDC(hwnd)
-    memory_dc = bitmap = old_bitmap = None
-    try:
-        if not window_dc:
-            raise ctypes.WinError()
-        memory_dc = _gdi32.CreateCompatibleDC(window_dc)
-        bitmap = _gdi32.CreateCompatibleBitmap(window_dc, width, height)
-        if not memory_dc or not bitmap:
-            raise ctypes.WinError()
-        old_bitmap = _gdi32.SelectObject(memory_dc, bitmap)
-
-        # PW_CLIENTONLY | PW_RENDERFULLCONTENT. This works for the game's
-        # Chromium/DirectX-backed window and avoids desktop occlusion.
-        if not _user32.PrintWindow(hwnd, memory_dc, 0x00000001 | 0x00000002):
-            raise RuntimeError("PrintWindow failed")
-
-        byte_count = width * height * 4
-        buffer = ctypes.create_string_buffer(byte_count)
-        if _gdi32.GetBitmapBits(bitmap, byte_count, buffer) != byte_count:
-            raise RuntimeError("GetBitmapBits returned an incomplete frame")
-        frame = np.frombuffer(buffer, dtype=np.uint8).reshape(height, width, 4)
-        frame = frame[:, :, :3].copy()  # BGRA -> BGR by dropping alpha.
-        if frame.size == 0 or float(frame.mean()) < 1.0:
-            raise RuntimeError("PrintWindow returned a blank frame")
-        return frame
-    finally:
-        if old_bitmap and memory_dc:
-            _gdi32.SelectObject(memory_dc, old_bitmap)
-        if bitmap:
-            _gdi32.DeleteObject(bitmap)
-        if memory_dc:
-            _gdi32.DeleteDC(memory_dc)
-        if window_dc:
-            _user32.ReleaseDC(hwnd, window_dc)
-
-
 def _usable_client_geometry(hwnd):
     if not hwnd or not _user32.IsWindowVisible(hwnd) or _user32.IsIconic(hwnd):
         return None
@@ -293,43 +242,42 @@ def _usable_client_geometry(hwnd):
     return rect
 
 
-def capture_game_window():
-    global _capture_context
+def close_game_capture():
+    global _capture_context, _capture_source, _capture_after, _capture_timestamp
+    source = _capture_source
+    _capture_context = _capture_source = _capture_after = _capture_timestamp = None
+    if source is not None:
+        source.close()
+
+
+def capture_game_window(*, fresh=False):
+    global _capture_context, _capture_source, _capture_after, _capture_timestamp
     _capture_context = None
     hwnd = find_game_window()
-    if hwnd is None:
-        return None, 0, 0
     rect = _usable_client_geometry(hwnd)
-    if rect is None:
-        # Forcing Unity to restore during capture can leave a title-only window.
-        # The run loop waits for the user to restore a usable client area.
+    if rect is None or _user32.GetForegroundWindow() != hwnd:
+        close_game_capture()
         return None, 0, 0
-    left, top, width, height = rect
+    if _capture_source is None or _capture_source.hwnd != hwnd:
+        close_game_capture()
+        _capture_source = ClientCapture(hwnd, target_fps=25)
+    after = _capture_timestamp if fresh and _capture_after is None else _capture_after
     try:
-        img = _capture_client_with_printwindow(hwnd, width, height)
-    except Exception as exc:
-        # Fallback for Windows versions/drivers where PrintWindow is disabled.
-        if _usable_client_geometry(hwnd) != rect or not _bring_game_to_front(hwnd):
-            return None, 0, 0
-        print(f"[警告] 后台窗口截图失败，切换到前台截图: {exc}")
-        time.sleep(0.2)
-        if _usable_client_geometry(hwnd) != rect or _user32.GetForegroundWindow() != hwnd:
-            return None, 0, 0
-        monitor = {"top": top, "left": left, "width": width, "height": height}
-        with mss.MSS() as sct:
-            img = cv2.cvtColor(np.array(sct.grab(monitor)), cv2.COLOR_BGRA2BGR)
-        if _user32.GetForegroundWindow() != hwnd:
-            return None, 0, 0
+        packet = _capture_source.read(after=after, timeout=0 if fresh else .12,
+                                      stop_requested=lambda: not bot_running)
+    except (CaptureUnavailable, InterruptedError):
+        return None, 0, 0
+    if packet is None or packet.rect != rect:
+        return None, 0, 0
 
-    if _usable_client_geometry(hwnd) != rect:
+    img = packet.image
+    if not img.size or float(img.mean()) < 1.0:
         return None, 0, 0
     normalized = cv2.resize(img, (REFERENCE_WIDTH, REFERENCE_HEIGHT), interpolation=cv2.INTER_CUBIC)
-    _capture_context = {
-        "hwnd": hwnd,
-        "width": width,
-        "height": height,
-    }
-    return normalized, left, top
+    _capture_after = None
+    _capture_timestamp = packet.timestamp
+    _capture_context = (hwnd, rect)
+    return normalized, rect[0], rect[1]
 
 
 def _bring_game_to_front(hwnd):
@@ -340,24 +288,21 @@ def _bring_game_to_front(hwnd):
     return _user32.GetForegroundWindow() == hwnd and _usable_client_geometry(hwnd) is not None
 
 
+def _can_click_capture(hwnd, rect):
+    return (bot_running and _user32.GetForegroundWindow() == hwnd
+            and _usable_client_geometry(hwnd) == rect)
+
+
 def safe_click(rel_x, rel_y, win_left, win_top):
+    global _capture_after
     if not _capture_context:
         print("[警告] 尚未取得有效游戏窗口，取消点击。")
         return False
 
-    hwnd = _capture_context["hwnd"]
-    if not _bring_game_to_front(hwnd):
-        print("[警告] 游戏窗口已失效，取消点击。")
+    hwnd, rect = _capture_context
+    if not _can_click_capture(hwnd, rect) or rect[:2] != (win_left, win_top):
         return False
-
-    # Match coordinates are in the normalized 1920x1080 frame. Transform them
-    # back to the current client size, then query the current screen origin in
-    # case the user moved the game window since the frame was captured.
-    try:
-        client_left, client_top, client_width, client_height = _get_client_geometry(hwnd)
-    except Exception as exc:
-        print(f"[警告] 无法读取游戏窗口坐标，取消点击: {exc}")
-        return False
+    client_left, client_top, client_width, client_height = rect
 
     offset_x = random.randint(-4, 4)
     offset_y = random.randint(-4, 4)
@@ -370,9 +315,17 @@ def safe_click(rel_x, rel_y, win_left, win_top):
     move_cursor((target_x, target_y), user32=_user32)
     # Preserve the pauses formerly applied by PyDirectInput after each action.
     time.sleep(.1 + random.uniform(0.02, 0.05))
-    if win32api.GetCursorPos() == (0, 0) or _user32.GetForegroundWindow() != hwnd:
+    if win32api.GetCursorPos() != (target_x, target_y) or not _can_click_capture(hwnd, rect):
         return False
+    try:
+        pointed_window = win32gui.WindowFromPoint((target_x, target_y))
+        if win32gui.GetAncestor(pointed_window, win32con.GA_ROOT) != hwnd:
+            return False
+    except win32gui.error:
+        return False
+    pressed_after = time.monotonic()
     mouse_button(True, user32=_user32)
+    _capture_after = pressed_after
     try:
         time.sleep(.1 + random.uniform(0.05, 0.08))
     finally:
@@ -394,11 +347,10 @@ def find_and_click_icon(screen_bgr, tpl_path, win_left, win_top, threshold=0.80)
 
     if max_val >= threshold:
         h, w = tpl_img.shape
-        print(f"👉 成功触发点击: {os.path.basename(tpl_path)} (匹配度: {max_val:.2f} >= {threshold})")
-        safe_click(max_loc[0] + w // 2, max_loc[1] + h // 2, win_left, win_top)
-        return True
-    else:
-        return False
+        if safe_click(max_loc[0] + w // 2, max_loc[1] + h // 2, win_left, win_top):
+            print(f"👉 成功触发点击: {os.path.basename(tpl_path)} (匹配度: {max_val:.2f} >= {threshold})")
+            return True
+    return False
 
 
 def is_success_prompt(screen_bgr):
@@ -511,6 +463,13 @@ def save_daily_data(coins, fails, stage=None, wins=None, wins_complete=None, *, 
 
 
 def auto_play_loop(mode='legacy', notify=None):
+    try:
+        return _play_loop(mode, notify)
+    finally:
+        close_game_capture()
+
+
+def _play_loop(mode, notify):
     global upcoming_card_val
     if mode not in ('legacy', 'phased'):
         raise ValueError('Unknown strategy mode')
@@ -561,14 +520,18 @@ def auto_play_loop(mode='legacy', notify=None):
             return True
         return False
 
-    while daily_coins < 20000 and bot_running :
+    if daily_coins < 20000 and bot_running:
+        _bring_game_to_front(find_game_window())
+    while daily_coins < 20000 and bot_running:
         refresh_record_day()
         img, win_left, win_top = capture_game_window()
         if img is None:
+            if not bot_running:
+                break
             if last_state != 'NO_WINDOW':
                 emit('state', state='NO_WINDOW')
                 last_state = 'NO_WINDOW'
-            print("未找到游戏窗口，请确保游戏没有被完全最小化...")
+                print("未取得游戏画面，请将游戏窗口完整放在同一屏幕并切到前台...")
             time.sleep(1)
             continue
 
@@ -769,7 +732,6 @@ def auto_play_loop(mode='legacy', notify=None):
                     single_card = card_rec.recognize_card(img, current_rect)
                     if single_card.card_id != JOKER_ID:
                         current_card_val = get_real_card_value(single_card)
-                        counter.remove_cards([current_card_val])
                         best_choice, rate = counter.get_best_choice_and_rate(current_card_val)
 
                         print(f"\n明牌: {single_card.rank}, 选: {best_choice.upper()} (胜率: {rate:.2%})")
@@ -778,7 +740,11 @@ def auto_play_loop(mode='legacy', notify=None):
                             guessed = find_and_click_icon(img, TPL_HIGH, win_left, win_top)
                         else:
                             guessed = find_and_click_icon(img, TPL_LOW, win_left, win_top)
-                        if phased is not None and guessed:
+                        if not guessed:
+                            time.sleep(.6)
+                            continue
+                        counter.remove_cards([current_card_val])
+                        if phased is not None:
                             phased.guess_clicked()
 
                         # === 2. 状态对比追踪连拍 ===
@@ -786,8 +752,10 @@ def auto_play_loop(mode='legacy', notify=None):
                         upcoming_card_val = None
 
                         for i in range(25):
+                            if not bot_running:
+                                break
                             time.sleep(0.04)
-                            flip_img, _, _ = capture_game_window()
+                            flip_img, _, _ = capture_game_window(fresh=True)
 
                             if flip_img is not None:
                                 try:

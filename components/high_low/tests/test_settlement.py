@@ -15,7 +15,7 @@ class SettlementTests(unittest.TestCase):
         # Execute the real accounting branches without importing Windows/OCR
         # dependencies or allowing mouse input and ledger file writes.
         tree = ast.parse((Path(__file__).resolve().parents[1] / 'auto_bot.py').read_text(encoding='utf-8'))
-        loop = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'auto_play_loop')
+        loop = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == '_play_loop')
         reset = next(n for n in ast.walk(loop) if isinstance(n, ast.If)
                      and ast.unparse(n.test) == "current_state in ('START_BET', 'HOLD_CARDS')")
         result = next(n for n in ast.walk(loop) if isinstance(n, ast.If)

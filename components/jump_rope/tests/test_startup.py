@@ -4,6 +4,7 @@ from pathlib import Path
 
 import cv2
 import pytest
+import win32con
 
 from jump_rope_bot import BotConfig, JumpRopeBot
 import jump_rope_bot as controller
@@ -103,8 +104,8 @@ def test_startup_click_is_single_press_and_not_a_jump(monkeypatch):
     monkeypatch.setattr(controller.win32api, "mouse_event",
                         lambda event, *args: presses.append(event))
     assert bot.tap_startup("next", frame("next"), StartupScreen())
-    assert presses == [controller.win32con.MOUSEEVENTF_LEFTDOWN,
-                       controller.win32con.MOUSEEVENTF_LEFTUP]
+    assert presses == [win32con.MOUSEEVENTF_LEFTDOWN,
+                       win32con.MOUSEEVENTF_LEFTUP]
     assert bot.input_times == []
     assert bot.menu_actions[0][0] == "next"
     assert durations == [0.12]

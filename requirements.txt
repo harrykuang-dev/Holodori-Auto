@@ -5,6 +5,5 @@ opencv-python==4.14.0.94
 ddddocr==1.6.1
 onnxruntime-directml==1.24.4
 numba>=0.61,<1
-mss>=10,<11
 pywin32>=312; sys_platform == 'win32'
 dxcam==0.3.0

@@ -38,6 +38,14 @@ def verify(executable: Path) -> dict:
         raise ValueError('Shared DirectML library missing')
     if not (internal/'ddddocr/common_old.onnx').is_file():
         raise ValueError('The High & Low OCR model is missing')
+    for name in ('dxcam.dxcam', 'dxcam.core.dxgi_duplicator', 'dxcam.util.io'):
+        if name not in modules.toc:
+            raise ValueError('DXGI capture module missing: '+name)
+    for name in ('mss', 'win32ui', 'dxcam.core.winrt_duplicator'):
+        if name in modules.toc:
+            raise ValueError('Unused game capture module in the standard package: '+name)
+    if next(internal.rglob('win32ui.pyd'), None) is not None:
+        raise ValueError('Legacy Win32 game capture library in the standard package')
     for path in ('torch', 'torchvision', 'scipy', 'scipy.libs', 'moderngl', 'tensorrt_libs',
                  'tensorrt_bindings', 'ddddocr/common.onnx', 'ddddocr/common_det.onnx',
                  'components/jump_rope/accelerators', 'components/cooking/annotations'):
@@ -46,7 +54,7 @@ def verify(executable: Path) -> dict:
     for pattern in ('nvinfer*.dll', 'cudart64*.dll', 'nvcuda.dll'):
         if next(internal.rglob(pattern), None) is not None:
             raise ValueError('Unexpected NVIDIA library in the standard package: '+pattern)
-    return dict(passed=True, host_modules=verified,
+    return dict(passed=True, host_modules=verified, capture_backend='dxgi',
                 bundled_runtime_files=sum(path.parts[0] == 'components' for _, path in sources),
                 directml_sha256=sha256(directml), executable_sha256=sha256(executable), game_inputs_sent=0)
 

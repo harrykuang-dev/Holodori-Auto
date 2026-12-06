@@ -20,6 +20,8 @@ The shared preferences file at `%LOCALAPPDATA%\HolodoriAuto\settings.json` store
 
 The host records the embedded feature's starting window size and minimum size, then applies them when the first feature is ready. Later tab changes preserve manual resizing and maximization. The version in the lower-left corner opens the Holodori-Auto repository. The program's own window sizing and each feature's game-window capture are separate responsibilities.
 
+All five features capture the game client through continuous DXGI Desktop Duplication in `holodori/capture.py`. The game must be in the foreground, with its full client area visible on one display. Jump Rope uses the primary display and keeps its own capture rate and missing-frame policy. Static menus can read the latest image repeatedly. Timing-sensitive decisions can require a new DXGI timestamp, for example to sample motion or verify a change after a click.
+
 ## Source and models
 
 Clone the main repository to get all five features. [Source origins](SOURCE-ORIGINS.json) records the commits that the feature source was imported from. [Maintenance](UPDATING.md) describes changes to the canonical source and how to find historical training or diagnostic references.
@@ -72,6 +74,8 @@ The UI checks cover all five features with temporary preferences and without gam
 Holodori-Auto 的五個功能都在 `components/` 維護，共用 `main.py` 入口、導覽、語言、快捷鍵與 Windows 建置。程式一次使用一個功能程序。切換前等待既有功能和 Windows Job 內的程序關閉，以釋放畫面擷取、輸入及 GPU 資源。共用設定存於 `%LOCALAPPDATA%\HolodoriAuto\settings.json`，現有紀錄、功能設定與模型快取沿用原路徑。
 
 程式啟動時依顯示器 DPI 和首個功能的預設大小配置視窗。切換功能時保留使用者手動調整的大小與最大化狀態。點擊左下角的版本號可開啟 Holodori-Auto 倉庫。
+
+五個功能都透過 `holodori/capture.py` 使用 DXGI 持續擷取遊戲客戶區。遊戲須保持在前景，客戶區完整顯示於同一台螢幕。跳繩使用主螢幕，沿用自己的擷取頻率與缺幀判定。靜態選單可以重讀最新畫面，動作取樣或點擊後的確認則可要求更新的 DXGI 時間戳。
 
 標準版提供 DirectML。NVIDIA 使用者可另外安裝 TensorRT 元件到執行檔旁的 `accelerators/tensorrt/`。跳繩需要相容的硬體 GPU。料理可回退至 CPU。兩個功能共用加速元件，各自保留模型和快取。料理模型由 `tools/fetch_models.py` 下載並按大小、SHA-256 與 manifest 核對。
 

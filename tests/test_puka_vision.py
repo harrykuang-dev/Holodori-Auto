@@ -545,6 +545,19 @@ class PukaTrackingTests(unittest.TestCase):
                     else:
                         self.assertEqual(window(7), solver.Position((*board[:8], result, *board[9:]), (3,)))
 
+    def test_recovery_does_not_vote_multiple_times_from_one_dxgi_frame(self):
+        window = pilot.BoardWindow(3)
+        sample = vision.PositionSample(1.0, (None,) * 12, (True,) * 12, (), ())
+        with (patch.object(pilot, 'is_ready', return_value=True),
+              patch.object(pilot, 'observe_position', return_value=sample) as observe):
+            with self.assertRaises(vision.VisionError):
+                window(None, timestamp=1.0)
+            for _ in range(8):
+                with self.assertRaises(pilot.NoFreshBoardSample):
+                    window(None, timestamp=1.0)
+            observe.assert_called_once()
+            self.assertEqual(len(window.samples), 1)
+
     def test_failed_preclick_check_rereads_the_same_turn_and_chooses_again(self):
         solver = import_module('solver')
         real = solver.Position((1, 4, 0, 0, 0, 0, 4, -3, -2, 2, -1, 0), (3,))

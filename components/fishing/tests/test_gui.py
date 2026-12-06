@@ -1,6 +1,7 @@
 import unittest
 import os
 import tempfile
+import time
 from pathlib import Path
 from threading import Event
 from unittest import mock
@@ -10,6 +11,7 @@ import auto_fishing
 from app_locale import GAME_LANGUAGES, text
 from bot_vision import Detection
 from gui import APP_VERSION, FishingApp
+from holodori.capture import CapturedFrame
 
 
 class GuiConfigurationTests(unittest.TestCase):
@@ -100,7 +102,8 @@ class GuiConfigurationTests(unittest.TestCase):
               mock.patch('auto_fishing.signal.signal'),
               mock.patch.object(auto_fishing.sys,'stdout',None)):
             capture.return_value.hwnd = 123
-            capture.return_value.grab.return_value = np.zeros((900,1600,3),np.uint8)
+            frame=np.zeros((900,1600,3),np.uint8)
+            capture.return_value.grab.side_effect=lambda **_: CapturedFrame(frame,time.perf_counter(),(0,0,1600,900))
             auto_fishing.run(args,status_callback=messages.append,progress_callback=progress.append)
         self.assertEqual(analyze.call_count,len(sequence))
         self.assertEqual(progress,[{'catches':1,'rounds':1,'streak':1},
@@ -123,6 +126,37 @@ class GuiConfigurationTests(unittest.TestCase):
         foreground.assert_not_called()
         mouse.return_value.close.assert_called_once()
         self.assertIn(text('en','hotkey_stop',hotkey=args.stop_hotkey),messages)
+
+    def test_static_result_advances_without_reanalysing_cached_frames(self):
+        args=FishingApp.bot_args('en')
+        args.max_seconds=2.
+        stop=Event()
+        image=np.zeros((180,320,3),np.uint8)
+        packet=None
+
+        def grab(*,after,timeout,stop_requested):
+            nonlocal packet
+            if packet is None:packet=CapturedFrame(image,time.perf_counter(),(0,0,320,180))
+            if after is None:return packet
+            self.assertEqual(after,packet.timestamp)
+            stop.wait(timeout)
+            return None
+
+        with (mock.patch('auto_fishing.WindowCapture') as capture,
+              mock.patch('auto_fishing.MouseController') as mouse,
+              mock.patch('auto_fishing.win32gui.GetForegroundWindow',return_value=123),
+              mock.patch('auto_fishing.win32api.GetAsyncKeyState',return_value=0),
+              mock.patch('auto_fishing.analyze',return_value=Detection(scene='result_continue',action_button=(280,165))) as analyze,
+              mock.patch('auto_fishing.signal.signal'),
+              mock.patch.object(auto_fishing.sys,'stdout',None)):
+            capture.return_value.hwnd=123
+            capture.return_value.grab.side_effect=grab
+            mouse.return_value.click.side_effect=lambda *_:stop.set()
+            auto_fishing.run(args,stop_event=stop)
+
+        analyze.assert_called_once_with(image,'en')
+        mouse.return_value.click.assert_called_once_with((280,165))
+        mouse.return_value.click_gameplay.assert_not_called()
 
     def test_invalid_settings_do_not_construct_window_runtime(self):
         for key,target in (('Win+Q',0),('F9',-1)):
@@ -189,7 +223,7 @@ class GuiConfigurationTests(unittest.TestCase):
               mock.patch("auto_fishing.signal.signal"),
               mock.patch.object(auto_fishing.sys, "stdout", None)):
             capture.return_value.hwnd = 123
-            capture.return_value.grab.return_value = frame
+            capture.return_value.grab.side_effect=lambda **_: CapturedFrame(frame,time.perf_counter(),(0,0,1600,900))
             result = auto_fishing.run(args, status_callback=messages.append)
         self.assertEqual(result, 0)
         self.assertEqual(analyze.call_count, 29)

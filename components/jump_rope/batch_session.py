@@ -20,7 +20,6 @@ import winerror
 from app_settings import parse_stop_hotkey
 from jump_rope_bot import BotConfig, JumpRopeBot
 from session_flow import wait_for_result_page
-from vision import GameCapture
 from timing_control import DEFAULT_TIMING_POSITION, offset_ms, validate_timing_position
 
 APP_VERSION = '1.3.3'
@@ -203,8 +202,7 @@ class BatchSession:
                         self.stop_reason = 'stopped'
                     break
                 if not self._result_wait(bot._hwnd, stop_requested=self._stopped,
-                        ensure_foreground=lambda:self.focus_recovery.ensure(bot._hwnd,stopped=self._stopped),
-                        capture_factory=lambda hwnd: GameCapture(hwnd, backend='dxgi')):
+                        ensure_foreground=lambda:self.focus_recovery.ensure(bot._hwnd,stopped=self._stopped)):
                     self.stop_reason = ('stopped' if self._stopped() else
                                         'focus_lost' if self.focus_recovery.attempts>=self.focus_recovery.limit else 'result_not_confirmed')
                     break

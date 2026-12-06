@@ -4,7 +4,7 @@ import ctypes,logging,threading,time
 from dataclasses import dataclass
 from pathlib import Path
 import win32api,win32con,win32gui
-from holodori.windows import client_to_screen, find_window, mouse_button, move_cursor
+from holodori.windows import client_geometry, client_to_screen, find_window, mouse_button, move_cursor
 from vision import RoundGate,StartupScreen
 from timing_control import DEFAULT_TIMING_POSITION,validate_timing_position
 LOG=logging.getLogger('jump-rope-auto')
@@ -22,7 +22,7 @@ class BotConfig:
     result_postroll: float = 1.0
     auto_start: bool = False
     target_fps: float = 60.0
-    capture_backend: str = 'screen'
+    capture_backend: str = 'dxgi'
     shared_normalization: bool = False
     diagnostics_enabled: bool = True
     defer_record_resize: bool = False
@@ -45,8 +45,8 @@ class BotConfig:
             raise ValueError("result_postroll must be between 0 and 5 seconds")
         if not 15 <= self.target_fps <= 60:
             raise ValueError('target_fps must be between 15 and 60')
-        if self.capture_backend not in ('screen', 'printwindow', 'dxgi'):
-            raise ValueError('capture_backend must be screen, printwindow or dxgi')
+        if self.capture_backend != 'dxgi':
+            raise ValueError('capture_backend must be dxgi')
         if not self.diagnostics_enabled and self.record_path is not None:
             raise ValueError('Diagnostics disabled requires record_path=None')
 
@@ -151,7 +151,7 @@ class WindowController:
                 self._sleep(.05)
             raise RuntimeError('無法還原遊戲或切到前景；請手動還原遊戲視窗後重試。')
 
-    def tap_startup(self, action: str, frame, screen: StartupScreen) -> bool:
+    def tap_startup(self, action: str, frame, screen: StartupScreen, *, source_rect=None) -> bool:
             """One pre-round menu click; this path is disabled after round entry."""
             if (self.config.observe_only or not self.config.auto_start
                     or self.round_started_at is not None or self._stopped()
@@ -162,6 +162,14 @@ class WindowController:
             left, top, right, bottom = win32gui.GetClientRect(self._hwnd)
             client = (round((right-left)*x), round((bottom-top)*y))
             move_cursor(client_to_screen(self._hwnd, client))
+            if self._stopped() or win32gui.GetForegroundWindow() != self._hwnd:
+                return False
+            if source_rect is not None:
+                try:
+                    if client_geometry(self._hwnd) != source_rect:
+                        return False
+                except (OSError, win32gui.error):
+                    return False
             mouse_button(True)
             self._mouse_down = True
             self.focus_recovery.note('menu_input_down',action=action,client_point=client)

@@ -4,6 +4,8 @@ tensorrt-cu12==10.13.3.9.post1
 nvidia-cuda-runtime-cu12==12.9.79
 opencv-python==4.14.0.94
 numpy==2.3.2
+dxcam==0.3.0; sys_platform == 'win32'
+pywin32>=312; sys_platform == 'win32'
 Pillow==11.3.0
 scipy==1.18.1
 moderngl==5.12.0

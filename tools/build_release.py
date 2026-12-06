@@ -34,11 +34,11 @@ SKIP_DIRECTORIES = {
 SKIP_SUFFIXES = {".pyc", ".pyo", ".zip", ".7z", ".log", ".spec", ".pt", ".engine"}
 REQUIRED_MODULES = (
     "PyInstaller", "cv2", "numpy", "PIL", "tkinter", "win32api", "win32event",
-    "win32gui", "win32ui", "mss", "ddddocr",
+    "win32gui", "ddddocr",
     "onnxruntime", "numba", "llvmlite", "dxcam",
 )
 RUNTIME_DISTRIBUTIONS = (
-    "numpy", "opencv-python", "Pillow", "pywin32", "mss",
+    "numpy", "opencv-python", "Pillow", "pywin32",
     "ddddocr", "onnxruntime-directml", "numba", "llvmlite", "dxcam",
     "comtypes", "PyInstaller",
     "pyinstaller-hooks-contrib",
@@ -177,7 +177,7 @@ binaries += collect_dynamic_libs('onnxruntime')
 def production_module(name):
     return not any(part in {{'test', 'tests', 'testing'}} for part in name.split('.'))
 
-# OCR includes ONNX model assets; capture includes its dynamically selected backends.
+# OCR has model assets. DXcam ships only with the Desktop Duplication backend.
 for package in ('ddddocr', 'dxcam'):
     package_data, package_binaries, package_imports = collect_all(
         package, filter_submodules=production_module)
@@ -199,7 +199,8 @@ a = Analysis(
     hookspath=[], hooksconfig={{}}, runtime_hooks=[],
     excludes=['pytest', 'matplotlib', 'IPython', 'tensorflow', 'tensorboard', 'pandas', 'sympy.testing',
               'torch', 'torchvision', 'ultralytics', 'onnx', 'onnxscript',
-              'tensorrt', 'tensorrt_libs', 'tensorrt_bindings', 'scipy', 'moderngl'],
+              'tensorrt', 'tensorrt_libs', 'tensorrt_bindings', 'scipy', 'moderngl',
+              'mss', 'win32ui', 'dxcam.core.winrt_duplicator'],
     noarchive=False, optimize=0,
 )
 # High & Low uses only the default OCR classifier. Keep its original graph.

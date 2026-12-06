@@ -3,4 +3,4 @@ ddddocr
 numba
 numpy
 pillow
-mss
+dxcam==0.3.0

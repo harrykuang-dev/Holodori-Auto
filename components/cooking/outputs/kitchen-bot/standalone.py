@@ -6,9 +6,12 @@ F8 starts/pauses, Escape exits. Never clicks while another window has focus.
 from image_io import read_image
 import os,argparse,ctypes as C,json,queue,threading,time,hashlib,shutil
 from ctypes import wintypes as W
+from holodori.capture import ClientCapture, CaptureFocusLost
 from holodori.windows import bind_mouse_api, client_geometry, find_window, mouse_button, move_cursor
 from pathlib import Path
-import cv2,numpy as np
+import cv2
+import win32con
+import win32gui
 from perception import Perception
 from planner import Planner
 from motion import adjusted_point
@@ -22,38 +25,24 @@ from app_settings import StartHotkey, stop_hotkey_pressed
 from game_window import GAME_TITLE
 from inference_backend import model_path
 
-class BitmapHeader(C.Structure):
-    _fields_=[('size',W.DWORD),('width',W.LONG),('height',W.LONG),
-              ('planes',W.WORD),('bits',W.WORD),('compression',W.DWORD),
-              ('image_size',W.DWORD),('xppm',W.LONG),('yppm',W.LONG),
-              ('used',W.DWORD),('important',W.DWORD)]
-
 class Desktop:
-    def __init__(self,title):
+    def __init__(self,title,*,target_fps=20):
         self.u=C.WinDLL('user32',use_last_error=True)
         self.start_hotkey=StartHotkey()
         self.toggle_seen=self.toggle_sequence()
-        self.g=C.WinDLL('gdi32',use_last_error=True)
         def bind(lib,name,args,result):
             f=getattr(lib,name);f.argtypes=args;f.restype=result;return f
         bind(self.u,'FindWindowW',[W.LPCWSTR,W.LPCWSTR],W.HWND)
         bind(self.u,'GetForegroundWindow',[],W.HWND)
         bind(self.u,'GetClientRect',[W.HWND,C.POINTER(W.RECT)],W.BOOL)
         bind(self.u,'ClientToScreen',[W.HWND,C.POINTER(W.POINT)],W.BOOL)
-        bind(self.u,'GetDC',[W.HWND],W.HDC)
-        bind(self.u,'ReleaseDC',[W.HWND,W.HDC],C.c_int)
         bind(self.u,'GetAsyncKeyState',[C.c_int],C.c_short)
         bind_mouse_api(self.u)
         bind(self.u,'IsWindow',[W.HWND],W.BOOL)
         bind(self.u,'IsIconic',[W.HWND],W.BOOL)
-        bind(self.g,'CreateCompatibleDC',[W.HDC],W.HDC)
-        bind(self.g,'CreateDIBSection',[W.HDC,C.POINTER(BitmapHeader),W.UINT,C.POINTER(C.c_void_p),W.HANDLE,W.DWORD],W.HBITMAP)
-        bind(self.g,'SelectObject',[W.HDC,W.HANDLE],W.HANDLE)
-        bind(self.g,'BitBlt',[W.HDC,C.c_int,C.c_int,C.c_int,C.c_int,W.HDC,C.c_int,C.c_int,W.DWORD],W.BOOL)
-        bind(self.g,'DeleteObject',[W.HANDLE],W.BOOL)
-        bind(self.g,'DeleteDC',[W.HDC],W.BOOL)
         try:self.u.SetProcessDpiAwarenessContext(C.c_void_p(-4))
         except AttributeError:self.u.SetProcessDPIAware()
+        self.u.SetThreadDpiAwarenessContext(C.c_void_p(-4))
         self.hwnd=find_window(title, user32=self.u)
         if not self.hwnd:raise RuntimeError('Game window not found: '+title)
         if self.u.IsIconic(self.hwnd):raise RuntimeError('Game window minimized: '+title)
@@ -61,13 +50,7 @@ class Desktop:
         if not self.u.GetClientRect(self.hwnd,C.byref(rect)):raise C.WinError(C.get_last_error())
         self.w,self.h=rect.right,rect.bottom
         if self.w<640 or self.h<360 or not 1.65<self.w/self.h<1.90:raise RuntimeError('Use a normal 16:9 game window')
-        self.screen=self.u.GetDC(None);self.memory=self.g.CreateCompatibleDC(self.screen)
-        header=BitmapHeader(C.sizeof(BitmapHeader),self.w,-self.h,1,32,0,self.w*self.h*4,0,0,0,0)
-        self.bits=C.c_void_p()
-        self.bitmap=self.g.CreateDIBSection(self.screen,C.byref(header),0,C.byref(self.bits),None,0)
-        if not self.bitmap or not self.bits.value:raise RuntimeError('Could not create screenshot buffer')
-        self.old=self.g.SelectObject(self.memory,self.bitmap)
-        self.buffer=(C.c_ubyte*(self.w*self.h*4)).from_address(self.bits.value)
+        self._capture=ClientCapture(self.hwnd,target_fps=target_fps)
     def should_stop(self):
         stop_file=os.environ.get('COOKING_STOP_FILE')
         return bool(stop_file and Path(stop_file).exists()) or stop_hotkey_pressed(os.environ.get('COOKING_STOP_KEY','Esc'),self.u.GetAsyncKeyState)
@@ -84,26 +67,38 @@ class Desktop:
         return self.start_hotkey.poll(os.environ.get('COOKING_START_KEY','F8'),self.u.GetAsyncKeyState)
     def focused(self):
         return self.u.IsWindow(self.hwnd) and not self.u.IsIconic(self.hwnd) and self.u.GetForegroundWindow()==self.hwnd
-    def origin(self):
-        x, y, width, height = client_geometry(self.hwnd, user32=self.u)
+    def rect(self):
+        rect = client_geometry(self.hwnd, user32=self.u)
+        _, _, width, height = rect
         if (width, height) != (self.w, self.h):
             raise RuntimeError('Game window resized or closed; restart the program')
-        return x, y
-    def capture(self):
-        if not self.focused():return None
-        x,y=self.origin()
-        if not self.g.BitBlt(self.memory,0,0,self.w,self.h,self.screen,x,y,0x00CC0020|0x40000000):raise C.WinError(C.get_last_error())
-        return np.frombuffer(self.buffer,dtype=np.uint8).reshape(self.h,self.w,4)[:,:,:3].copy()
-    def click(self,x,y):
+        return rect
+    def capture_packet(self,*,after=None,timeout=.12,stop_requested=None):
+        try:
+            packet=self._capture.read(after=after,timeout=timeout,stop_requested=stop_requested or self.should_stop)
+        except (CaptureFocusLost,InterruptedError):
+            return None
+        if packet is not None and packet.rect[2:] != (self.w,self.h):
+            raise RuntimeError('Game window resized or closed; restart the program')
+        return packet
+    def capture_rect_current(self,rect):
+        return rect is not None and self.focused() and self.rect()==rect
+    def click(self,x,y,*,capture_rect):
         if self.should_stop() or not self.focused():return False
         if not 0<=x<self.w or not 0<=y<self.h:raise RuntimeError('Click is outside the game')
-        ox,oy=self.origin()
+        if not self.capture_rect_current(capture_rect):return False
+        ox,oy,_,_=capture_rect
+        point=(ox+x,oy+y)
+        if win32gui.GetAncestor(win32gui.WindowFromPoint(point),win32con.GA_ROOT)!=self.hwnd:
+            return False
         cursor_started=time.monotonic()
-        move_cursor((ox + x, oy + y), user32=self.u)
+        move_cursor(point,user32=self.u)
         # Unity samples its pointer during the game loop. Give it a render
         # frame to see the move before the button-down arrives.
         time.sleep(.025)
-        if self.should_stop() or not self.focused():return False
+        if self.should_stop() or not self.capture_rect_current(capture_rect):return False
+        if win32gui.GetAncestor(win32gui.WindowFromPoint(point),win32con.GA_ROOT)!=self.hwnd:
+            return False
         mouse_down_started=time.monotonic()
         mouse_button(True, user32=self.u)
         try:
@@ -113,8 +108,7 @@ class Desktop:
         self.last_click_profile={'cursor_move_started':cursor_started,'mouse_down_dispatch_started':mouse_down_started,'mouse_up_completed':time.monotonic()}
         return True
     def close(self):
-        self.g.SelectObject(self.memory,self.old);self.g.DeleteObject(self.bitmap)
-        self.g.DeleteDC(self.memory);self.u.ReleaseDC(None,self.screen)
+        self._capture.close()
 
 from async_recording import Recording
 import diagnostic_store as diagnostics
@@ -151,11 +145,12 @@ def play(args,model,autostart=False,status_callback=None):
     round_started_at=time.time()
     directory=args.output/('standalone-'+str(int(time.time()*1000)))
     directory.mkdir(parents=True,exist_ok=True)
-    desktop=Desktop(args.title);recording=Recording(desktop,directory,args.fps);writer=FrameWriter()
+    desktop=Desktop(args.title,target_fps=args.fps);recording=Recording(desktop,directory,args.fps);writer=FrameWriter()
     planner = Planner(burst_after_dish=args.burst_after_dish)
     print('Ready. Focus the game at its Order screen, then press F8. F8 pauses; Escape exits.',flush=True)
     print('Recording/log directory: '+str(directory.resolve()),flush=True)
     paused=not autostart;fresh_after=time.monotonic();number=0;last_report=0;last_frame=None;started=time.monotonic() if autostart else None;natural_end=False;last_lossless=0
+    last_click_timestamp=None
     if autostart:print('Continuing the next game automatically.',flush=True)
     if status_callback:status_callback('running' if autostart else 'paused')
     try:
@@ -173,19 +168,33 @@ def play(args,model,autostart=False,status_callback=None):
                         if status_callback:status_callback('paused')
                 if paused:time.sleep(.05);continue
                 packet=recording.frame_after(fresh_after)
-                if packet is None:continue
+                if packet is None:
+                    # Desktop Duplication can remain silent while an order or
+                    # result dialog is visible. Only these stationary screens
+                    # may proceed without a new source timestamp.
+                    packet=recording.latest_packet()
+                    if packet is None or (last_click_timestamp is not None and packet[0]<=last_click_timestamp):
+                        continue
+                    canonical,_,_=model.normalize(packet[1])
+                    if model.screen_state.classify(canonical)['phase'] not in ('order','dish_complete','results'):
+                        continue
+                    static_dialog=True
+                else:static_dialog=False
                 stamp,frame=packet;last_frame=frame
                 begin=time.monotonic()
                 perception=model.analyze(frame,fast=True);perception_completed=time.monotonic()
                 action=model.supplement.propose(planner,perception,frame);planning_completed=time.monotonic();number+=1
+                if static_dialog and action['kind'] not in ('continue','stop'):
+                    continue
                 followup_base=None
                 click_point=(action.get('x'),action.get('y'))
+                click_stamp=stamp
                 decision_profile={'capture':recording.packet_profile(stamp),'frame_age_after_analysis_ms':(time.monotonic()-stamp)*1000,'perception_ms':(perception_completed-begin)*1000,'planner_and_supplement_ms':(planning_completed-perception_completed)*1000}
                 if action['kind']=='food':
                     latest_wait_started=time.perf_counter()
                     latest=recording.frame_after(stamp+.05,timeout=.06) or recording.latest_packet()
                     decision_profile['latest_packet_wait_ms']=(time.perf_counter()-latest_wait_started)*1000
-                    if latest:
+                    if latest and latest[0]>stamp:
                         decision_profile['latest_capture']=recording.packet_profile(latest[0])
                         choose_started=time.perf_counter()
                         chosen=choose_motion_food(planner.food_options,model,frame,stamp,latest,planner.inventory,planner.order,supplement=model.supplement)
@@ -200,6 +209,7 @@ def play(args,model,autostart=False,status_callback=None):
                             planner.inventory=collections.Counter(chosen['refreshed_inventory'])
                             decision_profile['latest_capture']=recording.packet_profile(latest[0])
                         action=chosen['action'];click_point=chosen['point'];planner.planned=chosen['planned']
+                        click_stamp=latest[0]
                         validation_file=str((directory/f'frame-{number:05}-validated.jpg').resolve())
                         writer.save(Path(validation_file),latest[1])
                         if action['kind']=='wait' and action.get('motion_attempts') and time.monotonic()-last_lossless>=args.diagnostic_lossless_interval:
@@ -229,7 +239,8 @@ def play(args,model,autostart=False,status_callback=None):
                     allowed=(shuffle_packet is not None and shuffle_guard.get('ready',False)
                              and shuffle_guard['elapsed_s']>=5.0 and shuffle_guard.get('capture_age_ms',999)<250)
                     action['shuffle_guard']=shuffle_guard
-                    if not allowed:action={'kind':'wait','reason':'minimum shuffle interval or button not ready','shuffle_guard':shuffle_guard}
+                    if allowed:click_stamp=shuffle_packet[0]
+                    else:action={'kind':'wait','reason':'minimum shuffle interval or button not ready','shuffle_guard':shuffle_guard}
                 file=directory/f'frame-{number:05}.jpg';writer.save(file,frame)
                 log.write(json.dumps({'frame':str(file.resolve()),'at':round(time.time()*1000),'action':action,'status':planner.status(),'perception':perception,'analysis_ms':round((time.monotonic()-begin)*1000),'timing_diagnostics':decision_profile})+'\n');log.flush()
                 if time.monotonic()-last_report>5:print(json.dumps(planner.status()),flush=True);last_report=time.monotonic()
@@ -250,7 +261,9 @@ def play(args,model,autostart=False,status_callback=None):
                     inputs.write(json.dumps({'decision':number,'kind':'relocation_dispatch_rejected','reason':'capture age exceeded 150ms','at':round(time.time()*1000)})+'\n');inputs.flush()
                     planner.planned=None;fresh_after=time.monotonic();continue
                 input_started=time.monotonic()
-                if not desktop.click(*click_point):paused=True;continue
+                if not desktop.click(*click_point,capture_rect=recording.packet_rect(click_stamp)):
+                    paused=True;continue
+                last_click_timestamp=desktop.last_click_profile['mouse_down_dispatch_started']
                 input_completed=time.monotonic()
                 if action['kind']=='shuffle':planner.shuffle_at=desktop.last_click_profile['mouse_down_dispatch_started']
                 inputs.write(json.dumps({'decision':number,'kind':action['kind'],'label':action.get('label'),'point':list(click_point),'at':round(time.time()*1000),'native_input_diagnostics':desktop.last_click_profile,'latest_frame_age_at_mouse_down_ms':(desktop.last_click_profile['mouse_down_dispatch_started']-latest[0])*1000 if action['kind']=='food' and latest else None,'input_started':input_started,'input_completed':input_completed,'input_ms':(input_completed-input_started)*1000,'frame_age_at_input_start_ms':(input_started-stamp)*1000,'latest_frame_age_at_input_start_ms':(input_started-latest[0])*1000 if action['kind']=='food' and latest else None})+'\n');inputs.flush()
@@ -269,7 +282,8 @@ def play(args,model,autostart=False,status_callback=None):
                                 inputs.write(json.dumps({'decision':number,'kind':'followup_check','stage':'classification','phase':state2['phase'],'order':state2['order'],'expected':action['label'],'prediction':check2})+'\n');inputs.flush()
                                 if state2['phase']=='playing' and state2['order']==planner.order and check2.get('label')==action['label'] and check2.get('score',0)>=.995:
                                     file2=directory/f'frame-{number:05}-followup.jpg';writer.save(file2,packet2[1])
-                                    if desktop.click(*point2):
+                                    if desktop.click(*point2,capture_rect=recording.packet_rect(packet2[0])):
+                                        last_click_timestamp=desktop.last_click_profile['mouse_down_dispatch_started']
                                         inputs.write(json.dumps({'decision':number,'kind':'food','label':action['label'],'point':list(point2),'followup':True,'frame':str(file2.resolve()),'at':round(time.time()*1000)})+'\n');inputs.flush()
                 fresh_after=time.monotonic()+(.20 if action['kind']=='food' else .80)
     finally:
@@ -312,6 +326,7 @@ def main(model=None,status_callback=None):
     parser.add_argument('--burst-after-dish', action='store_true', help='Fill the tray with different foods after completing one dish.')
     args=parser.parse_args()
     if args.games<1:parser.error('--games must be positive')
+    if args.fps<1:parser.error('--fps must be positive')
     if model is None:model=load_models(args.point_model)
     if args.replay:print(json.dumps(replay(args.replay,model)))
     else:
@@ -349,13 +364,13 @@ def main(model=None,status_callback=None):
                 stop_file=os.environ.get('COOKING_STOP_FILE')
                 if stop_file and Path(stop_file).exists():return
                 try:
-                    desktop=Desktop(args.title)
+                    desktop=Desktop(args.title,target_fps=args.fps)
                     break
                 except RuntimeError as error:
                     if not str(error).startswith(('Game window not found:','Game window minimized:')):raise
                     time.sleep(.1)
         else:
-            desktop=Desktop(args.title)
+            desktop=Desktop(args.title,target_fps=args.fps)
         ready=False
         try:
             if args.wait_for_focus:
@@ -382,7 +397,7 @@ def main(model=None,status_callback=None):
             result=play(args,model,autostart=True,status_callback=status_callback);results.append(result)
             (session/'summary.json').write_text(json.dumps({'games':results,'goal_verified':False},indent=2),encoding='utf8')
             if not result['natural_end'] or game+1>=args.games:break
-            desktop=Desktop(args.title)
+            desktop=Desktop(args.title,target_fps=args.fps)
             try:ready=advance_to_order(desktop,model,session/f'to-game-{game+2}')
             finally:desktop.close()
             if not ready:print('Automatic next-game transition stopped; inspect the game or focus.',flush=True);break

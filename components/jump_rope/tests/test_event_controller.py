@@ -6,6 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 import pytest
 import numpy as np
+import win32con
 import jump_rope_bot as bot_module
 from jump_rope_bot import JumpRopeBot,BotConfig
 from timing_control import control_config,offset_ms
@@ -89,7 +90,7 @@ def test_complete_round_captures_while_25ms_key_is_held(simulated):
     bot,native,seen=simulated
     bot.run()
     assert bot.stop_reason=='round_finished' and bot.tap_count==1
-    assert [r[0] for r in native]==[bot_module.win32con.MOUSEEVENTF_LEFTDOWN,bot_module.win32con.MOUSEEVENTF_LEFTUP]
+    assert [r[0] for r in native]==[win32con.MOUSEEVENTF_LEFTDOWN,win32con.MOUSEEVENTF_LEFTUP]
     assert any(native[0][1]<stamp<native[1][1] for stamp in seen)
     assert bot.pulse._thread.is_alive() is False
 
@@ -115,7 +116,7 @@ def test_faults_after_down_release_and_do_not_continue(simulated,monkeypatch,fau
         with pytest.raises(RuntimeError):bot.run()
     else:bot.run()
     assert len(native)%2==0
-    assert all(native[i][0]==bot_module.win32con.MOUSEEVENTF_LEFTUP for i in range(1,len(native),2))
+    assert all(native[i][0]==win32con.MOUSEEVENTF_LEFTUP for i in range(1,len(native),2))
     assert not bot.pulse._thread.is_alive()
 
 

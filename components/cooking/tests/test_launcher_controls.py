@@ -3,8 +3,10 @@ from pathlib import Path
 import os
 import sys
 import tempfile
+import time
+from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock,patch
 import numpy as np
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -12,6 +14,8 @@ sys.path[:0]=[str(ROOT), str(ROOT/'outputs/kitchen-bot')]
 from gui import parse_games, CookingApp
 from standalone import Desktop, Recording
 from app_settings import StartHotkey, hotkeys_conflict, captured_hotkey, parse_stop_hotkey
+from holodori.capture import CapturedFrame
+from session_flow import advance_to_order
 
 
 class Controls(unittest.TestCase):
@@ -40,22 +44,49 @@ class Controls(unittest.TestCase):
             with patch.dict(os.environ, {'COOKING_STOP_FILE':str(signal)}):
                 self.assertFalse(desktop.should_stop())
                 signal.touch(); self.assertTrue(desktop.should_stop())
-                self.assertFalse(desktop.click(1, 1))
+                self.assertFalse(desktop.click(1, 1,capture_rect=None))
                 signal.unlink(); desktop.u.value=0x8000
                 self.assertTrue(desktop.should_stop())
 
     def test_video_off_still_publishes_frames(self):
         class Capture:
             w=h=32
-            def capture(self): return np.zeros((32,32,3), dtype=np.uint8)
+            frame=CapturedFrame(np.zeros((32,32,3),dtype=np.uint8),time.monotonic(),(0,0,32,32))
+            def capture_packet(self,*,after,timeout,stop_requested):
+                return self.frame if after is None else None
+            def focused(self):return True
+            def capture_rect_current(self,rect):return rect==self.frame.rect
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {'COOKING_RECORD_VIDEO':'0'}), patch('standalone.cv2.VideoWriter') as encoder:
             recording=Recording(Capture(), Path(folder), 20)
             try:
                 packet=recording.frame_after(0)
                 self.assertIsNotNone(packet)
                 self.assertEqual(packet[1].shape, (32,32,3))
+                self.assertEqual(recording.packet_rect(packet[0]),(0,0,32,32))
+                self.assertIsNone(recording.frame_after(packet[0],timeout=.10))
+                self.assertEqual(recording.latest_packet()[0],packet[0])
                 encoder.assert_not_called()
             finally: recording.close()
+
+    def test_result_transition_waits_for_an_update_after_its_click(self):
+        desktop=Mock()
+        desktop.should_stop.return_value=False
+        desktop.focused.return_value=True
+        desktop.last_click_profile={'mouse_down_dispatch_started':2.}
+        rect=(0,0,1536,864)
+        result=np.zeros((1,1,3),dtype=np.uint8)
+        order=np.ones_like(result)
+        desktop.capture_packet.side_effect=[CapturedFrame(result,1.,rect),None,CapturedFrame(order,3.,rect)]
+        model=SimpleNamespace(normalize=lambda frame:(frame,0,1),screen_state=Mock())
+        model.screen_state.classify.side_effect=[{'phase':'results'},{'phase':'order'}]
+
+        with (tempfile.TemporaryDirectory() as folder,
+              patch('session_flow.has_next_button',return_value=True),
+              patch('session_flow.diagnostics.save_frame',return_value=True)):
+            self.assertTrue(advance_to_order(desktop,model,Path(folder)))
+
+        self.assertEqual([entry.kwargs['after'] for entry in desktop.capture_packet.call_args_list],[None,2.,2.])
+        desktop.click.assert_called_once_with(1300,785,capture_rect=rect)
 
     def test_custom_modifier_shortcut_requires_release_and_exact_modifiers(self):
         held=set()

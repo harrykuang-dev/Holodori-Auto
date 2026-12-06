@@ -1,4 +1,5 @@
 numpy>=2.0,<3
 opencv-python>=4.10,<5
 pywin32>=312; sys_platform == 'win32'
+dxcam==0.3.0; sys_platform == 'win32'
 Pillow>=10,<13

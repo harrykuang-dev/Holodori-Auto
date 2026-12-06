@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 import tempfile
 import threading
+import time
 import unittest
 from unittest.mock import patch
 import zipfile
@@ -10,6 +11,7 @@ import cv2
 import numpy as np
 
 from diagnostics import BoundedTrace, DiagnosticWriter, IMAGE_LIMIT, compact_jpeg, cleanup_archived_files
+from holodori.capture import CapturedFrame
 
 
 class DiagnosticsTests(unittest.TestCase):
@@ -148,7 +150,8 @@ class DiagnosticsTests(unittest.TestCase):
                   patch('auto_fishing.signal.signal'),
                   patch.object(auto_fishing.sys,'stdout',None)):
                 capture.return_value.hwnd = 123
-                capture.return_value.grab.return_value = np.zeros((180,320,3),np.uint8)
+                frame=np.zeros((180,320,3),np.uint8)
+                capture.return_value.grab.side_effect=lambda **_: CapturedFrame(frame,time.perf_counter(),(0,0,320,180))
                 mouse.return_value.input_down_count = 0
                 mouse.return_value.input_move_count = 0
                 def close_after_input(writer, *values, **kwargs):

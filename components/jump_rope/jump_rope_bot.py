@@ -1,5 +1,5 @@
 """Full-frame event prediction and nonblocking 25ms jump input."""
-from holodori.windows import client_to_screen, mouse_button, move_cursor
+from holodori.windows import client_geometry, client_to_screen, mouse_button, move_cursor
 from collections import deque
 from dataclasses import asdict
 import ctypes,logging,threading,time
@@ -28,7 +28,7 @@ class JumpRopeBot(WindowController):
             self.config.timing_position,backend=getattr(detector,'backend',None)))
         self.pulse_factory=pulse_factory;self.pulse=None
         self.gate_type=type('SessionGate',(EventRoundGate,),{})
-        self.frame_id=0;self._last_hearts=None
+        self.frame_id=0;self._last_hearts=None;self._frame_rect=None
         self.score_notify=score_notify;self.score_limit_reached=False;self.confirmed_score=None
         self.diagnostic_session=diagnostic_session;self.diagnostic_round=diagnostic_round
     def _stopped(self):
@@ -48,6 +48,11 @@ class JumpRopeBot(WindowController):
             if self._stopped() or win32gui.GetForegroundWindow()!=self._hwnd:raise InputRejected('focus_or_stop_before_down')
             r=win32gui.GetClientRect(self._hwnd)
             if (r[2]-r[0],r[3]-r[1])!=context['source_size']:raise InputRejected('resize_before_down')
+            source_rect=context.get('source_rect')
+            if source_rect is not None:
+                try: live_rect=client_geometry(self._hwnd)
+                except (OSError,win32gui.error) as error:raise InputRejected('window_unavailable_before_down') from error
+                if live_rect!=source_rect:raise InputRejected('window_moved_before_down')
             if context['frame_id']!=self.frame_id:raise InputRejected('expired_or_superseded_frame')
             # The default has no fixed frame-age cutoff. Explicit bounded
             # decisions still expire; latest-frame and focus checks always run.
@@ -77,7 +82,7 @@ class JumpRopeBot(WindowController):
         if point is None:raise RuntimeError('Jump button not found in current frame')
         h,w=frame.shape[:2];screen_point=client_to_screen(self._hwnd,(round(w*point[0]),round(h*point[1])))
         if win32api.GetCursorPos()!=screen_point:move_cursor(screen_point)
-        context=dict(frame_id=self.frame_id,source_size=(w,h),expires_ns=decision.valid_until_ns,capture_ns=stamp,down_ns=None)
+        context=dict(frame_id=self.frame_id,source_size=(w,h),source_rect=self._frame_rect,expires_ns=decision.valid_until_ns,capture_ns=stamp,down_ns=None)
         return self.pulse.press(context,valid_until_ns=decision.valid_until_ns)
     def _loop(self):
         self._running.set();self.stop_reason='stopped';capture=None;timings=deque(maxlen=10000);recorder=None
@@ -92,12 +97,10 @@ class JumpRopeBot(WindowController):
             if self._stopped():return
             self.gate_type.reset_cache();gate=self.gate_type();screen=StartupScreen();navigator=StartupNavigator(screen)
             self.focus_recovery.note('capture_initialization_begin',target_hwnd=self._hwnd)
-            capture=GameCapture(self._hwnd,backend=self.config.capture_backend,stop_requested=self._stopped)
+            capture=GameCapture(self._hwnd,target_fps=self.config.target_fps,stop_requested=self._stopped)
             if self.config.diagnostics_enabled:
-                camera=getattr(getattr(capture,'impl',None),'camera',None)
-                details={key:getattr(camera,key,None) for key in ('width','height','device_idx','output_idx')}
                 self.focus_recovery.note('capture_initialization_ready',target_hwnd=self._hwnd,
-                    backend=self.config.capture_backend,camera=details)
+                    backend=self.config.capture_backend,target_fps=self.config.target_fps)
             self.pulse=self.pulse_factory(lambda c:self._native('down',c),lambda c,r:self._native('up',c,r))
             score_guard=None
             if self.config.score_limit is not None:
@@ -111,7 +114,7 @@ class JumpRopeBot(WindowController):
                     self.stop_reason='stopped' if self._stopped() else 'focus_lost';break
                 if self._capture_restart:
                     capture.close()
-                    capture=GameCapture(self._hwnd,backend=self.config.capture_backend,stop_requested=self._stopped)
+                    capture=GameCapture(self._hwnd,target_fps=self.config.target_fps,stop_requested=self._stopped)
                     self._capture_restart=False
                     self.focus_recovery.note('capture_reinitialized_after_focus')
                     continue
@@ -129,8 +132,12 @@ class JumpRopeBot(WindowController):
                     if self.round_started_at is not None and (rope_seen or self.tap_count>0 or time.perf_counter()-self.round_started_at>=3):raise
                     if (time.perf_counter_ns()-began)/1e9>self.config.startup_timeout:self.stop_reason='startup_timeout';break
                     continue
-                stamp=time.perf_counter_ns();self.frame_id+=1
-                if self.frame_id==1:self.focus_recovery.note('first_frame',capture_ns=stamp,
+                received=time.perf_counter_ns()
+                presentation=getattr(capture,'presentation_ns',None)
+                stamp=presentation or received
+                self._frame_rect=getattr(capture,'rect',None)
+                self.frame_id+=1
+                if self.frame_id==1:self.focus_recovery.note('first_frame',capture_ns=received,
                                                            source_size=list(frame.shape[1::-1]))
                 if self._stopped():break
                 if self.config.diagnostics_enabled and self.config.record_path and recorder is None:
@@ -157,13 +164,17 @@ class JumpRopeBot(WindowController):
                         if action:
                             try:fresh=capture.grab()
                             except FocusLostError:continue
+                            except NoFreshFrameError:
+                                self.reset_evidence('no_fresh_frame')
+                                continue
                             self.frame_id+=1
                             if recorder:
                                 fresh_ns=time.perf_counter_ns()
                                 recorder.add(fresh,(fresh_ns-began)/1e9,hud=False,
                                     telemetry=dict(phase='startup_recheck',frame_id=self.frame_id,
                                         capture_ns=fresh_ns,screen=screen.identify(fresh),menu_action=action))
-                            if screen.identify(fresh)==action and self.tap_startup(action,fresh,screen):navigator.mark_clicked(action)
+                            if self.tap_startup(action, fresh, screen, source_rect=getattr(capture,'rect',None)):
+                                navigator.mark_clicked(action)
                     if (time.perf_counter_ns()-began)/1e9>self.config.startup_timeout:self.stop_reason='startup_timeout';break
                     self._sleep(.02);continue
                 if self.round_started_at is None:self.round_started_at=stamp/1e9;navigator.seal()
@@ -188,21 +199,21 @@ class JumpRopeBot(WindowController):
                 decision=self.control.observe(prediction,stamp,frame.shape[:2],now_ns=time.perf_counter_ns())
                 controlled=time.perf_counter_ns();rope_seen=rope_seen or prediction.rope_xyxy is not None;sent=False
                 if decision.jump:
-                    self.candidate_count+=1;sent=self.tap_jump(frame,decision,stamp)
+                    self.candidate_count+=1;sent=self.tap_jump(frame,decision,received)
                     if sent:self.tap_count+=1
                 if recorder:
                     scale=[960/w,540/h,960/w,540/h]
                     scaled=lambda box:None if box is None else [a*b for a,b in zip(box,scale)]
                     recorder.add(frame,(stamp-began)/1e9,hud=True,ready=decision.ready,candidate=decision.jump,clicked=sent,
                         input_elapsed=(self.last_tap_at-began/1e9) if sent else None,
-                        telemetry=dict(phase='round',frame_id=self.frame_id,capture_ns=stamp,presentation_ns=None,
+                        telemetry=dict(phase='round',frame_id=self.frame_id,capture_ns=received,presentation_ns=presentation,
                             policy=asdict(decision),decision=decision.reason,diagnostic=dict(self.control.last_diagnostic),
-                            source_size=[w,h],capture_begin_ns=capture_begin,capture_ms=(stamp-capture_begin)/1e6,
+                            source_size=[w,h],capture_begin_ns=capture_begin,capture_ms=(received-capture_begin)/1e6,
                             model_timings_ms=getattr(prediction,'timings_ms',{}),
                             confirmed_score=self.confirmed_score,score_limit=self.config.score_limit,
                             rope_xyxy=scaled(prediction.rope_xyxy),marker_xyxy=scaled(prediction.marker_xyxy),
                             model_ms=(inferred-model_start)/1e6,control_ms=(controlled-inferred)/1e6,
-                            capture_return_to_decision_ms=(controlled-stamp)/1e6))
+                            capture_return_to_decision_ms=(controlled-received)/1e6))
                 timings.append((time.perf_counter_ns()-iteration)/1e6)
                 remaining=1/self.config.target_fps-(time.perf_counter_ns()-iteration)/1e9
                 if remaining>0:self._sleep(remaining)
@@ -218,7 +229,7 @@ class JumpRopeBot(WindowController):
                     if capture:
                         capture.close()
                         self.focus_recovery.note('capture_closed',round=self.diagnostic_round,
-                            events=getattr(getattr(capture,'impl',None),'capture_events',[]))
+                            events=getattr(capture,'capture_events',[]))
                 except Exception as error:self.last_error=self.last_error or error;self.stop_reason='capture_close_error'
                 try:
                     if recorder:recorder.close(stop_reason=self.stop_reason,tap_count=self.tap_count)

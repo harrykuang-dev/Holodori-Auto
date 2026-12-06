@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+import math
+from holodori.capture import ClientCapture, CaptureUnavailable
 from holodori.windows import client_geometry, find_window, mouse_button, move_cursor
 from ctypes import wintypes
 import signal
@@ -22,7 +24,6 @@ import numpy as np
 import win32api
 import win32con
 import win32gui
-import win32ui
 from diagnostics import DiagnosticWriter, BoundedTrace
 from startup_trace import startup_log
 from bot_vision import Detection, analyze
@@ -47,13 +48,12 @@ def find_game_window(title):
 
 
 class WindowCapture:
-    def __init__(self, title: str) -> None:
+    def __init__(self, title: str, *, target_fps: int = 40) -> None:
         self.title = title
         self.hwnd = find_game_window(title)
         if not self.hwnd:
             raise RuntimeError(f"找不到視窗：{title!r}")
-        self._dc = self._source = self._memory = self._bitmap = self._previous = None
-        self._size = None
+        self._capture = ClientCapture(self.hwnd, target_fps=target_fps)
         self._capture_rect = None
 
     def activate(self, stop_event=None) -> bool:
@@ -96,42 +96,15 @@ class WindowCapture:
             raise RuntimeError("遊戲視窗沒有可擷取的客戶區域")
         return x1, y1, x2, y2
 
-    def grab(self) -> np.ndarray:
-        rect = self.client_rect()
-        x1,y1,x2,y2 = rect
-        width,height = x2-x1,y2-y1
-        if self._size != (width,height):
-            self.close()
-            try:
-                self._dc = win32gui.GetDC(0)
-                self._source = win32ui.CreateDCFromHandle(self._dc)
-                self._memory = self._source.CreateCompatibleDC()
-                self._bitmap = win32ui.CreateBitmap()
-                self._bitmap.CreateCompatibleBitmap(self._source,width,height)
-                self._previous = self._memory.SelectObject(self._bitmap)
-                self._size = (width,height)
-            except Exception:
-                self.close()
-                raise
-        # Reuse the client-sized GDI buffer instead of capturing/converting
-        # the entire desktop each frame. It remains ordinary screen pixels.
-        self._memory.BitBlt((0,0),(width,height),self._source,(x1,y1),win32con.SRCCOPY)
-        if self.client_rect() != rect:
-            raise RuntimeError("擷取期間遊戲視窗移動／縮放，已停止。")
-        self._capture_rect = rect
-        return np.frombuffer(self._bitmap.GetBitmapBits(True),np.uint8).reshape(height,width,4)[:,:,:3].copy()
+    def grab(self, *, after, timeout, stop_requested):
+        packet = self._capture.read(after=after, timeout=timeout, stop_requested=stop_requested)
+        if packet is not None:
+            x, y, width, height = packet.rect
+            self._capture_rect = x, y, x + width, y + height
+        return packet
 
     def close(self):
-        if self._memory and self._previous is not None:
-            self._memory.SelectObject(self._previous)
-        if self._bitmap:
-            win32gui.DeleteObject(self._bitmap.GetHandle())
-        if self._memory:
-            self._memory.DeleteDC()
-        if self._dc is not None:
-            win32gui.ReleaseDC(0,self._dc)
-        self._dc = self._source = self._memory = self._bitmap = self._previous = None
-        self._size = None
+        self._capture.close()
         self._capture_rect = None
 
     def screen_point(self, point: tuple[float, float]) -> tuple[int, int]:
@@ -273,6 +246,8 @@ def run(
         raise ValueError('target_catches must be non-negative')
     if target_streak < 0:
         raise ValueError("target_streak must be non-negative")
+    if not math.isfinite(args.fps) or args.fps <= 0:
+        raise ValueError("fps must be positive and finite")
 
     def msg(key: str, **values) -> str:
         return tr(language, key, **values)
@@ -291,7 +266,7 @@ def run(
             emit(message)
 
     startup('startup_find')
-    window = WindowCapture(args.window_title)
+    window = WindowCapture(args.window_title, target_fps=math.ceil(args.fps))
     startup('startup_activate')
     try:
         if window.activate(stop_event=stop_event) is False:
@@ -315,6 +290,9 @@ def run(
         running = False
         if stop_event:
             stop_event.set()
+
+    def stop_requested():
+        return not running or (stop_event is not None and stop_event.is_set())
 
     if threading.current_thread() is threading.main_thread():
         signal.signal(signal.SIGINT, stop_handler)
@@ -341,6 +319,22 @@ def run(
     previous_sample = None
     labels = {scene: msg(scene) for scene in
               ('reward', 'reward_continue', 'encyclopedia', 'item_detail', 'action', 'result_continue')}
+
+    def navigation_action(detection, now):
+        action = navigation.update(detection,now)
+        if navigation.confirmed:
+            emit(msg('switched_scene', scene=labels.get(navigation.confirmed, navigation.confirmed)))
+            navigation.confirmed = None
+        return action
+
+    def click_navigation(detection, action):
+        state = labels.get(detection.scene, msg('action'))
+        emit(msg('click_action', scene=state, x=round(action[0]),
+                 y=round(action[1]), attempt=navigation.attempts))
+        mouse.click(action)
+        return state
+
+    last_static_check = 0.
     emit(msg('connected_window', title=args.window_title, language=language) if stop_hotkey.upper()=='F9'
          else msg('connected_hotkey', title=args.window_title, language=language, hotkey=stop_hotkey))
     try:
@@ -360,9 +354,47 @@ def run(
                 emit(msg('focus_lost'))
                 break
             capture_start = time.perf_counter()
-            frame = window.grab()
+            try:
+                packet = window.grab(after=previous_sample, timeout=min(frame_period, .05),
+                                     stop_requested=stop_requested)
+                if packet is None and not args.once and navigation.key is not None:
+                    now = time.perf_counter()
+                    if now-last_static_check>=.10:
+                        last_static_check = now
+                        packet = window.grab(after=None, timeout=0., stop_requested=stop_requested)
+            except InterruptedError:
+                if not stop_requested():
+                    raise
+                break
+            except CaptureUnavailable:
+                if win32gui.GetForegroundWindow() == window.hwnd:
+                    raise
+                mouse.release()
+                emit(msg('focus_lost'))
+                break
             capture_end = time.perf_counter()
-            sample_time = (capture_start+capture_end)/2
+            if packet is None or packet.timestamp == previous_sample:
+                if previous_sample is not None and capture_end-previous_sample>.15:
+                    mouse.release()
+                    tracker.reset()
+                    controller.reset()
+                    recovery.reset()
+                if packet is None or d.track_present or d.tap:
+                    continue
+                # The latest pixels can still show a static navigation button.
+                # Its settle/retry timers do not advance TAP or tracking state.
+                action = navigation_action(d, capture_end)
+                if action == 'blocked':
+                    emit(msg('retry_stop', scene=labels.get(d.scene,d.scene)))
+                    break
+                if isinstance(action, tuple):
+                    state = click_navigation(d, action)
+                    if state != previous_state:
+                        emit(msg('state_prefix') + state)
+                        previous_state = state
+                continue
+            frame = packet.image
+            sample_time = packet.timestamp
             sample_ms = (sample_time-previous_sample)*1000 if previous_sample is not None else 0.
             previous_sample = sample_time
             height,width = frame.shape[:2]
@@ -384,9 +416,10 @@ def run(
                 if target_catches and ledger.catches >= target_catches:
                     emit(msg('catch_target_reached',target=target_catches))
                     break
-            bite = bite_guard.update(d,now)
+            fresh = age <= .15
+            bite = fresh and bite_guard.update(d,sample_time)
             tracking = tracker.update(d,sample_time,height)
-            if age > .15:
+            if not fresh:
                 tracking = None
                 tracker.reset()
             control_error = None
@@ -394,10 +427,7 @@ def run(
             rearm = False
             # Feed all scenes to navigation so disappearance confirms the
             # previous UI action. No one-shot action_armed latch.
-            action = navigation.update(d,now)
-            if navigation.confirmed:
-                emit(msg('switched_scene', scene=labels.get(navigation.confirmed, navigation.confirmed)))
-                navigation.confirmed = None
+            action = navigation_action(d,now) if fresh or (d.action_button and not d.tap and not d.track_present) else None
             if d.track_present:
                 if not minigame_seen:
                     if ledger.reel_started():
@@ -434,10 +464,7 @@ def run(
                     emit(msg('retry_stop', scene=labels.get(d.scene,d.scene)))
                     break
                 if isinstance(action,tuple) and not args.once:
-                    state = labels.get(d.scene, msg('action'))
-                    emit(msg('click_action', scene=state, x=round(action[0]),
-                             y=round(action[1]), attempt=navigation.attempts))
-                    mouse.click(action)
+                    state = click_navigation(d, action)
                 elif bite:
                     state = msg('tap')
                     mouse.click_gameplay(width,height)

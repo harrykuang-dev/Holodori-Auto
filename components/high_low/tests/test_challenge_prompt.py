@@ -42,7 +42,8 @@ class ChallengePromptTests(unittest.TestCase):
                         bot.bot_running=False
                         return None,0,0
                     return self.frame,0,0
-                with patch.object(bot,'capture_game_window',side_effect=capture), \
+                with patch.object(bot, 'find_game_window', return_value=None), \
+                     patch.object(bot,'capture_game_window',side_effect=capture), \
                      patch.object(bot,'find_and_click_icon',return_value=True) as click, \
                      patch.object(bot,'PhasedStrategy',return_value=policy), \
                      patch.object(bot,'load_daily_data',return_value=(0,0)), \

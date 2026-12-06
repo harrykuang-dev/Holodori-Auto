@@ -2,18 +2,14 @@
 
 from __future__ import annotations
 
-import ctypes
-from holodori.windows import client_geometry
 from pathlib import Path
 import sys
 import time
 
 import cv2
 import numpy as np
-import win32gui
-import win32api
-import win32ui
-import win32con
+
+from holodori.capture import CaptureFocusLost, ClientCapture
 
 
 class FocusLostError(RuntimeError):
@@ -28,204 +24,56 @@ class RecoveredFrameGap(NoFreshFrameError):
     """Fresh capture resumed after a gap; discard it and reset tracking."""
 
 
-class PrintWindowCapture:
-    """Capture a Unity window even when another application covers it."""
-
-    def __init__(self, hwnd: int) -> None:
-        self.hwnd = hwnd
-
-    def grab(self) -> np.ndarray:
-        # Window rectangles and PrintWindow must use the same physical pixels.
-        ctypes.windll.user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))
-        left, top, right, bottom = win32gui.GetWindowRect(self.hwnd)
-        width, height = right - left, bottom - top
-        window_dc = win32gui.GetWindowDC(self.hwnd)
-        source = win32ui.CreateDCFromHandle(window_dc)
-        memory = source.CreateCompatibleDC()
-        bitmap = win32ui.CreateBitmap()
-        try:
-            bitmap.CreateCompatibleBitmap(source, width, height)
-            previous_bitmap = memory.SelectObject(bitmap)
-            # PW_RENDERFULLCONTENT captures Unity correctly on current Windows.
-            if not __import__("ctypes").windll.user32.PrintWindow(self.hwnd, memory.GetSafeHdc(), 2):
-                raise RuntimeError("無法擷取遊戲畫面")
-            pixels = bitmap.GetBitmapBits(True)
-            frame = np.frombuffer(pixels, dtype=np.uint8).reshape(height, width, 4)[:, :, :3].copy()
-            cx, cy = win32gui.ClientToScreen(self.hwnd, (0, 0))
-            _, _, cw, ch = win32gui.GetClientRect(self.hwnd)
-            return frame[cy-top:cy-top+ch, cx-left:cx-left+cw]
-        finally:
-            if 'previous_bitmap' in locals():
-                memory.SelectObject(previous_bitmap)
-            win32gui.DeleteObject(bitmap.GetHandle())
-            memory.DeleteDC()
-            # The source wraps a borrowed window DC: ReleaseDC, not DeleteDC.
-            # PyCDC exposes no Detach method.
-            win32gui.ReleaseDC(self.hwnd, window_dc)
-
-
-class ScreenCapture:
-    """Copy the visible client from the desktop, with reusable GDI resources.
-
-    Unlike PrintWindow this does not ask Unity to render synchronously.
-    Requires a foreground, non-minimized client wholly on screen. Overlapping
-    windows do not block capture; their visible pixels remain in the image.
-    """
-    def __init__(self, hwnd):
-        self.hwnd = hwnd
-        self.size = None
-        self.window_dc = self.source = self.memory = self.bitmap = None
-        self.previous_bitmap = None
-        self.closed = False
-
-    def _visible_client(self):
-        if not win32gui.IsWindow(self.hwnd):
-            raise RuntimeError('遊戲視窗已關閉')
-        if (win32gui.IsIconic(self.hwnd) or win32gui.GetForegroundWindow() != self.hwnd):
-            raise FocusLostError('高速擷取需要遊戲在前景且未最小化')
-        x, y, width, height = client_geometry(self.hwnd)
-        user = ctypes.windll.user32
-        vx, vy = user.GetSystemMetrics(76), user.GetSystemMetrics(77)
-        vw, vh = user.GetSystemMetrics(78), user.GetSystemMetrics(79)
-        if width <= 0 or height <= 0 or x < vx or y < vy or x+width > vx+vw or y+height > vy+vh:
-            raise RuntimeError('遊戲客戶區不完整位於螢幕內；已停止')
-        return x, y, width, height
-
-    def _release_buffers(self):
-        try:
-            if self.memory is not None and self.previous_bitmap is not None:
-                self.memory.SelectObject(self.previous_bitmap)
-            if self.bitmap is not None:
-                win32gui.DeleteObject(self.bitmap.GetHandle())
-            if self.memory is not None:
-                self.memory.DeleteDC()
-        finally:
-            if self.window_dc is not None:
-                win32gui.ReleaseDC(0, self.window_dc)
-            self.window_dc = self.source = self.memory = self.bitmap = None
-            self.previous_bitmap = None
-            self.size = None
-
-    def grab(self):
-        if self.closed:
-            raise RuntimeError('Capture is closed')
-        ctypes.windll.user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))
-        rect = self._visible_client()
-        x, y, width, height = rect
-        if self.size != (width, height):
-            self._release_buffers()
-            try:
-                self.window_dc = win32gui.GetDC(0)
-                self.source = win32ui.CreateDCFromHandle(self.window_dc)
-                self.memory = self.source.CreateCompatibleDC()
-                self.bitmap = win32ui.CreateBitmap()
-                self.bitmap.CreateCompatibleBitmap(self.source, width, height)
-                self.previous_bitmap = self.memory.SelectObject(self.bitmap)
-                self.size = width, height
-            except Exception:
-                self._release_buffers()
-                raise
-        self.memory.BitBlt((0, 0), (width, height), self.source, (x, y),
-                           win32con.SRCCOPY | 0x40000000)  # CAPTUREBLT is absent in some pywin32 builds.
-        pixels = self.bitmap.GetBitmapBits(True)
-        frame = np.frombuffer(pixels, np.uint8).reshape(height, width, 4)[:, :, :3].copy()
-        # A focus/move race invalidates the frame, including the fresh
-        # pre-input capture. Never return a cached or partially shifted frame.
-        if self._visible_client() != rect:
-            raise RuntimeError('擷取期間視窗位置或尺寸改變；已停止')
-        return frame
-
-    def close(self):
-        if not self.closed:
-            self._release_buffers()
-            self.closed = True
-
-
-class DxgiCapture:
-    """Fresh desktop-duplication frames with the same visible-client guard.
-
-    Synchronous grabs only: no buffered old frames or synthetic video mode.
-    This backend currently supports a game wholly on the primary monitor.
-    """
-    def __init__(self, hwnd, *, camera_factory=None, clock=time.perf_counter,
-                 sleeper=time.sleep, fresh_timeout=.5, stop_requested=lambda:False):
-        self.guard = ScreenCapture(hwnd)
-        self.clock, self.sleeper = clock, sleeper
-        self.stop_requested = stop_requested
-        self.fresh_timeout = fresh_timeout
-        self.capture_events = []
-        self.closed = False
-        self.camera = None
-        ctypes.windll.user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))
-        user = ctypes.windll.user32
-        if camera_factory is None:
-            import dxcam
-            camera_factory = dxcam.create
-        self.camera = camera_factory(output_color='BGR', backend='dxgi', max_buffer_len=2)
-        if (self.camera.width, self.camera.height) != (user.GetSystemMetrics(0), user.GetSystemMetrics(1)):
-            self.camera.release()
-            self.camera = None
-            raise RuntimeError('DXGI 輸出與主螢幕不吻合；已停止')
-
-    def grab(self):
-        if self.closed:
-            raise RuntimeError('Capture is closed')
-        ctypes.windll.user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))
-        rect = self.guard._visible_client()
-        x, y, width, height = rect
-        if x < 0 or y < 0 or x+width > self.camera.width or y+height > self.camera.height:
-            raise RuntimeError('DXGI 遊戲已離開主螢幕；已停止')
-        wait_started = self.clock()
-        deadline = wait_started+self.fresh_timeout
-        none_count = 0
-        while True:
-            if self.stop_requested():
-                raise InterruptedError('Capture stopped')
-            # Each call must acquire a NEW rendered frame. None never means
-            # permission to reuse a previously observed approach for input.
-            frame = self.camera.grab(region=(x, y, x+width, y+height),
-                                     copy=True, new_frame_only=True)
-            if self.guard._visible_client() != rect:
-                raise RuntimeError('擷取期間視窗位置或尺寸改變；已停止')
-            if frame is not None:
-                if frame.shape != (height, width, 3):
-                    raise RuntimeError('DXGI 畫面尺寸不吻合；已停止')
-                waited = self.clock()-wait_started
-                if waited >= .1:
-                    self.capture_events.append({'time':self.clock(), 'wait_ms':round(waited*1000,3),
-                        'none_count':none_count, 'action':'discard_fresh_frame_and_reset_tracker'})
-                    raise RecoveredFrameGap('DXGI 新畫面已恢復；丟棄跨空檔幀並重建識別狀態')
-                return frame
-            none_count += 1
-            if self.clock() >= deadline:
-                self.capture_events.append({'time':self.clock(), 'wait_ms':round((self.clock()-wait_started)*1000,3),
-                    'none_count':none_count, 'action':'stop_after_bounded_wait'})
-                raise NoFreshFrameError('DXGI 等待500ms仍未取得新畫面；安全停止，不使用舊幀')
-            self.sleeper(.001)
-
-    def close(self):
-        if not self.closed:
-            try:
-                if self.camera is not None:
-                    self.camera.release()
-            finally:
-                self.guard.close()
-                self.closed = True
-
-
 class GameCapture:
-    def __init__(self, hwnd, backend='screen', *, stop_requested=lambda:False):
-        if backend not in ('screen', 'printwindow', 'dxgi'):
-            raise ValueError('Unknown capture backend')
-        self.backend = backend
-        self.impl = {'screen': ScreenCapture, 'printwindow': PrintWindowCapture,
-                     'dxgi': DxgiCapture}[backend](hwnd, **({'stop_requested':stop_requested} if backend=='dxgi' else {}))
+    """Keep rope timing and capture-gap decisions local to this mode."""
+
+    def __init__(self, hwnd, *, target_fps=60, require_fresh=True,
+                 stop_requested=lambda: False, clock=time.perf_counter):
+        self.source = ClientCapture(hwnd, target_fps=target_fps, primary_only=True)
+        self.require_fresh = require_fresh
+        self.stop_requested = stop_requested
+        self.clock = clock
+        self.last_timestamp = None
+        self.capture_events = []
+        self.rect = None
+
+    @property
+    def presentation_ns(self):
+        if self.last_timestamp is None:
+            return None
+        return round(self.last_timestamp * 1e9)
 
     def grab(self):
-        return self.impl.grab()
+        began = self.clock()
+        try:
+            packet = self.source.read(
+                after=self.last_timestamp if self.require_fresh else None,
+                timeout=.5,
+                stop_requested=self.stop_requested,
+            )
+        except CaptureFocusLost as error:
+            raise FocusLostError(str(error)) from error
+        now = self.clock()
+        waited = now - began
+        if packet is None:
+            self.capture_events.append({
+                'time': now, 'wait_ms': round(waited * 1000, 3),
+                'action': 'stop_after_bounded_wait',
+            })
+            raise NoFreshFrameError('DXGI 等待500ms仍未取得新畫面；安全停止，不使用舊幀')
+
+        self.last_timestamp = packet.timestamp
+        self.rect = packet.rect
+        if self.require_fresh and max(waited, now - packet.timestamp) >= .1:
+            self.capture_events.append({
+                'time': now, 'wait_ms': round(waited * 1000, 3),
+                'action': 'discard_fresh_frame_and_reset_tracker',
+            })
+            raise RecoveredFrameGap('DXGI 新畫面已恢復；丟棄跨空檔幀並重建識別狀態')
+        return packet.image
 
     def close(self):
-        getattr(self.impl, 'close', lambda: None)()
+        self.source.close()
 
 
 class RoundGate:

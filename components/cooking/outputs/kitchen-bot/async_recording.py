@@ -27,29 +27,36 @@ class Recording:
 
     def run(self):
         deadline=time.monotonic();last=None;capture_id=0
+        frame_period=1/self.fps
         try:
             while not self.stopped:
-                started=time.monotonic();frame=self.desktop.capture();captured=time.monotonic()
-                if frame is not None:
-                    last=(started,frame)
+                started=time.monotonic()
+                packet=self.desktop.capture_packet(after=last[0] if last else None,timeout=frame_period,
+                                                   stop_requested=lambda: self.stopped)
+                captured=time.monotonic()
+                if packet is not None:
+                    last=(packet.timestamp,packet.image)
                     with self.condition:
                         self.latest=last
-                        self.packet_profiles[started]={'capture_started':started,'capture_completed':captured,'capture_ms':(captured-started)*1000}
+                        profile={'capture_started':packet.timestamp,'capture_completed':captured,'capture_ms':(captured-started)*1000}
+                        self.packet_profiles[packet.timestamp]=(profile,packet.rect)
                         if len(self.packet_profiles)>120:del self.packet_profiles[min(self.packet_profiles)]
                         self.condition.notify_all()
-                    self.capture_metrics.append((started,captured-started))
+                    self.capture_metrics.append((packet.timestamp,captured-started))
+                elif not self.desktop.focused():
+                    with self.condition:self.latest=None
                 if self.video is not None and last is not None:
                     capture_id+=1
-                    row={'capture_id':capture_id,'capture_started':last[0],'scheduled_at':started,'repeated_source':frame is None}
+                    row={'capture_id':capture_id,'capture_started':last[0],'scheduled_at':started,'repeated_source':packet is None}
                     if self.jobs.full():
                         try:
                             discarded=self.jobs.get_nowait();self.jobs.task_done();self.dropped+=1
                             self.log_frame(dict(discarded[1],encoded=False,reason='encoder_queue_full'))
                         except queue.Empty:pass
                     self.jobs.put_nowait((last[1],row));self.max_queue=max(self.max_queue,self.jobs.qsize())
-                deadline+=1/self.fps
+                deadline+=frame_period
                 time.sleep(max(0,deadline-time.monotonic()))
-                if time.monotonic()-deadline>1/self.fps:deadline=time.monotonic()
+                if time.monotonic()-deadline>frame_period:deadline=time.monotonic()
         except Exception as error:self.fail(error)
 
     def encode(self):
@@ -74,7 +81,7 @@ class Recording:
         deadline=time.monotonic()+timeout
         with self.condition:
             while not self.error and not self.stopped:
-                if self.latest is not None and self.latest[0]>=stamp:return self.latest[0],self.latest[1].copy()
+                if self.latest is not None and self.latest[0]>stamp:return self.latest[0],self.latest[1].copy()
                 remaining=deadline-time.monotonic()
                 if remaining<=0:return None
                 self.condition.wait(remaining)
@@ -82,12 +89,23 @@ class Recording:
             return None
 
     def packet_profile(self,stamp):
-        with self.condition:return dict(self.packet_profiles.get(stamp,{}))
+        with self.condition:
+            packet=self.packet_profiles.get(stamp)
+            return dict(packet[0]) if packet else {}
+
+    def packet_rect(self,stamp):
+        with self.condition:
+            packet=self.packet_profiles.get(stamp)
+            return packet[1] if packet else None
 
     def latest_packet(self):
         with self.condition:
-            if self.latest is None:return None
-            return self.latest[0],self.latest[1].copy()
+            if self.error:raise self.error
+            if self.stopped or self.latest is None:return None
+            stamp,image=self.latest
+            rect=self.packet_profiles[stamp][1]
+        if not self.desktop.capture_rect_current(rect):return None
+        return stamp,image.copy()
 
     def close(self):
         self.stopped=True
