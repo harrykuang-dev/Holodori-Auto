@@ -38,6 +38,10 @@
       "bytes": 3772397
     }
   },
+  "archive_only": [
+    "models/inference/point-classifier-resnet18.json",
+    "models/inference/point-classifier-resnet18.onnx"
+  ],
   "radius_profile": "required_65",
   "supplement_mode": "selected_fallback",
   "runtime_version": "e059fd107499d2d3",

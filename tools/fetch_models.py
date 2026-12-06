@@ -90,6 +90,14 @@ def load_manifest(cooking_root: Path = COOKING_ROOT) -> dict:
             raise ModelError(f"Duplicate model path on Windows: {name}")
         folded_paths.add(name.casefold())
         _validate_fingerprint(expected, name)
+    archive_only = manifest.get("archive_only", [])
+    if not isinstance(archive_only, list):
+        raise ModelError("Invalid archive-only model paths")
+    for name in archive_only:
+        _safe_name(name)
+        if name.casefold() in folded_paths:
+            raise ModelError(f"Duplicate model path on Windows: {name}")
+        folded_paths.add(name.casefold())
     return manifest
 
 
@@ -203,12 +211,15 @@ def install_archive(archive: Path, cooking_root: Path = COOKING_ROOT) -> int:
         staged_root = Path(temporary)
         with zipfile.ZipFile(archive) as bundle:
             entries = bundle.infolist()
-            if len(entries) != len(targets) or {entry.filename for entry in entries} != set(targets):
+            expected_paths = set(targets) | set(manifest.get("archive_only", []))
+            if len(entries) != len(expected_paths) or {entry.filename for entry in entries} != expected_paths:
                 raise ModelError("Unexpected, missing, or duplicate archive paths")
             for entry in entries:
-                expected = manifest["files"][entry.filename]
                 if entry.is_dir() or stat.S_ISLNK(entry.external_attr >> 16) or entry.flag_bits & 1:
                     raise ModelError(f"Unsupported archive entry: {entry.filename}")
+                if entry.filename not in targets:
+                    continue
+                expected = manifest["files"][entry.filename]
                 if entry.file_size != expected["bytes"]:
                     raise ModelError(f"Archive entry size mismatch: {entry.filename}")
                 staged = staged_root / entry.filename

@@ -85,6 +85,15 @@ class ModelTests(unittest.TestCase):
         self.assertEqual(existing.read_bytes(), b"personal checkpoint")
         self.assertFalse((self.root / list(self.contents)[1]).exists())
 
+    def test_archive_only_model_is_not_installed(self):
+        legacy = "models/inference/legacy.onnx"
+        self.write_archive(list(self.contents.items()) + [(legacy, b"retired model")])
+        self.manifest["archive_only"] = [legacy]
+        self.write_manifest()
+        self.assertEqual(fetch_models.install_archive(self.archive, self.root), 2)
+        self.assertEqual(fetch_models.check_models(self.root), 2)
+        self.assertFalse((self.root / legacy).exists())
+
     def test_archive_fingerprint_checked_before_mutation(self):
         self.archive.write_bytes(self.archive.read_bytes() + b"changed")
         with self.assertRaises(fetch_models.ModelError):
