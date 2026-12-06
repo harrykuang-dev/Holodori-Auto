@@ -9,8 +9,9 @@ import webbrowser
 from pathlib import Path
 import tkinter as tk
 from tkinter import font, messagebox, ttk
-import win32api
 from PIL import Image, ImageTk
+from holodori.tk_theme import center_dialog
+from holodori.windows import enable_dpi_awareness, window_dpi, window_work_area
 from fluent_theme import FluentTheme, FluentEntry, FluentTimingSlider, BG, TEXT, MUTED
 from app_locale import LANGUAGES, text
 from app_settings import captured_hotkey, parse_stop_hotkey
@@ -19,21 +20,6 @@ from batch_session import APP_VERSION, BatchSession, SessionConfig, diagnostic_b
 from timing_control import DEFAULT_TIMING_POSITION
 
 PROJECT_URL = 'https://github.com/harrykuang-dev/Hololive-Dreams-Jump-Rope-Auto'
-
-
-def window_dpi(root):
-    try:
-        return ctypes.windll.user32.GetDpiForWindow(root.winfo_id()) or 96
-    except (AttributeError, OSError):
-        return round(root.winfo_fpixels('1i'))
-
-
-def window_work_area(root):
-    try:
-        area = win32api.GetMonitorInfo(win32api.MonitorFromWindow(root.winfo_id(), 2))['Work']
-        return area[2]-area[0], area[3]-area[1]
-    except Exception:
-        return root.winfo_screenwidth(), root.winfo_screenheight()
 
 
 class QueueLog(logging.Handler):
@@ -572,28 +558,7 @@ class JumpRopeApp:
         close.focus_set()
 
     def center_dialog(self,dialog):
-        dialog.update_idletasks()
-        width,height = dialog.winfo_reqwidth(),dialog.winfo_reqheight()
-        x = self.root.winfo_rootx()+(self.root.winfo_width()-width)//2
-        y = self.root.winfo_rooty()+(self.root.winfo_height()-height)//2
-        dialog.geometry(f'{width}x{height}{x:+}{y:+}')
-        dialog.deiconify()
-        dialog.update_idletasks()
-        try:
-            parent = int(self.root.tk.call('wm','frame',self.root._w),0)
-            child = int(dialog.tk.call('wm','frame',dialog._w),0)
-            left,top,right,bottom = win32api.GetMonitorInfo(win32api.MonitorFromWindow(parent,2))['Work']
-            from ctypes import wintypes
-            parent_rect,child_rect = wintypes.RECT(),wintypes.RECT()
-            user32 = ctypes.windll.user32
-            user32.GetWindowRect(wintypes.HWND(parent),ctypes.byref(parent_rect))
-            user32.GetWindowRect(wintypes.HWND(child),ctypes.byref(child_rect))
-            width,height = child_rect.right-child_rect.left,child_rect.bottom-child_rect.top
-            x = max(left,min(right-width,(parent_rect.left+parent_rect.right-width)//2))
-            y = max(top,min(bottom-height,(parent_rect.top+parent_rect.bottom-height)//2))
-            user32.SetWindowPos(wintypes.HWND(child),None,x,y,0,0,0x0015)
-        except (AttributeError,OSError):
-            pass
+        center_dialog(self.root,dialog)
 
     def diagnostics_directory(self):
         return self.session.directory if self.session and self.session.directory else diagnostic_base()
@@ -619,8 +584,8 @@ class JumpRopeApp:
 
 
 def main():
+    enable_dpi_awareness()
     try:
-        ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID('HololiveJumpRopeAuto.Desktop')
     except (AttributeError,OSError):
         pass

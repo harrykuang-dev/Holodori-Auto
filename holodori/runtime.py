@@ -14,6 +14,7 @@ import traceback
 from holodori.channel import read_json, write_json
 from holodori.modules import BY_ID
 from holodori.settings import LANGUAGES, hotkeys_conflict
+from holodori.windows import enable_dpi_awareness
 
 
 def validate_shared_settings(language, start_key, stop_key):
@@ -255,10 +256,7 @@ def change_language(app, module_id, language):
 
 
 def dpi_awareness():
-    try:
-        ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
-    except (AttributeError, OSError):
-        pass
+    enable_dpi_awareness()
 
 
 def preserve_host_title(root):

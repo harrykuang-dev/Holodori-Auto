@@ -2,8 +2,10 @@
 
 import ctypes
 from ctypes import wintypes
+import time
 
 import win32api
+import win32con
 import win32gui
 
 
@@ -12,6 +14,99 @@ def bind(library, name, result, *arguments):
     function.restype = result
     function.argtypes = arguments
     return function
+
+
+def enable_dpi_awareness(*, thread_only=False):
+    try:
+        user32 = ctypes.windll.user32
+        if thread_only:
+            user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))
+        else:
+            user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
+    except (AttributeError, OSError):
+        if not thread_only:
+            try:
+                ctypes.windll.user32.SetProcessDPIAware()
+            except (AttributeError, OSError):
+                pass
+
+
+def window_dpi(root):
+    try:
+        get_dpi = ctypes.windll.user32.GetDpiForWindow
+        get_dpi.argtypes = [wintypes.HWND]
+        get_dpi.restype = wintypes.UINT
+        dpi = get_dpi(root.winfo_id())
+        if dpi:
+            return dpi
+    except (AttributeError, OSError):
+        pass
+    return round(root.winfo_fpixels('1i'))
+
+
+def window_work_area(root):
+    try:
+        area = win32api.GetMonitorInfo(win32api.MonitorFromWindow(root.winfo_id(), 2))['Work']
+        return area[2] - area[0], area[3] - area[1]
+    except Exception:
+        return root.winfo_screenwidth(), root.winfo_screenheight()
+
+
+def point_belongs_to_window(hwnd, point, *, user32=None):
+    if user32 is not None:
+        return user32.GetAncestor(user32.WindowFromPoint(wintypes.POINT(*point)), 2) == hwnd
+    try:
+        return win32gui.GetAncestor(win32gui.WindowFromPoint(point), win32con.GA_ROOT) == hwnd
+    except win32gui.error:
+        return False
+
+
+def request_foreground(hwnd, *, user32=None):
+    """Make one best-effort restore and foreground request without synthetic keys."""
+    if not hwnd:
+        return False
+    if user32 is None:
+        user32 = ctypes.WinDLL('user32', use_last_error=True)
+        bind(user32, 'IsWindow', wintypes.BOOL, wintypes.HWND)
+        bind(user32, 'IsIconic', wintypes.BOOL, wintypes.HWND)
+        bind(user32, 'GetForegroundWindow', wintypes.HWND)
+        bind(user32, 'ShowWindowAsync', wintypes.BOOL, wintypes.HWND, ctypes.c_int)
+        bind(user32, 'SetForegroundWindow', wintypes.BOOL, wintypes.HWND)
+    if not user32.IsWindow(hwnd):
+        return False
+    if user32.IsIconic(hwnd):
+        if not user32.ShowWindowAsync(hwnd, 9):  # SW_RESTORE
+            return False
+    elif user32.GetForegroundWindow() == hwnd:
+        return True
+    return bool(user32.SetForegroundWindow(hwnd))
+
+
+def activate_window(hwnd, *, wait_restore=3.0, stop_event=None):
+    """Restore if minimized, wait until unminimized, then activate without synthetic Alt."""
+    if win32gui.GetForegroundWindow() == hwnd:
+        return True
+    user32 = ctypes.windll.user32
+    if win32gui.IsIconic(hwnd):
+        show = bind(user32, 'ShowWindowAsync', wintypes.BOOL, wintypes.HWND, ctypes.c_int)
+        if not show(hwnd, win32con.SW_RESTORE):
+            raise RuntimeError('無法還原遊戲視窗，請手動切回遊戲後重新開始。')
+        deadline = time.monotonic() + wait_restore
+        while win32gui.IsIconic(hwnd):
+            if stop_event is not None and stop_event.is_set():
+                return False
+            if time.monotonic() >= deadline:
+                raise RuntimeError('遊戲視窗未完成還原，請手動切回遊戲後重新開始。')
+            if stop_event is not None:
+                stop_event.wait(.02)
+            else:
+                time.sleep(.02)
+    if stop_event is not None and stop_event.is_set():
+        return False
+    foreground = bind(user32, 'SetForegroundWindow', wintypes.BOOL, wintypes.HWND)
+    if not foreground(hwnd):
+        raise RuntimeError('無法切換到遊戲，請手動切回遊戲後按開始快捷鍵。')
+    return True
 
 
 def find_window(title, window_class=None, *, user32=None, prefer_foreground=False):

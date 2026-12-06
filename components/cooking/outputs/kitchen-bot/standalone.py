@@ -7,11 +7,17 @@ from image_io import read_image
 import os,argparse,ctypes as C,json,queue,threading,time,hashlib,shutil
 from ctypes import wintypes as W
 from holodori.capture import ClientCapture, CaptureFocusLost
-from holodori.windows import bind_mouse_api, client_geometry, find_window, mouse_button, move_cursor
+from holodori.windows import (
+    bind_mouse_api,
+    client_geometry,
+    enable_dpi_awareness,
+    find_window,
+    mouse_button,
+    move_cursor,
+    point_belongs_to_window,
+)
 from pathlib import Path
 import cv2
-import win32con
-import win32gui
 from perception import Perception
 from planner import Planner
 from motion import adjusted_point
@@ -40,9 +46,8 @@ class Desktop:
         bind_mouse_api(self.u)
         bind(self.u,'IsWindow',[W.HWND],W.BOOL)
         bind(self.u,'IsIconic',[W.HWND],W.BOOL)
-        try:self.u.SetProcessDpiAwarenessContext(C.c_void_p(-4))
-        except AttributeError:self.u.SetProcessDPIAware()
-        self.u.SetThreadDpiAwarenessContext(C.c_void_p(-4))
+        enable_dpi_awareness()
+        enable_dpi_awareness(thread_only=True)
         self.hwnd=find_window(title, user32=self.u)
         if not self.hwnd:raise RuntimeError('Game window not found: '+title)
         if self.u.IsIconic(self.hwnd):raise RuntimeError('Game window minimized: '+title)
@@ -89,7 +94,7 @@ class Desktop:
         if not self.capture_rect_current(capture_rect):return False
         ox,oy,_,_=capture_rect
         point=(ox+x,oy+y)
-        if win32gui.GetAncestor(win32gui.WindowFromPoint(point),win32con.GA_ROOT)!=self.hwnd:
+        if not point_belongs_to_window(self.hwnd, point):
             return False
         cursor_started=time.monotonic()
         move_cursor(point,user32=self.u)
@@ -97,7 +102,7 @@ class Desktop:
         # frame to see the move before the button-down arrives.
         time.sleep(.025)
         if self.should_stop() or not self.capture_rect_current(capture_rect):return False
-        if win32gui.GetAncestor(win32gui.WindowFromPoint(point),win32con.GA_ROOT)!=self.hwnd:
+        if not point_belongs_to_window(self.hwnd, point):
             return False
         mouse_down_started=time.monotonic()
         mouse_button(True, user32=self.u)

@@ -1,6 +1,6 @@
 """Request game activation from the launcher's explicit Start action."""
 import ctypes
-from holodori.windows import find_window
+from holodori.windows import find_window, request_foreground
 from ctypes import wintypes
 
 GAME_TITLE = 'hololive-Dreams'
@@ -31,13 +31,6 @@ def request_game_foreground(title=GAME_TITLE, *, user32=None):
     try:
         user32 = _user32() if user32 is None else user32
         window = find_window(title, user32=user32)
-        if not window or not user32.IsWindow(window):
-            return False
-        if user32.IsIconic(window):
-            if not user32.ShowWindowAsync(window, 9):  # SW_RESTORE
-                return False
-        elif user32.GetForegroundWindow() == window:
-            return True
-        return bool(user32.SetForegroundWindow(window))
+        return request_foreground(window, user32=user32)
     except (AttributeError, OSError):
         return False

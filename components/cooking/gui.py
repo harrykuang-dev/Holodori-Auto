@@ -1,6 +1,8 @@
 """Portable Windows launcher. Heavy model imports happen only in the worker."""
 
 from holodori.storage import write_json
+from holodori.tk_theme import center_dialog
+from holodori.windows import enable_dpi_awareness, window_dpi
 import argparse
 import json
 import os
@@ -41,11 +43,7 @@ def parse_games(value):
 
 
 def window_scale(root):
-    try:
-        import ctypes
-        return (ctypes.windll.user32.GetDpiForWindow(root.winfo_id()) or 96)/96
-    except (AttributeError,OSError):
-        return root.winfo_fpixels('1i')/96
+    return window_dpi(root) / 96
 
 
 class CookingApp:
@@ -318,11 +316,7 @@ class CookingApp:
         ttk.Button(panel,text=self.tr('close'),style='Primary.TButton',command=self.close_help).pack(anchor='e')
         dialog.protocol('WM_DELETE_WINDOW',self.close_help)
         dialog.bind('<Escape>',lambda _:self.close_help())
-        dialog.update_idletasks()
-        width,height=dialog.winfo_reqwidth(),dialog.winfo_reqheight()
-        x=max(0,min(self.root.winfo_rootx()+(self.root.winfo_width()-width)//2,self.root.winfo_screenwidth()-width))
-        y=max(0,min(self.root.winfo_rooty()+(self.root.winfo_height()-height)//2,self.root.winfo_screenheight()-height))
-        dialog.geometry(f'{width}x{height}+{x}+{y}');dialog.deiconify()
+        center_dialog(self.root,dialog)
         self.set_controls()
 
     def completion_text(self, completed, target=None):
@@ -608,9 +602,9 @@ if __name__ == '__main__':
             traceback.print_exc()
             raise SystemExit(1)
     else:
+        enable_dpi_awareness()
         try:
             import ctypes
-            ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID('HololiveDreams.CollectCookingAuto')
         except (AttributeError, OSError): pass
         CookingApp(tk.Tk()).root.mainloop()

@@ -9,7 +9,6 @@ import webbrowser
 from pathlib import Path
 import tkinter as tk
 from tkinter import font, messagebox, ttk
-import win32api
 from PIL import Image, ImageTk
 from global_hotkey import GlobalHotkey
 from startup_trace import startup_log, remove_legacy_startup_logs
@@ -17,6 +16,8 @@ from auto_fishing import enable_dpi_awareness, run
 from app_locale import GAME_LANGUAGES, text as tr
 from app_settings import (FishingCounter, parse_stop_hotkey, captured_hotkey, hotkeys_conflict,
                           load_shortcuts, save_shortcuts, validated_shortcuts)
+from holodori.tk_theme import center_dialog
+from holodori.windows import window_dpi, window_work_area
 from fluent_theme import FluentTheme, BG, TEXT, MUTED, ACCENT, SURFACE
 
 APP_VERSION = '1.1.2'
@@ -26,23 +27,6 @@ PROJECT_URL = 'https://github.com/harrykuang-dev/Hololive-Dreams-Fishing-Auto'
 
 def asset_path(name):
     return Path(__file__).resolve().parent/'assets'/name
-
-
-def window_dpi(root):
-    try:
-        dpi = ctypes.windll.user32.GetDpiForWindow(root.winfo_id())
-        if dpi: return dpi
-    except (AttributeError,OSError):
-        pass
-    return round(root.winfo_fpixels('1i'))
-
-
-def window_work_area(root):
-    try:
-        area = win32api.GetMonitorInfo(win32api.MonitorFromWindow(root.winfo_id(),2))['Work']
-        return area[2]-area[0],area[3]-area[1]
-    except Exception:
-        return root.winfo_screenwidth(),root.winfo_screenheight()
 
 
 class FishingApp:
@@ -355,16 +339,7 @@ class FishingApp:
         self.count_label.configure(wraplength=max(1,width-self.px(32)))
 
     def _center_dialog(self,dialog):
-        dialog.update_idletasks()
-        width,height = dialog.winfo_reqwidth(),dialog.winfo_reqheight()
-        monitor = win32api.GetMonitorInfo(win32api.MonitorFromWindow(self.root.winfo_id(),2))['Work']
-        left,top,right,bottom = monitor
-        x = self.root.winfo_rootx()+(self.root.winfo_width()-width)//2
-        y = self.root.winfo_rooty()+(self.root.winfo_height()-height)//2
-        x = min(max(x,left),max(left,right-width))
-        y = min(max(y,top),max(top,bottom-height))
-        dialog.geometry(f'{width}x{height}{x:+}{y:+}')
-        dialog.deiconify()
+        center_dialog(self.root,dialog)
 
     def language_code(self): return GAME_LANGUAGES[self.game_language.get()]
 

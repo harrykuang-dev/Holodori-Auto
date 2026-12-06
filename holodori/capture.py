@@ -9,7 +9,7 @@ import numpy as np
 import win32api
 import win32gui
 
-from holodori.windows import client_geometry
+from holodori.windows import client_geometry, enable_dpi_awareness
 
 
 class CaptureUnavailable(OSError):
@@ -28,7 +28,7 @@ class CapturedFrame:
 
 
 def client_rect(hwnd):
-    ctypes.windll.user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))
+    enable_dpi_awareness(thread_only=True)
     try:
         available = (win32gui.IsWindow(hwnd) and not win32gui.IsIconic(hwnd)
                      and win32gui.IsWindowVisible(hwnd) and win32gui.GetForegroundWindow() == hwnd)

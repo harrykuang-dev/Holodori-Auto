@@ -1,11 +1,17 @@
 import win32api
-import win32con
-import win32gui
 import numpy as np
 import cv2
 import ctypes
 from holodori.capture import CaptureUnavailable, ClientCapture
-from holodori.windows import bind_mouse_api, client_geometry, largest_named_window, mouse_button, move_cursor
+from holodori.windows import (
+    bind_mouse_api,
+    client_geometry,
+    enable_dpi_awareness,
+    largest_named_window,
+    mouse_button,
+    move_cursor,
+    point_belongs_to_window,
+)
 from ctypes import wintypes
 import random
 import time
@@ -60,12 +66,9 @@ def resource_path(*parts):
     return str(RESOURCE_DIR.joinpath(*parts))
 
 
-try:
-    # Must happen before Tk creates a window. It keeps Win32 coordinates,
-    # DXGI output and SendInput coordinates in the same DPI space.
-    ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
-except Exception:
-    pass
+# Must happen before Tk creates a window. It keeps Win32 coordinates,
+# DXGI output and SendInput coordinates in the same DPI space.
+enable_dpi_awareness()
 
 
 _user32 = ctypes.windll.user32
@@ -317,11 +320,7 @@ def safe_click(rel_x, rel_y, win_left, win_top):
     time.sleep(.1 + random.uniform(0.02, 0.05))
     if win32api.GetCursorPos() != (target_x, target_y) or not _can_click_capture(hwnd, rect):
         return False
-    try:
-        pointed_window = win32gui.WindowFromPoint((target_x, target_y))
-        if win32gui.GetAncestor(pointed_window, win32con.GA_ROOT) != hwnd:
-            return False
-    except win32gui.error:
+    if not point_belongs_to_window(hwnd, (target_x, target_y)):
         return False
     pressed_after = time.monotonic()
     mouse_button(True, user32=_user32)

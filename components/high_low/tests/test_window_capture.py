@@ -69,8 +69,8 @@ class WindowCaptureTests(unittest.TestCase):
         auto_bot.capture_game_window()
         with patch.object(auto_bot.win32api, 'GetCursorPos', side_effect=[(15, 15), (420, 330)]), \
                 patch.object(auto_bot.random, 'randint', return_value=0), \
-                patch.object(auto_bot.win32gui, 'WindowFromPoint', return_value=4321), \
-                patch.object(auto_bot.win32gui, 'GetAncestor', return_value=31), \
+                patch('holodori.windows.win32gui.WindowFromPoint', return_value=4321), \
+                patch('holodori.windows.win32gui.GetAncestor', return_value=31), \
                 patch.object(auto_bot, 'move_cursor'), patch.object(auto_bot, 'mouse_button'), \
                 patch.object(auto_bot.time, 'sleep'), patch.object(auto_bot.time, 'monotonic', return_value=17.0):
             self.assertTrue(auto_bot.safe_click(960, 540, 100, 150))

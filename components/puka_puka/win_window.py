@@ -2,7 +2,14 @@
 
 import ctypes
 from holodori.capture import ClientCapture
-from holodori.windows import bind, client_geometry, mouse_button, move_cursor, visible_windows
+from holodori.windows import (
+    bind,
+    client_geometry,
+    mouse_button,
+    move_cursor,
+    point_belongs_to_window,
+    visible_windows,
+)
 from ctypes import wintypes
 from pathlib import PureWindowsPath
 import time
@@ -182,7 +189,7 @@ class GameWindow:
             raise OSError("检测到鼠标按键已按下")
         left, top, right, bottom = self.bounds
         target = wintypes.POINT(left + round(x*(right-left)/WIDTH), top + round(y*(bottom-top)/HEIGHT))
-        if ancestor(window_at(target), 2) != self.hwnd:
+        if not point_belongs_to_window(self.hwnd, (target.x, target.y), user32=user):
             raise OSError("落点被其他窗口挡住")
         try:
             move_cursor((target.x, target.y), user32=user)
@@ -192,7 +199,7 @@ class GameWindow:
         observed = wintypes.POINT()
         if not cursor_position(ctypes.byref(observed)) or (observed.x, observed.y) != (target.x, target.y):
             raise OSError("鼠标位置已变化")
-        if ancestor(window_at(target), 2) != self.hwnd:
+        if not point_belongs_to_window(self.hwnd, (target.x, target.y), user32=user):
             raise OSError("落点被其他窗口挡住")
         self._after_click = time.monotonic()
         mouse_button(True)

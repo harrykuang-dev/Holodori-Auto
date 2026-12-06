@@ -11,7 +11,15 @@ import argparse
 import ctypes
 import math
 from holodori.capture import ClientCapture, CaptureUnavailable
-from holodori.windows import client_geometry, find_window, mouse_button, move_cursor
+from holodori.windows import (
+    activate_window,
+    client_geometry,
+    enable_dpi_awareness,
+    find_window,
+    mouse_button,
+    move_cursor,
+    point_belongs_to_window,
+)
 from ctypes import wintypes
 import signal
 import sys
@@ -31,17 +39,6 @@ from bot_control import ReelTracker, ReelControl, Navigation, BiteGuard, CatchLe
 from app_settings import parse_stop_hotkey, stop_hotkey_pressed
 
 
-def enable_dpi_awareness() -> None:
-    """Make Win32 coordinates match physical screenshot pixels."""
-    try:
-        ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
-    except Exception:
-        try:
-            ctypes.windll.shcore.SetProcessDpiAwareness(2)
-        except Exception:
-            ctypes.windll.user32.SetProcessDPIAware()
-
-
 def find_game_window(title):
     """Window lookup without holding Python's GIL during native calls."""
     return find_window(title, prefer_foreground=True)
@@ -57,37 +54,7 @@ class WindowCapture:
         self._capture_rect = None
 
     def activate(self, stop_event=None) -> bool:
-        # A global shortcut is normally pressed with the game already in
-        # front. Do not restore its window or inject Alt in that case.
-        if win32gui.GetForegroundWindow() == self.hwnd:
-            return True
-        user32 = ctypes.windll.user32
-        if win32gui.IsIconic(self.hwnd):
-            show = user32.ShowWindowAsync
-            show.argtypes = (wintypes.HWND, ctypes.c_int)
-            show.restype = wintypes.BOOL
-            if not show(self.hwnd, win32con.SW_RESTORE):
-                raise RuntimeError("無法還原遊戲視窗，請手動切回遊戲後重新開始。")
-            deadline = time.monotonic()+3.
-            while win32gui.IsIconic(self.hwnd):
-                if stop_event is not None and stop_event.is_set():
-                    return False
-                if time.monotonic() >= deadline:
-                    raise RuntimeError("遊戲視窗未完成還原，請手動切回遊戲後重新開始。")
-                if stop_event is not None:
-                    stop_event.wait(.02)
-                else:
-                    time.sleep(.02)
-        if stop_event is not None and stop_event.is_set():
-            return False
-        # ctypes releases the GIL while Windows processes activation, so
-        # Tk's event loop and Stop remain responsive. Never synthesize Alt.
-        foreground = user32.SetForegroundWindow
-        foreground.argtypes = (wintypes.HWND,)
-        foreground.restype = wintypes.BOOL
-        if not foreground(self.hwnd):
-            raise RuntimeError("無法切換到遊戲，請手動切回遊戲後按開始快捷鍵。")
-        return True
+        return activate_window(self.hwnd, stop_event=stop_event)
 
     def client_rect(self) -> tuple[int, int, int, int]:
         x1, y1, width, height = client_geometry(self.hwnd)
@@ -126,8 +93,7 @@ class MouseController:
 
     def _move_client(self, point: tuple[float, float]) -> None:
         screen = self.window.screen_point(point)
-        root = win32gui.GetAncestor(win32gui.WindowFromPoint(screen),win32con.GA_ROOT)
-        if root != self.window.hwnd:
+        if not point_belongs_to_window(self.window.hwnd, screen):
             raise RuntimeError("操作位置被其他視窗遮擋，已停止。")
         if win32api.GetCursorPos() != screen:
             move_cursor(screen)

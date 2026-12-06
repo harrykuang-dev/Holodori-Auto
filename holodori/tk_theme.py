@@ -15,6 +15,53 @@ def paint_photo(root, keepalive, size, unit, painter):
     return photo
 
 
+def center_dialog(root, dialog):
+    """Center a Tk Toplevel over its parent and clamp it inside the parent monitor's work area."""
+    import ctypes
+    from ctypes import wintypes
+
+    dialog.update_idletasks()
+    width, height = dialog.winfo_reqwidth(), dialog.winfo_reqheight()
+    x = root.winfo_rootx() + (root.winfo_width() - width) // 2
+    y = root.winfo_rooty() + (root.winfo_height() - height) // 2
+    dialog.geometry(f'{width}x{height}{x:+}{y:+}')
+    dialog.deiconify()
+    dialog.update_idletasks()
+    try:
+        user32 = ctypes.windll.user32
+
+        class MonitorInfo(ctypes.Structure):
+            _fields_ = [
+                ('size', wintypes.DWORD), ('monitor', wintypes.RECT),
+                ('work', wintypes.RECT), ('flags', wintypes.DWORD),
+            ]
+
+        user32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
+        user32.MonitorFromWindow.restype = wintypes.HANDLE
+        user32.GetMonitorInfoW.argtypes = [wintypes.HANDLE, ctypes.POINTER(MonitorInfo)]
+        user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+        user32.SetWindowPos.argtypes = [
+            wintypes.HWND, wintypes.HWND, ctypes.c_int,
+            ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT,
+        ]
+        parent = int(root.tk.call('wm', 'frame', root._w), 0)
+        child = int(dialog.tk.call('wm', 'frame', dialog._w), 0)
+        info = MonitorInfo(size=ctypes.sizeof(MonitorInfo))
+        parent_rect, child_rect = wintypes.RECT(), wintypes.RECT()
+        if (user32.GetMonitorInfoW(user32.MonitorFromWindow(parent, 2), ctypes.byref(info))
+                and user32.GetWindowRect(parent, ctypes.byref(parent_rect))
+                and user32.GetWindowRect(child, ctypes.byref(child_rect))):
+            width = child_rect.right - child_rect.left
+            height = child_rect.bottom - child_rect.top
+            x = (parent_rect.left + parent_rect.right - width) // 2
+            y = (parent_rect.top + parent_rect.bottom - height) // 2
+            x = max(info.work.left, min(x, info.work.right - width))
+            y = max(info.work.top, min(y, info.work.bottom - height))
+            user32.SetWindowPos(child, None, x, y, 0, 0, 0x0015)
+    except (AttributeError, OSError):
+        pass
+
+
 class FluentTheme:
     def __init__(
         self,
