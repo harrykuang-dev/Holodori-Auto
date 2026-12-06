@@ -44,7 +44,7 @@ The [capture module](outputs/kitchen-bot/async_recording.py) acquires the game c
 
 The main surface segmenter proposes visible ingredient regions. The selected point classifier checks a 64×64 crop around each click, resized to 96×96 for inference. A shared icon classifier reads recipe and tray contents; digit templates and fixed UI artwork provide quantities and screen state.
 
-When the main route would wait or shuffle, the [supplemental locator](outputs/kitchen-bot/supplemental_food.py) can propose onion, fried-shrimp and tuna-can candidates. These use the already loaded point classifier for verification. Only the selected Standard or Advanced point classifier is loaded. See [model details](docs/model-options.md).
+When the main route would wait or shuffle, the [supplemental locator](outputs/kitchen-bot/supplemental_food.py) can propose onion, fried-shrimp and tuna-can candidates. These use the already loaded point classifier for verification. The point classifier uses ResNet-101. See [model details](docs/model-options.md).
 
 ### Planning and shuffle timing
 

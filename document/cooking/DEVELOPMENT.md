@@ -14,7 +14,7 @@ python tools/check_models_runtime.py
 python main.py
 ```
 
-安裝工具按 [manifest](../../components/cooking/models-manifest.json) 檢查壓縮包與模型。模型預檢會載入並暖機標準、進階兩個模型，並回報實際後端。封裝後傳入 `--executable dist/Holodori-Auto/Holodori-Auto.exe` 可驗證可攜版。預檢不擷取或操作遊戲。
+安裝工具按 [manifest](../../components/cooking/models-manifest.json) 檢查壓縮包與模型。模型預檢會載入並暖機 ResNet-101，並回報實際後端。封裝後傳入 `--executable dist/Holodori-Auto/Holodori-Auto.exe` 可驗證可攜版。預檢不擷取或操作遊戲。
 
 ## 診斷格式
 
