@@ -16,8 +16,6 @@ CLICK = {
     "team_start": (1405, 824),
     "tutorial": (1324, 132),
     "result": (1368, 828),
-    "result_details": (1368, 828),
-    "win_details": (1368, 828),
     "result_ok": (1368, 828),
     "event_next": (1368, 828),
     "reward": (812, 807),
@@ -25,7 +23,7 @@ CLICK = {
 }
 CHALLENGE_ENTRIES = {"challenge_continue", "challenge_low_energy"}
 MENU_STATES = {"level_menu", "stage_start", "hub"} | CHALLENGE_ENTRIES
-RESULT_STATES = {"result", "result_details", "win_details", "result_ok"}
+RESULT_STATES = {"result", "result_ok"}
 REFILL_STATES = {"refill", "refill_panel"}
 
 
@@ -153,9 +151,7 @@ def event_next(frame):
 
 
 def result_confirmation(frame):
-    # Both the short reward card and the taller score card have these white margins.
-    if not (white(frame[395:425, 1060:1495], .90) and white(frame[440:550, 1430:1495], .90)):
-        return False
+    # The checkmark stays the same across languages and reward layouts.
     glyphs = (frame[808:852, 1230:1470].min(axis=2) > 220).astype(np.uint8)
     _, labels, components, _ = cv2.connectedComponentsWithStats(glyphs)
     for label, (x, y, w, h, area) in enumerate(components[1:], 1):
@@ -179,15 +175,10 @@ def result_button_outline(frame):
 
 
 def result_screen(frame):
-    if not hammer(frame) or not blue_button(frame[805:854, 1280:1525], .60):
+    if not (hammer(frame) and blue_button(frame[805:854, 1280:1525], .60)
+            and result_button_outline(frame)):
         return None
-    if result_confirmation(frame):
-        return "result_ok"
-    if not white(frame[297:639, 793:1502], .83):
-        return 'result' if result_button_outline(frame) else None
-    b, g, r = bgr(frame[520:592, 834:1168])
-    colorful = (np.maximum(np.maximum(b, g), r)-np.minimum(np.minimum(b, g), r) > 65)
-    return 'win_details' if colorful.mean() > .18 else 'result_details'
+    return "result_ok" if result_confirmation(frame) else "result"
 
 
 def hub(frame):

@@ -81,7 +81,7 @@ class PukaScreenTests(unittest.TestCase):
         self.frame[805:854, 1280:1525] = 130
         self.assertIsNone(stages.classify_screen(self.frame))
 
-    def test_result_confirmation_uses_the_checkmark_with_a_reward_card(self):
+    def test_result_confirmation_uses_the_checkmark_regardless_of_reward_card(self):
         self.frame[29:72, 46:106] = 245
         self.frame[805:854, 1280:1525] = (235, 174, 53)
         self.frame[788:792, 1265:1480] = 245
@@ -92,8 +92,11 @@ class PukaScreenTests(unittest.TestCase):
         check = np.array([(1320, 826), (1326, 832), (1340, 818)], dtype=np.int32)
         cv2.polylines(self.frame, [check], False, (245, 245, 245), 3)
         self.assertEqual(stages.classify_screen(self.frame), 'result_ok')
-        self.frame[440:550, 1430:1495] = 0
-        self.assertEqual(stages.classify_screen(self.frame), 'result')
+        for fill in (0, 255, (70, 131, 225)):
+            self.frame[297:639, 793:1502] = fill
+            self.assertEqual(stages.classify_screen(self.frame), 'result_ok')
+        self.frame[788:792, 1265:1480] = 0
+        self.assertIsNone(stages.classify_screen(self.frame))
 
     def test_refill_requires_the_item_dialog_and_default_quantity(self):
         self.frame[143:193, 931:1045] = 245
@@ -218,7 +221,7 @@ class PukaEntryTests(unittest.TestCase):
                 self.assertEqual(notify.call_args_list.count(call('completed', 1, 1)), 1)
 
     def test_results_count_once_even_with_multiple_settlement_pages(self):
-        game = self.game('board', 'result_details', 'result_ok', 'event_next', 'reward',
+        game = self.game('board', 'result_ok', 'event_next', 'reward',
                          'challenge_continue', 'board', 'challenge_continue')
         notify = Mock()
         events = Mock()
@@ -313,7 +316,7 @@ class PukaEntryTests(unittest.TestCase):
 class PukaSettlementTests(unittest.TestCase):
     def test_event_and_rewards_are_acknowledged_once_before_next_round(self):
         game = Mock()
-        states = iter(('result_details', 'event_next', 'reward', 'stage_start'))
+        states = iter(('result_ok', 'event_next', 'reward', 'stage_start'))
         waits = []
 
         def wait(_game, allowed, **kwargs):
@@ -326,15 +329,15 @@ class PukaSettlementTests(unittest.TestCase):
             pilot.settle(game, 'result', Mock())
 
         self.assertEqual(game.click.call_args_list, [call(*stages.CLICK[state])
-            for state in ('result', 'result_details', 'event_next', 'reward')])
+            for state in ('result', 'result_ok', 'event_next', 'reward')])
         self.assertNotIn('event_next', waits[2])
         self.assertNotIn('reward', waits[3])
 
     def test_a_draw_or_loss_can_finish_without_a_proven_win(self):
         game = Mock()
         with patch.object(pilot, 'wait_menu', return_value='stage_start'):
-            pilot.settle(game, 'result_details', Mock())
-        game.click.assert_called_once_with(*stages.CLICK['result_details'])
+            pilot.settle(game, 'result_ok', Mock())
+        game.click.assert_called_once_with(*stages.CLICK['result_ok'])
 
     def test_ok_remains_available_after_event_settlement(self):
         game = Mock()
@@ -348,9 +351,9 @@ class PukaSettlementTests(unittest.TestCase):
             return state
 
         with patch.object(pilot, 'wait_menu', side_effect=wait):
-            pilot.settle(game, 'win_details', Mock())
+            pilot.settle(game, 'result', Mock())
         self.assertEqual(game.click.call_args_list, [call(*stages.CLICK[state])
-            for state in ('win_details', 'event_next', 'result_ok')])
+            for state in ('result', 'event_next', 'result_ok')])
 
     def test_challenge_leaves_the_continue_card_unclicked_at_the_round_limit(self):
         for card in ('challenge_continue', 'challenge_low_energy'):

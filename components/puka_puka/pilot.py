@@ -242,8 +242,8 @@ def settle(game, state, notify):
     while state not in MENU_STATES:
         game.click(*CLICK[state])
         pending.discard(state)
-        if state in {"result_details", "win_details", "result_ok"} | POST_MATCH_OVERLAYS:
-            pending -= RESULT_STATES - {"result_ok"}
+        if state == "result_ok" or state in POST_MATCH_OVERLAYS:
+            pending.discard("result")
         state = wait_menu(game, MENU_STATES | pending, stable_for=1.2)
 
 
