@@ -6,10 +6,10 @@ from contextlib import closing
 import tkinter as tk
 from tkinter import ttk
 
-from holodori.app import family_theme
 from holodori.global_hotkey import GlobalHotkey
 from holodori.modules import BY_ID
 from holodori.settings import parse_stop_hotkey
+from holodori.tk_theme import FluentTheme
 from pilot import run
 from solver import warmup_native_search
 from win_window import GameWindow, key
@@ -161,7 +161,7 @@ class PukaPukaApp:
         root.configure(bg='#F5F5F5')
         root.columnconfigure(0, weight=1)
         root.rowconfigure(0, weight=1)
-        self.theme = family_theme(root, self.px)
+        self.theme = FluentTheme(root, self.px)
         self.main = ttk.Frame(root, padding=(self.px(20), 0))
         self.main.grid(sticky='nsew')
         self.main.columnconfigure(0, weight=1)

@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import os
-import importlib.util
 from pathlib import Path
 import subprocess
 import sys
@@ -17,6 +16,7 @@ from holodori.channel import read_json, write_json
 from holodori.modules import MODULES, BY_ID, ROOT
 from holodori.runtime import dpi_awareness
 from holodori.settings import load_settings, save_settings, captured_hotkey, hotkeys_conflict
+from holodori.tk_theme import FluentTheme
 
 BG, TEXT, MUTED = '#F5F5F5', '#242424', '#616161'
 PROJECT_URL = 'https://github.com/harrykuang-dev/Holodori-Auto'
@@ -51,11 +51,7 @@ def tab_label(language, module, index):
 
 
 def family_theme(root, px):
-    path = BY_ID['high_low'].path / 'fluent_theme.py'
-    spec = importlib.util.spec_from_file_location('holodori_family_theme', path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module.FluentTheme(root, px)
+    return FluentTheme(root, px)
 
 
 def configure_shared_field_colors(theme):
