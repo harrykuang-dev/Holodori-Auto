@@ -34,7 +34,7 @@ FIELDS = {
     "cooking": {
         "games": "3", "developer_mode": True,
     },
-    "puka_puka": {"rounds": "7", "auto_refill": True},
+    "puka_puka": {"rounds": "7", "auto_refill": True, "diagnostics": True},
 }
 SHARED_SETTINGS = {"language": "English", "start_key": "Alt+F7", "stop_key": "Ctrl+Alt+F10"}
 

@@ -1,4 +1,5 @@
-"""Read the chess hats and verify language-independent controls."""
+"""Read the Raft Chess board via grid-context ONNX and verify language-independent controls."""
+from __future__ import annotations
 
 from dataclasses import dataclass
 from functools import lru_cache
@@ -6,9 +7,15 @@ from functools import lru_cache
 import cv2
 import numpy as np
 
-from hat_side_model import pick_side
-from hats import TileEvidence, describe, observe, pose_costs, references
-from solver import BLUE, DOLPHIN, GOLD, KING, ORANGE, TURTLE, WHALE, Move, Position, square
+from board_model import (
+    DEFAULT_MIN_MARGIN,
+    DEFAULT_MIN_PROB,
+    HAT_BOXES,
+    decode_probabilities,
+    predict_probabilities,
+    summarize_probabilities,
+)
+from solver import BLUE, DOLPHIN, GOLD, KING, ORANGE, TURTLE, WHALE, Move, Position, full_inventory, square
 
 
 WIDTH, HEIGHT = 1626, 915
@@ -51,10 +58,6 @@ FOUR_ROW_SELECTED_LEFT = (
 DEST = np.float32(((0, 0), (99, 0), (99, 99), (0, 99)))
 HAT_ROWS = {3: (100, 242, 404), 4: (84, 172, 270, 392)}
 ARROW_ROWS = {3: (108, 263, 434), 4: (52, 175, 325, 512)}
-RAFT_EDGES = ((7, 7), (50, 7), (92, 7), (7, 50), (92, 50), (7, 92), (50, 92), (92, 92))
-# The nameplates cover these probes on the front row, in column order.
-NAMEPLATE_EDGES = {3: ((5,), (), (), (7,)), 4: ((5, 6), (), (), (6, 7))}
-MIRROR_EDGES = (2, 1, 0, 4, 3, 7, 6, 5)
 MOVE_DIAGRAMS = {
     KING: (1, 1, 1, 1, 1, 1, 1, 1),
     WHALE: (1, 0, 1, 0, 0, 1, 0, 1),
@@ -62,6 +65,13 @@ MOVE_DIAGRAMS = {
     TURTLE: (0, 0, 0, 0, 1, 0, 0, 0),
     GOLD: (0, 1, 1, 1, 1, 0, 1, 1),
 }
+
+# Log-likelihood candidate scoring thresholds for match_position.
+MATCH_LL_GAP = 2.0
+MATCH_CHANGED_MIN_PROB = 0.40
+MATCH_DEPLOY_KIND_MIN_PROB = 0.35
+MATCH_CONTRADICT_PROB = 0.25
+MATCH_UNCHANGED_FLOOR_PROB = 0.03
 
 
 class VisionError(ValueError):
@@ -78,7 +88,7 @@ class ReserveMismatch(ReplyTrackingMismatch):
 
 def quads(left):
     for i in range(0, len(left), 2):
-        a, b = left[i:i+2]
+        a, b = left[i:i + 2]
         pair = a, b
         yield from pair
         for quad in reversed(pair):
@@ -134,9 +144,9 @@ def bgr(area):
 def raft_rim(frame, quad):
     _, _, right, left = quad
     x, y = ((a + b) // 2 for a, b in zip(left, right))
-    b, g, r = bgr(frame[y+5:y+16, x-52:x+52])
-    rim = (b > 183) & (b-r > 100) & (b-g > 70)
-    b, g, r = bgr(frame[y-20:y-8, x-52:x+52])
+    b, g, r = bgr(frame[y + 5:y + 16, x - 52:x + 52])
+    rim = (b > 183) & (b - r > 100) & (b - g > 70)
+    b, g, r = bgr(frame[y - 20:y - 8, x - 52:x + 52])
     deck = ((b > 163) & (g > 133) & (r > 116)
             | (b > 180) & (g > 105) & (r < 90)
             | (r > 185) & (g > 65) & (g < 160) & (b < 100))
@@ -145,9 +155,9 @@ def raft_rim(frame, quad):
 
 def board_rows(frame):
     matches = {}
-    for rows in HAT_ROWS:
+    for rows in HAT_BOXES:
         rims = [raft_rim(frame, quad) for quad in board_quads(rows, False)]
-        matches[rows] = tuple(sum(rims[i:i+4]) for i in range(0, len(rims), 4))
+        matches[rows] = tuple(sum(rims[i:i + 4]) for i in range(0, len(rims), 4))
     # The bottom rows overlap in the two projections, so use higher rows to tell them apart.
     back, middle, front = matches[3]
     three = front >= 2 and (middle >= 2 or (back >= 3 and middle >= 1 and front >= 3))
@@ -161,7 +171,7 @@ def selected_layout_visible(frame, rows):
     if rows == 3:
         return True
     rims = [raft_rim(frame, quad) for quad in board_quads(rows, True)]
-    return all(sum(rims[i:i+4]) >= 2 for i in range(0, len(rims), 4))
+    return all(sum(rims[i:i + 4]) >= 2 for i in range(0, len(rims), 4))
 
 
 def back_row_obscured(frame):
@@ -169,209 +179,143 @@ def back_row_obscured(frame):
     for left, right in ((510, 675), (1000, 1135)):
         b, g, r = bgr(frame[88:116, left:right])
         band = ((b >= 96) & (b <= 143) & (g >= 43) & (g <= 94)
-                & (b-g >= 40) & (abs(r-g) < 12))
+                & (b - g >= 40) & (abs(r - g) < 12))
         if band.mean() <= .32:
             return False
     return True
 
 
-def raft_markers(raster, *, covered=()):
-    markers = []
-    weak_orange = []
-    for edge, (x, y) in enumerate(RAFT_EDGES):
-        if edge in covered:
-            markers.append(None)
-            continue
-        b, g, r = bgr(raster[y-4:y+5, x-4:x+5])
-        orange = (r > 200) & (g > 65) & (g < 153) & (b < 90)
-        strengths = (((b > 170) & (g > 120) & (g < 185) & (r < 80)).mean(),
-                     orange.mean(),
-                     ((b > 164) & (r > 147) & (abs(b-r) < 45) & (abs(g-r) < 35)).mean())
-        winner = int(np.argmax(strengths))
-        marker = (BLUE, ORANGE, 0)[winner] if strengths[winner] > .48 else None
-        if marker == ORANGE and (orange & (g < 125)).mean() <= .48:
-            weak_orange.append(len(markers))
-        markers.append(marker)
-    if BLUE in markers:
-        # A bright hammer can cover one tile edge without changing its team.
-        for edge in weak_orange:
-            markers[edge] = None
-    return markers
-
-
-def raft_evidence(markers):
-    blue, orange = markers.count(BLUE), markers.count(ORANGE)
-    visible = sum(mark is not None for mark in markers)
-    painted, other = max(blue, orange), min(blue, orange)
-    if not painted or (other and (other != 1 or painted < 2)):
-        return None
-    side = BLUE if blue > orange else ORANGE
-    compatible = []
-    exact = []
-    for kind, pattern in MOVE_DIAGRAMS.items():
-        if side == ORANGE:
-            pattern = tuple(pattern[i] for i in MIRROR_EDGES)
-        if any(mark == side and not edge for mark, edge in zip(markers, pattern)):
-            continue
-        white_misses = sum(mark == 0 and edge for mark, edge in zip(markers, pattern))
-        if painted == 1:
-            opposite = 3 if side == BLUE else 4
-            if kind != TURTLE or markers[opposite] != 0:
-                continue
-        if white_misses <= (0 if other else 1) or (kind == KING and not other and painted >= 3):
-            # A crown's silhouette is nearly symmetric. Several same-color edge marks
-            # identify its team despite pale hair or reflections over the other edges.
-            compatible.append(side * kind)
-        if white_misses == 0:
-            exact.append(side * kind)
-    unique = exact[0] if not other and len(exact) == 1 and visible >= 4 else None
-    return TileEvidence(tuple(compatible), unique, painted, visible, mixed=bool(other))
-
-
-def single_mark_hat(patch, row, markers, choices):
-    # An occluded deck can still confirm the side when its visible mark agrees with the hat.
-    painted = [(i, mark) for i, mark in enumerate(markers) if mark in (BLUE, ORANGE)]
-    if len(painted) != 1:
-        return None
-    edge, side = painted[0]
-    # The undo control can cover the back-row turtle's shell and the opposite raft edge.
-    clipped = choices == (0,) and row == 0 and markers.count(0) >= 3
-    kind = TURTLE if clipped else abs(choices[0])
-    if not kind or not MOVE_DIAGRAMS[kind][edge if side == BLUE else MIRROR_EDGES[edge]]:
-        return None
-    hat = next((candidate for candidate in describe(patch, row) if candidate.kind == kind), None)
-    if hat is None or (clipped and hat.area < 900):
-        return None
-    blue, orange = pose_costs(hat.pose, references()[kind])
-    cost, reverse = (blue, orange) if side == BLUE else (orange, blue)
-    maximum, difference = (.12, .025) if clipped else (.09, .018)
-    return side * kind if cost < maximum and reverse - cost > difference else None
-
-
-def resolve_hat_side(patch, row, markers, kind):
-    predicted = pick_side(patch, (kind, -kind))
-    painted = [(edge, mark) for edge, mark in enumerate(markers) if mark in (BLUE, ORANGE)]
-    if not painted:
-        return predicted
-    side = painted[0][1]
-    pattern = MOVE_DIAGRAMS[kind]
-    if not all(mark == side and pattern[edge if side == BLUE else MIRROR_EDGES[edge]]
-               for edge, mark in painted):
-        return predicted
-
-    # Shadows and reflections can make a printed mark look white. Corroborate
-    # the colored marks with the hat profile before trusting a partial pattern.
-    hat = next((hat for hat in describe(patch, row) if hat.kind == kind), None)
-    if hat is not None:
-        blue, orange = pose_costs(hat.pose, references()[kind])
-        cost, reverse = (blue, orange) if side == BLUE else (orange, blue)
-        minimum_gap = .012 if len(painted) == 1 else .008
-        if cost <= .08 and reverse - cost >= minimum_gap:
-            return side * kind
-    if len(painted) >= 2 and predicted == -side * kind:
-        # Neither source is decisive once several aptly positioned marks contradict the model.
-        return None
-    return predicted
-
-
-def _observe_tiles(frame, *, rows, tracking=False):
+def observe_board_probabilities(frame, *, rows=None, require_ready=False):
+    """Run grid-context ONNX recognition and return (probs, detected_rows, latency_ms)."""
+    if not isinstance(frame, np.ndarray) or frame.shape != (HEIGHT, WIDTH, 3):
+        raise VisionError("未收到有效的棋盤畫面")
     if back_row_obscured(frame):
         raise VisionError("等待提示移開後排棋帽")
-    for index in range(rows * 4):
-        row = index // 4
-        x, _ = point(index, rows=rows)
-        y = HAT_ROWS[rows][row]
-        covered = NAMEPLATE_EDGES[rows][index % 4] if row == rows - 1 else ()
-        markers = raft_markers(tile(frame, index, rows=rows), covered=covered)
-        floor = raft_evidence(markers)
-        if rows == 4 and row == 0:
-            # The extra row is farther from the camera. Match its hats at the normal scale.
-            patch = cv2.resize(frame[y-39:y+39, x-98:x+98], (230, 91))
-        else:
-            patch = frame[y-46:y+45, x-115:x+115]
-        choices = observe(patch, index, floor=floor, tracking=tracking)
-        if (rows == 4 or covered) and floor and floor.painted == 1 and (len(choices) > 1 or choices == (0,)):
-            if (marked := single_mark_hat(patch, row, markers, choices)) is not None:
-                choices = (marked,)
-        uncovered_edges = len(RAFT_EDGES) - len(covered)
-        if len(choices) > 1 and markers.count(0) >= min(7, uncovered_edges) and floor is None:
-            # A nearly unmarked deck excludes a neighboring hat leaking into this crop.
-            if abs(choices[0]) != TURTLE or (markers[3] == markers[4] == 0):
-                choices = (0,)
-        if not tracking and len(choices) == 2 and abs(choices[0]) != KING:
-            if (piece := resolve_hat_side(patch, row, markers, abs(choices[0]))) is not None:
-                choices = (piece,)
-        yield choices, markers, floor
-
-
-def observe_board(frame, *, tracking=False, rows=None):
+    if require_ready and not is_ready(frame):
+        raise VisionError("尚未確認藍方回合與單人棋盤。")
     if rows is None:
-        rows = board_rows(frame) if is_ready(frame) else 3
-    for index, (choices, markers, floor) in enumerate(_observe_tiles(frame, tracking=tracking, rows=rows)):
-        if rows == 4 and not tracking and choices == (0,) and floor and (
-                floor.painted >= 2 or markers[3] == ORANGE or markers[4] == BLUE):
+        detected_rows = board_rows(frame) if is_ready(frame) else 3
+    else:
+        if rows not in HAT_BOXES:
+            raise VisionError("尚未確認這個棋盤的浮台位置")
+        if require_ready:
+            detected_rows = board_rows(frame)
+            if detected_rows != rows:
+                raise VisionError("棋盤排數已變化")
+        else:
+            detected_rows = rows
+    prediction = predict_probabilities(frame, detected_rows, point_fn=point, tile_fn=tile)
+    if prediction is None:
+        raise VisionError("無法使用棋盤辨識模型")
+    return prediction.probabilities, detected_rows, prediction.latency_ms
+
+
+def observe_board(frame, *, rows=None, min_prob=DEFAULT_MIN_PROB, min_margin=DEFAULT_MIN_MARGIN):
+    """Return decoded piece code per square, or None for uncertain squares."""
+    probs, _, _ = observe_board_probabilities(frame, rows=rows, require_ready=False)
+    return decode_probabilities(probs, min_prob=min_prob, min_margin=min_margin)
+
+
+def read_board(frame, *, rows=None, min_prob=DEFAULT_MIN_PROB, min_margin=DEFAULT_MIN_MARGIN):
+    probs, _, _ = observe_board_probabilities(frame, rows=rows, require_ready=False)
+    return _decode_strict_board(probs, min_prob=min_prob, min_margin=min_margin)
+
+
+def _decode_strict_board(probs, *, min_prob=DEFAULT_MIN_PROB, min_margin=DEFAULT_MIN_MARGIN):
+    decoded = decode_probabilities(probs, min_prob=min_prob, min_margin=min_margin)
+    for index, piece in enumerate(decoded):
+        if piece is None:
             raise VisionError(f"尚未確認 {square(index)} 的棋帽")
-        yield choices
-
-
-def _resolve_crowns(observations):
-    crowns = [(index, choices) for index, choices in enumerate(observations)
-              if abs(choices[0]) == KING]
-    if len(crowns) != 2:
+    if decoded.count(KING) != 1 or decoded.count(-KING) != 1:
         raise VisionError("棋盤上應有雙方各一枚隊長")
-    (first, one), (second, other) = crowns
-    assignments = [(leader, -leader) for leader in one if -leader in other]
-    if len(assignments) != 1:
-        raise VisionError("暫時無法確認兩枚隊長的朝向")
-    leader, opponent = assignments[0]
-    observations[first], observations[second] = (leader,), (opponent,)
+    return decoded
 
 
-def read_board(frame, *, rows=None):
-    observations = list(observe_board(frame, rows=rows))
-    _resolve_crowns(observations)
-    for index, choices in enumerate(observations):
-        if len(choices) != 1:
-            raise VisionError(f"{square(index)} 的帽子朝向不明")
-    return tuple(choices[0] for choices in observations)
+def _candidate_score(probs: np.ndarray, previous: Position, candidate: Position):
+    """Score one legal candidate position against (N, 11) model probabilities.
+
+    Returns (log_likelihood, strong_contradictions, valid_changed_tiles) or None if rejected.
+    """
+    clipped = np.clip(probs, 1e-4, 1.0)
+    argmax_pieces = probs.argmax(axis=1) - 5
+    ll = 0.0
+    contradictions = 0
+    changed_indices = []
+    for index, (old, piece) in enumerate(zip(previous.board, candidate.board)):
+        prob = float(clipped[index, piece + 5])
+        ll += float(np.log(prob))
+        if piece != old:
+            changed_indices.append(index)
+        elif int(argmax_pieces[index]) != piece and prob < MATCH_CONTRADICT_PROB:
+            if prob < MATCH_UNCHANGED_FLOOR_PROB:
+                return None
+            contradictions += 1
+            if contradictions > 1:
+                return None
+
+    # Every changed square must have real visual support so we never hallucinate a move.
+    if changed_indices:
+        is_single_deploy = (
+            len(changed_indices) == 1
+            and not previous.board[changed_indices[0]]
+            and abs(candidate.board[changed_indices[0]]) in previous.hand(previous.turn)
+            and previous.next(Move(-abs(candidate.board[changed_indices[0]]), changed_indices[0])) == candidate
+        )
+        for index in changed_indices:
+            piece = candidate.board[index]
+            prob = float(clipped[index, piece + 5])
+            if prob >= MATCH_CHANGED_MIN_PROB:
+                continue
+            if is_single_deploy and piece != 0:
+                kind = abs(piece)
+                kind_prob = float(probs[index, kind + 5] + probs[index, -kind + 5])
+                if kind_prob >= MATCH_DEPLOY_KIND_MIN_PROB:
+                    continue
+            return None
+
+    return ll, contradictions
 
 
-def match_position(frame, candidates, *, previous, hands):
+def match_position(frame, candidates, *, previous, hands, report=None):
+    """Select the unique legal successor position supported by model probabilities."""
     candidates = {pos for pos in candidates if (pos.blue, pos.orange) == hands}
     if not candidates:
         raise ReserveMismatch("預期狀態為空")
-    observations = tuple(observe_board(frame, tracking=True, rows=previous.rows))
+    probs, _, latency_ms = observe_board_probabilities(frame, rows=previous.rows, require_ready=False)
 
-    def hidden_count(pos):
-        hidden = 0
-        for old, piece, choices in zip(previous.board, pos.board, observations):
-            if piece in choices:
-                continue
-            if not (piece and piece == old and choices == (0,)):
-                return None
-            hidden += 1
-            if hidden > 1:
-                return None
-        return hidden
+    scored = []
+    for candidate in candidates:
+        result = _candidate_score(probs, previous, candidate)
+        if result is not None:
+            ll, contradictions = result
+            scored.append((ll, contradictions, candidate))
 
-    ranked = [(hidden, candidate) for candidate in candidates
-              if (hidden := hidden_count(candidate)) is not None]
-    fewest_hidden = min((hidden for hidden, _ in ranked), default=0)
-    matching = [candidate for hidden, candidate in ranked if hidden == fewest_hidden]
-    if len(matching) != 1:
+    scored.sort(key=lambda item: item[0], reverse=True)
+    if report is not None:
+        report.update(
+            latency_ms=round(latency_ms, 2),
+            summary=summarize_probabilities(probs, square_fn=square),
+            candidates_total=len(candidates),
+            candidates_valid=len(scored),
+            top_candidates=[
+                {"ll": round(ll, 3), "contradictions": c, "board": list(pos.board)}
+                for ll, c, pos in scored[:3]
+            ],
+        )
+
+    if not scored:
         raise ReplyTrackingMismatch("暫時無法從棋帽確認唯一的合法局面")
-    confirmed = matching[0]
-    changes = [i for i, (before, piece) in enumerate(zip(previous.board, confirmed.board)) if before != piece]
-    if changes and all(len(observations[i]) > 1 for i in changes):
-        if len(changes) == 1:
-            target = changes[0]
-            kind = abs(confirmed.board[target])
-            if (not previous.board[target] and kind in previous.hand(previous.turn)
-                    and previous.next(Move(-kind, target)) == confirmed):
-                # The matching reserve disappeared and its hat is visible at this unique destination.
-                return confirmed
-        raise VisionError("暫時看不清有變動的棋帽")
-    return confirmed
+
+    best_ll, best_contradictions, best = scored[0]
+    second_ll = scored[1][0] if len(scored) >= 2 else float("-inf")
+    ll_gap = best_ll - second_ll
+    required_gap = 3.0 if best_contradictions > 0 else MATCH_LL_GAP
+    if report is not None:
+        report["ll_gap"] = round(ll_gap, 3) if np.isfinite(ll_gap) else None
+
+    if ll_gap < required_gap:
+        raise ReplyTrackingMismatch("暫時無法從棋帽確認唯一的合法局面")
+    return best
 
 
 def highlighted(frame, target, *, rows=3):
@@ -382,7 +326,7 @@ def highlighted(frame, target, *, rows=3):
 def source_arrow(frame, origin, *, rows=3):
     x, _ = point(origin, selected=True, rows=rows)
     y = ARROW_ROWS[rows][origin // 4]
-    area = frame[y-34:y+35, x-54:x+55]
+    area = frame[y - 34:y + 35, x - 54:x + 55]
     blue, green, red = bgr(area)
     interior = ((blue > 200) & (green > 130) & (green < 221) & (red < 52)).astype(np.uint8)
     contours, _ = cv2.findContours(interior, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
@@ -391,9 +335,9 @@ def source_arrow(frame, origin, *, rows=3):
         if not (31 <= w <= 67 and 13 <= h <= 36 and 225 <= cv2.contourArea(contour) <= 950):
             continue
         # The blue arrow tapers downward. Also require its white outline.
-        upper = interior[cy+2:cy+h//3, cx:cx+w].sum()
-        lower = interior[cy+h*2//3:cy+h, cx:cx+w].sum()
-        outline = area[max(0, cy-6):cy, cx:cx+w]
+        upper = interior[cy + 2:cy + h // 3, cx:cx + w].sum()
+        lower = interior[cy + h * 2 // 3:cy + h, cx:cx + w].sum()
+        outline = area[max(0, cy - 6):cy, cx:cx + w]
         if upper > lower and outline.size and (outline.min(axis=2) > 224).mean() > .22:
             return True
     return False
@@ -402,9 +346,9 @@ def source_arrow(frame, origin, *, rows=3):
 def selected_piece(frame, piece):
     # The left information panel displays the move pattern of the selected hat.
     marks = []
-    for i, j in ((0,0), (1,0), (2,0), (0,1), (2,1), (0,2), (1,2), (2,2)):
-        x, y = 101 + 36*i, 196 + 36*j
-        b, g, r = bgr(frame[y-5:y+6, x-5:x+6])
+    for i, j in ((0, 0), (1, 0), (2, 0), (0, 1), (2, 1), (0, 2), (1, 2), (2, 2)):
+        x, y = 101 + 36 * i, 196 + 36 * j
+        b, g, r = bgr(frame[y - 5:y + 6, x - 5:x + 6])
         marks.append(int(((b > 175) & (g > 75) & (g < 180) & (r < 65)).mean() > .55))
     valid = [MOVE_DIAGRAMS[piece]]
     if piece in (TURTLE, GOLD):
@@ -474,28 +418,100 @@ class PositionSample:
     empty: tuple[bool, ...]
     blue: tuple[int, ...]
     orange: tuple[int, ...]
+    probs: np.ndarray | None = None
+    latency_ms: float = 0.0
 
 
 def observe_position(frame, *, rows, timestamp):
-    tiles = list(_observe_tiles(frame, rows=rows))
-    observations = [choices for choices, _, _ in tiles]
-    try:
-        _resolve_crowns(observations)
-    except VisionError:
-        pass  # Keep the signed votes from squares we could read in this frame.
-    pieces = tuple(choices[0] if len(choices) == 1 and choices[0] else None for choices in observations)
-    # One isolated edge color can belong to a neighboring piece. A compatible
-    # marking pattern or multiple colored edges rules out a clear blank.
-    empty = tuple(choices == (0,) and markers.count(0) >= 3
-                  and markers.count(BLUE) + markers.count(ORANGE) <= 1
-                  and markers[3] != ORANGE and markers[4] != BLUE
-                  and not (floor and floor.compatible)
-                  for choices, markers, floor in tiles)
-    return PositionSample(timestamp, pieces, empty, *hand_inventory(frame))
+    probs, _, latency_ms = observe_board_probabilities(frame, rows=rows, require_ready=True)
+    decoded = decode_probabilities(probs)
+    pieces = tuple(piece if piece else None for piece in decoded)
+    empty = tuple(piece == 0 for piece in decoded)
+    return PositionSample(timestamp, pieces, empty, *hand_inventory(frame), probs=probs, latency_ms=latency_ms)
 
 
-def read_position(frame, *, rows=None):
+def read_position(frame, *, rows=None, report=None):
     if not is_ready(frame):
         raise VisionError("尚未確認藍方回合與單人棋盤。")
-    board = read_board(frame, rows=rows)
-    return Position(board, *hand_inventory(frame))
+    probs, detected_rows, latency_ms = observe_board_probabilities(frame, rows=rows, require_ready=True)
+    hands = hand_inventory(frame)
+    if report is not None:
+        report.update(
+            rows=detected_rows,
+            hands=(hands[0], hands[1]),
+            latency_ms=round(latency_ms, 2),
+            summary=summarize_probabilities(probs, square_fn=square),
+        )
+    board = _decode_strict_board(probs)
+    pos = Position(board, *hands)
+    if report is not None:
+        report["board"] = list(board)
+        report["full_inventory"] = bool(full_inventory(pos))
+    return pos
+
+
+def inspect_frame(frame, *, rows=None) -> dict:
+    """Non-throwing board inspection for live testing, overlays, and offline replay tools."""
+    from stages import classify_screen
+
+    result = {
+        "valid_shape": isinstance(frame, np.ndarray) and frame.shape == (HEIGHT, WIDTH, 3),
+        "scene": None,
+        "ready": False,
+        "banner": False,
+        "rows": rows,
+        "hands": [[], []],
+        "decoded": None,
+        "board": None,
+        "position": None,
+        "full_inventory": None,
+        "latency_ms": None,
+        "summary": None,
+        "probs": None,
+        "error": None,
+    }
+    if not result["valid_shape"]:
+        result["error"] = "未收到有效的棋盤畫面"
+        return result
+
+    result["scene"] = classify_screen(frame)
+    result["ready"] = bool(is_ready(frame))
+    result["banner"] = bool(back_row_obscured(frame))
+    hands = hand_inventory(frame)
+    result["hands"] = [list(hands[0]), list(hands[1])]
+
+    detected_rows = rows
+    if detected_rows is None:
+        try:
+            detected_rows = board_rows(frame)
+        except VisionError as error:
+            result["error"] = str(error)
+            return result
+    result["rows"] = detected_rows
+
+    if result["banner"]:
+        result["error"] = "等待提示移開後排棋帽"
+        return result
+
+    prediction = predict_probabilities(frame, detected_rows, point_fn=point, tile_fn=tile)
+    if prediction is None:
+        result["error"] = "無法使用棋盤辨識模型"
+        return result
+
+    probs = prediction.probabilities
+    decoded = decode_probabilities(probs)
+    result["probs"] = probs
+    result["latency_ms"] = round(prediction.latency_ms, 2)
+    result["decoded"] = list(decoded)
+    result["summary"] = summarize_probabilities(probs, square_fn=square)
+
+    try:
+        board = _decode_strict_board(probs)
+    except VisionError as error:
+        result["error"] = str(error)
+    else:
+        pos = Position(board, hands[0], hands[1])
+        result["board"] = list(board)
+        result["position"] = pos
+        result["full_inventory"] = bool(full_inventory(pos))
+    return result

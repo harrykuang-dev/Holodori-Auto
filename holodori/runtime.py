@@ -340,6 +340,51 @@ def check_raft_search():
         raise SystemExit(1)
 
 
+def check_raft_vision():
+    """Verify the bundled Raft Chess ONNX grid-context model on synthetic boards."""
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--check-raft-vision-only', action='store_true')
+    parser.add_argument('--report', type=Path, required=True)
+    args = parser.parse_args()
+    report = args.report.resolve()
+    try:
+        activate_source('puka_puka')
+        import numpy as np
+        from board_model import model_path, model_sha256, predict_probabilities, warmup_board_model
+        from vision import HEIGHT, WIDTH, point, tile
+
+        if not warmup_board_model():
+            raise RuntimeError('The Raft Chess ONNX board model could not be loaded')
+        synthetic = np.zeros((HEIGHT, WIDTH, 3), dtype=np.uint8)
+        shapes = {}
+        latencies = {}
+        for rows in (3, 4):
+            pred = predict_probabilities(synthetic, rows, point_fn=point, tile_fn=tile)
+            if pred is None or pred.probabilities.shape != (rows * 4, 11):
+                raise RuntimeError(f'Unexpected model output for {rows}x4 board')
+            if not np.isfinite(pred.probabilities).all():
+                raise RuntimeError(f'Non-finite model output for {rows}x4 board')
+            shapes[str(rows)] = list(pred.probabilities.shape)
+            latencies[str(rows)] = round(pred.latency_ms, 2)
+        result = dict(
+            passed=True,
+            model_file=model_path().name,
+            model_bytes=model_path().stat().st_size,
+            sha256=model_sha256(),
+            shapes=shapes,
+            latency_ms=latencies,
+            torch_imported='torch' in sys.modules,
+            capture='synthetic arrays only',
+        )
+    except Exception:
+        result = dict(passed=False, error=traceback.format_exc())
+    result['game_inputs_sent'] = 0
+    report.parent.mkdir(parents=True, exist_ok=True)
+    write_json(report, result)
+    if not result['passed']:
+        raise SystemExit(1)
+
+
 def defer_hotkey_start(upstream):
     """Keep constructor defaults unregistered until shared settings are applied."""
     original = upstream.GlobalHotkey

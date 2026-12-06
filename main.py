@@ -16,6 +16,9 @@ def main():
     elif '--check-raft-search-only' in sys.argv:
         from holodori.runtime import check_raft_search
         check_raft_search()
+    elif '--check-raft-vision-only' in sys.argv:
+        from holodori.runtime import check_raft_vision
+        check_raft_vision()
     elif '--worker' in sys.argv:
         from holodori.runtime import cooking_worker
         cooking_worker()

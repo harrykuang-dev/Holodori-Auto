@@ -1,9 +1,11 @@
 """Read a solo match, choose moves, and verify each click against the next frame."""
+from __future__ import annotations
 
 import time
 from collections import deque
 from functools import partial
 
+from board_model import fuse_probabilities
 from solver import BLUE, KING, NAMES, Position, moves, recommend, square, terminal
 from stages import CHALLENGE_ENTRIES, CLICK, MENU_STATES, REFILL_STATES, RESULT_STATES, classify_screen
 from vision import (ReplyTrackingMismatch, VisionError, hand_inventory, hand_read, highlighted, is_ready,
@@ -12,6 +14,8 @@ from vision import (ReplyTrackingMismatch, VisionError, hand_inventory, hand_rea
 
 
 POST_MATCH_OVERLAYS = {"reward", "event_next"}
+FUSED_MIN_SAMPLES = 4
+FUSED_MIN_SPAN = 0.30
 
 
 class StopPlay(RuntimeError):
@@ -33,9 +37,9 @@ class BoardWindow:
         self.confirmed = confirmed
 
     @staticmethod
-    def agreed(votes):
+    def agreed(votes, *, min_votes=3, min_span=.35):
         for value, times in votes.items():
-            if (len(times) >= 3 and times[-1] - times[0] >= .35
+            if (len(times) >= min_votes and times[-1] - times[0] >= min_span
                     and all(len(other_times) < 2 for other, other_times in votes.items() if other != value)):
                 return value
         return None
@@ -57,6 +61,24 @@ class BoardWindow:
                 return known
         return None
 
+    def _probabilistic_board(self):
+        prob_samples = [sample for sample in self.samples if sample.probs is not None]
+        if len(prob_samples) < FUSED_MIN_SAMPLES:
+            return None
+        span = prob_samples[-1].timestamp - prob_samples[0].timestamp
+        if span < FUSED_MIN_SPAN:
+            return None
+        board, _ = fuse_probabilities([sample.probs for sample in prob_samples[-6:]])
+        if None in board or board.count(KING) != 1 or board.count(-KING) != 1:
+            return None
+        hands = {}
+        for sample in prob_samples[-6:]:
+            hands.setdefault((sample.blue, sample.orange), []).append(sample.timestamp)
+        agreed_hands = self.agreed(hands, min_votes=FUSED_MIN_SAMPLES - 1, min_span=FUSED_MIN_SPAN)
+        if agreed_hands is None:
+            return None
+        return Position(board, *agreed_hands)
+
     def __call__(self, frame, *, timestamp=None):
         if timestamp is not None and self.samples and timestamp <= self.samples[-1].timestamp:
             raise NoFreshBoardSample("等待新的棋盤畫面")
@@ -70,6 +92,20 @@ class BoardWindow:
             self.confirmed = None
             raise
         self.samples.append(sample)
+
+        # Fast probabilistic log-probability fusion when full model probabilities are present.
+        if all(item.probs is not None for item in self.samples):
+            if len(self.samples) < FUSED_MIN_SAMPLES:
+                raise VisionError("正在重新讀取棋盤")
+            fused = self._probabilistic_board()
+            if fused is not None:
+                self.confirmed = fused
+                return self.confirmed
+            if len(self.samples) < self.samples.maxlen:
+                raise VisionError("正在重新讀取棋盤")
+            raise VisionError("尚未確認重新讀取的棋盤")
+
+        # Discrete vote fallback (preserves unit-test contracts when probs is None).
         if len(self.samples) < self.samples.maxlen:
             raise VisionError("正在重新讀取棋盤")
         board = tuple(self.square(index) for index in range(self.rows * 4))
@@ -85,7 +121,7 @@ class BoardWindow:
         return self.confirmed
 
 
-def next_player_position(frame, pos, move):
+def next_player_position(frame, pos, move, *, recorder=None):
     if not is_ready(frame):
         raise VisionError("等待我方回合")
     after = pos.next(move)
@@ -94,9 +130,24 @@ def next_player_position(frame, pos, move):
     candidates = [reply for reply in replies if terminal(reply) is None]
     # The game can show the blue legend before the opponent's move is visible.
     candidates.append(after)
-    observed = match_position(frame, candidates, previous=after, hands=hands)
+    report = {} if recorder is not None else None
+    if report is not None:
+        observed = match_position(frame, candidates, previous=after, hands=hands, report=report)
+    else:
+        observed = match_position(frame, candidates, previous=after, hands=hands)
     if observed == after:
         raise VisionError("等待對方完成落子")
+    if recorder is not None and report is not None:
+        recorder.event(
+            "reply_matched",
+            rows=observed.rows,
+            move=move.label(),
+            ll_gap=report.get("ll_gap"),
+            latency_ms=report.get("latency_ms"),
+            min_prob=(report.get("summary") or {}).get("min_prob"),
+            worst_square=(report.get("summary") or {}).get("worst_square"),
+        )
+        recorder.maybe_capture_low_confidence("reply_match", frame, report, rows=observed.rows, move_label=move.label())
     return observed
 
 
@@ -118,7 +169,7 @@ def selection_ready(frame, pos, move):
             and highlighted(frame, move.target, rows=pos.rows))
 
 
-def select_move(game, pos, move, read_current):
+def select_move(game, pos, move, read_current, *, recorder=None):
     def unchanged(frame):
         if isinstance(read_current, BoardWindow):
             observed = read_current(frame, timestamp=getattr(game, "frame_timestamp", None))
@@ -131,41 +182,55 @@ def select_move(game, pos, move, read_current):
     for attempt in range(2):
         # Retry a source click only after confirming the same unselected board.
         try:
-            frame, _ = wait_for(game, unchanged, 4, stable_for=.3)
+            frame, _ = wait_for(game, unchanged, 4, stable_for=.3, recorder=recorder,
+                                diag_label=f"preclick_{attempt}", diag_rows=getattr(pos, "rows", None))
         except StopPlay as error:
             if attempt == 0:
                 raise PreClickCheckFailed(str(error)) from error
             raise
         game.click(*source_point(frame, pos, move))
         deadline = time.monotonic() + 4
+        last_selected = None
         while time.monotonic() < deadline:
             try:
                 selected = game.capture()
+                last_selected = selected
+                if recorder is not None:
+                    recorder.observe_frame(selected, getattr(game, "frame_timestamp", None))
             except VisionError:
                 pass
             else:
                 if selection_ready(selected, pos, move):
                     return
             time.sleep(.10)
+    if recorder is not None:
+        recorder.save_snapshot("selection_failed", last_selected, rows=pos.rows,
+                               extra={"move": move.label()}, move_label=move.label(), cooldown=0.0)
     raise StopPlay(f"无法确认 {move.label()} 的选中标记和合法落点")
 
 
-def choose(pos, history, notify):
+def choose(pos, history, notify, *, recorder=None):
     seconds = 15.0 if pos.rows == 4 else 4.0
-    result, depth, choices, _ = recommend(pos, history, seconds=seconds, online=True)
+    result, depth, choices, source = recommend(pos, history, seconds=seconds, online=True)
     move = choices[0]
+    if recorder is not None:
+        recorder.event("move_chosen", rows=pos.rows, move=move.label(), result=result, depth=depth, source=source)
     notify("move", move.label(), result, depth)
     return move
 
 
-def wait_for(game, read, seconds, *, stable_for=0):
+def wait_for(game, read, seconds, *, stable_for=0, recorder=None, diag_label="wait", diag_rows=None):
     start = time.monotonic()
     last = None
     first_seen = start
     error = "画面尚未就绪"
+    last_frame = None
     while time.monotonic() - start < seconds:
         try:
             frame = game.capture()
+            last_frame = frame
+            if recorder is not None:
+                recorder.observe_frame(frame, getattr(game, "frame_timestamp", None))
             answer = read(frame)
             now = time.monotonic()
             if answer is not None and answer == last:
@@ -180,20 +245,23 @@ def wait_for(game, read, seconds, *, stable_for=0):
             last = None
             error = str(reason)
         time.sleep(.14)
+    if recorder is not None:
+        recorder.save_snapshot(f"timeout_{diag_label}", last_frame, rows=diag_rows,
+                               extra={"error": error, "timeout_s": seconds}, cooldown=0.0)
     raise StopPlay(error)
 
 
-def wait_menu(game, allowed, seconds=30, *, stable_for=0):
+def wait_menu(game, allowed, seconds=30, *, stable_for=0, recorder=None):
     def read(frame):
         state = classify_screen(frame)
         if state in allowed:
             return state
         raise VisionError("未能確認下一個遊戲畫面。")
 
-    return wait_for(game, read, seconds, stable_for=stable_for)[1]
+    return wait_for(game, read, seconds, stable_for=stable_for, recorder=recorder, diag_label="menu")[1]
 
 
-def prepare(game, notify, *, auto_refill=False):
+def prepare(game, notify, *, auto_refill=False, recorder=None):
     entries = {"hub", "stage_start"} | CHALLENGE_ENTRIES
     allowed = ({"tutorial", "board", "team_auto", "team_start"}
                | entries | POST_MATCH_OVERLAYS | RESULT_STATES)
@@ -204,13 +272,18 @@ def prepare(game, notify, *, auto_refill=False):
     def read_board_or_result(frame):
         scene = classify_screen(frame)
         if scene == "board":
+            if recorder is not None:
+                report = {}
+                pos = read_position(frame, report=report)
+                recorder.maybe_capture_low_confidence("initial_read", frame, report, rows=pos.rows)
+                return pos
             return read_position(frame)
         if scene in RESULT_STATES:
             return scene
         return None
 
     while True:
-        state = wait_menu(game, allowed | REFILL_STATES, 50, stable_for=.55)
+        state = wait_menu(game, allowed | REFILL_STATES, 50, stable_for=.55, recorder=recorder)
         if state in REFILL_STATES or state == "challenge_low_energy":
             if not auto_refill:
                 raise StopPlay('能量不足。可手動補充，或開啟「自動補充能量」後再開始。')
@@ -221,10 +294,11 @@ def prepare(game, notify, *, auto_refill=False):
                 retry_entry = "challenge_continue"
                 allowed.discard(state)
                 game.click(*CLICK[retry_entry])
-                state = wait_menu(game, REFILL_STATES | RESULT_STATES | {retry_entry, "board"}, stable_for=.55)
+                state = wait_menu(game, REFILL_STATES | RESULT_STATES | {retry_entry, "board"},
+                                  stable_for=.55, recorder=recorder)
         if state in REFILL_STATES:
             try:
-                state = wait_menu(game, {"refill"} | RESULT_STATES, 4, stable_for=.45)
+                state = wait_menu(game, {"refill"} | RESULT_STATES, 4, stable_for=.45, recorder=recorder)
             except StopPlay as error:
                 raise StopPlay('無法確認一瓶道具的補充選項。') from error
             if state in RESULT_STATES:
@@ -234,13 +308,17 @@ def prepare(game, notify, *, auto_refill=False):
             refilled = True
             if retry_entry:
                 allowed.add(retry_entry)
-            state = wait_menu(game, allowed, stable_for=.55)
+            state = wait_menu(game, allowed, stable_for=.55, recorder=recorder)
         if state in RESULT_STATES:
             return state
         if state == "board":
-            frame, ready = wait_for(game, read_board_or_result, 8, stable_for=.4)
+            frame, ready = wait_for(game, read_board_or_result, 8, stable_for=.4,
+                                    recorder=recorder, diag_label="initial_board")
             if isinstance(ready, str) and ready in RESULT_STATES:
                 return ready
+            if recorder is not None:
+                recorder.event("match_started", rows=ready.rows, board=list(ready.board),
+                               hands=[list(ready.blue), list(ready.orange)])
             return frame, ready
         game.click(*CLICK[state])
         allowed.remove(state)
@@ -253,7 +331,7 @@ def prepare(game, notify, *, auto_refill=False):
             notify("waiting_board")
 
 
-def settle(game, state, notify):
+def settle(game, state, notify, *, recorder=None):
     notify("waiting_result")
     # The stage carousel can appear briefly before the reward overlay opens.
     pending = RESULT_STATES | POST_MATCH_OVERLAYS | {"tutorial"}
@@ -262,21 +340,23 @@ def settle(game, state, notify):
         pending.discard(state)
         if state == "result_ok" or state in POST_MATCH_OVERLAYS:
             pending.discard("result")
-        state = wait_menu(game, MENU_STATES | pending, stable_for=1.2)
+        state = wait_menu(game, MENU_STATES | pending, stable_for=1.2, recorder=recorder)
 
 
-def play_match(game, frame, pos, notify):
+def play_match(game, frame, pos, notify, *, recorder=None):
     history = []
     read_current = partial(read_position, rows=pos.rows)
     endings = RESULT_STATES | CHALLENGE_ENTRIES | POST_MATCH_OVERLAYS | {"tutorial"}
     while True:
         if terminal(pos) is not None or not any(moves(pos)):
-            return wait_menu(game, endings, 32, stable_for=.7)
-        move = choose(pos, history, notify)
+            return wait_menu(game, endings, 32, stable_for=.7, recorder=recorder)
+        move = choose(pos, history, notify, recorder=recorder) if recorder is not None else choose(pos, history, notify)
         try:
-            select_move(game, pos, move, read_current)
+            select_move(game, pos, move, read_current, recorder=recorder) if recorder is not None else select_move(game, pos, move, read_current)
         except PreClickCheckFailed:
             notify("waiting_board")
+            if recorder is not None:
+                recorder.event("preclick_recovery_start", rows=pos.rows, move=move.label())
             recovery = BoardWindow(pos.rows)
 
             def read_recovery(new_frame):
@@ -285,16 +365,22 @@ def play_match(game, frame, pos, notify):
                     return scene
                 return recovery(new_frame, timestamp=getattr(game, "frame_timestamp", None))
 
-            frame, recovered = wait_for(game, read_recovery, 8)
+            frame, recovered = wait_for(game, read_recovery, 8, recorder=recorder,
+                                        diag_label="preclick_recovery", diag_rows=pos.rows)
             if isinstance(recovered, str):
                 return recovered
             if recovered != pos:
                 history.clear()
             pos = recovered
+            if recorder is not None:
+                recorder.event("preclick_recovery_done", rows=pos.rows, board=list(pos.board))
             if terminal(pos) is not None or not any(moves(pos)):
-                return wait_menu(game, endings, 32, stable_for=.7)
-            move = choose(pos, history, notify)
-            select_move(game, pos, move, BoardWindow(pos.rows, confirmed=pos))
+                return wait_menu(game, endings, 32, stable_for=.7, recorder=recorder)
+            move = choose(pos, history, notify, recorder=recorder) if recorder is not None else choose(pos, history, notify)
+            if recorder is not None:
+                select_move(game, pos, move, BoardWindow(pos.rows, confirmed=pos), recorder=recorder)
+            else:
+                select_move(game, pos, move, BoardWindow(pos.rows, confirmed=pos))
         game.click(*point(move.target, selected=True, rows=pos.rows))
         after = pos.next(move)
         history.extend((pos, after))
@@ -302,6 +388,8 @@ def play_match(game, frame, pos, notify):
         reply_window = None
 
         def read_reply(new_frame, previous=pos, submitted=move):
+            if recorder is not None:
+                return next_player_position(new_frame, previous, submitted, recorder=recorder)
             return next_player_position(new_frame, previous, submitted)
 
         def read_next(new_frame):
@@ -325,6 +413,10 @@ def play_match(game, frame, pos, notify):
                         mismatch_since = now
                     if mismatch_since is None or now - mismatch_since < 4:
                         raise
+                    if recorder is not None:
+                        recorder.save_snapshot("reply_tracking_fallback", new_frame, rows=pos.rows,
+                                               extra={"error": str(error), "move": move.label()},
+                                               move_label=move.label(), cooldown=2.0)
                     reply_window = BoardWindow(pos.rows)
                     notify("waiting_board")
             recovered = reply_window(new_frame, timestamp=getattr(game, "frame_timestamp", None))
@@ -334,8 +426,11 @@ def play_match(game, frame, pos, notify):
             return recovered
 
         # The result splash can flash before the stage's tutorial overlay opens.
-        frame, reply = wait_for(game, read_next, 32, stable_for=.7)
+        frame, reply = wait_for(game, read_next, 32, stable_for=.7, recorder=recorder,
+                                diag_label="reply", diag_rows=pos.rows)
         if isinstance(reply, str):
+            if recorder is not None:
+                recorder.event("match_ended", state=reply)
             return reply
         pos = reply
         if reply_window is None:
@@ -344,23 +439,34 @@ def play_match(game, frame, pos, notify):
                        if p != after.board[i]]
             notify("reply", move.label(), "，".join(changes))
         else:
+            if recorder is not None:
+                recorder.event("reply_recovery_done", rows=pos.rows, board=list(pos.board))
             history.clear()
             read_current = BoardWindow(pos.rows, confirmed=pos)
         if history.count(pos) >= 2:
             try:
-                return wait_menu(game, endings, 2.5, stable_for=.55)
+                return wait_menu(game, endings, 2.5, stable_for=.55, recorder=recorder)
             except StopPlay:
                 # The game may still allow a move after a non-consecutive repetition.
                 pass
 
 
-def run(game, rounds, notify, *, auto_refill=False):
+def run(game, rounds, notify, *, auto_refill=False, recorder=None):
     for number in range(1, rounds + 1):
-        entry = prepare(game, notify, auto_refill=auto_refill)
+        if recorder is not None:
+            entry = prepare(game, notify, auto_refill=auto_refill, recorder=recorder)
+        else:
+            entry = prepare(game, notify, auto_refill=auto_refill)
         if isinstance(entry, str):
             result = entry
         else:
             frame, pos = entry
-            result = play_match(game, frame, pos, notify)
+            if recorder is not None:
+                result = play_match(game, frame, pos, notify, recorder=recorder)
+            else:
+                result = play_match(game, frame, pos, notify)
         notify("completed", number, rounds)
-        settle(game, result, notify)
+        if recorder is not None:
+            settle(game, result, notify, recorder=recorder)
+        else:
+            settle(game, result, notify)

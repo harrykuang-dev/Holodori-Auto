@@ -38,6 +38,8 @@ def verify(executable: Path) -> dict:
         raise ValueError('Shared DirectML library missing')
     if not (internal/'ddddocr/common_old.onnx').is_file():
         raise ValueError('The High & Low OCR model is missing')
+    if not (internal/'components/puka_puka/raft-board.onnx').is_file():
+        raise ValueError('The Raft Chess ONNX board model is missing')
     for name in ('dxcam.dxcam', 'dxcam.core.dxgi_duplicator', 'dxcam.util.io'):
         if name not in modules.toc:
             raise ValueError('DXGI capture module missing: '+name)

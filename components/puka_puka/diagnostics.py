@@ -1,0 +1,407 @@
+"""Live vision diagnostics recorder, annotated overlay renderer, and single-frame inspector."""
+from __future__ import annotations
+
+from collections import deque
+from contextlib import closing
+from datetime import datetime
+import json
+import os
+from pathlib import Path
+import shutil
+import threading
+import time
+
+import cv2
+import numpy as np
+
+from holodori.diagnostic_io import diagnostic_zip, encode_jpeg, scrub_user_paths, verify_zip
+from holodori.storage import write_bytes, write_json
+
+from board_model import MODEL_FILENAME, hat_box, model_sha256, warmup_board_model
+from solver import BLUE, KING, NAMES, ORANGE, Position, moves, recommend, square, terminal, warmup_native_search
+import vision
+
+
+SHORT_NAMES = ("Empty", "King", "Whal", "Dolp", "Turt", "Gold")
+MAX_SESSIONS = 30
+MAX_SNAPSHOTS_PER_SESSION = 40
+RING_BUFFER_SIZE = 6
+LOW_CONF_THRESHOLD = 0.92
+LOW_MARGIN_THRESHOLD = 0.70
+
+
+def diagnostics_root() -> Path:
+    base = Path(os.environ.get("LOCALAPPDATA", str(Path.cwd())))
+    return base / "Holodori-Auto" / "puka_puka" / "diagnostics"
+
+
+def piece_ascii(code: int | None) -> str:
+    if code is None:
+        return "????"
+    if code == 0:
+        return "---"
+    return ("+" if code > 0 else "-") + SHORT_NAMES[abs(code)]
+
+
+def piece_zh(code: int | None) -> str:
+    if code is None:
+        return "?"
+    if code == 0:
+        return "空"
+    return ("藍" if code > 0 else "橘") + NAMES[abs(code)]
+
+
+def format_board_grid(board, rows: int) -> str:
+    lines = []
+    for r in range(rows):
+        cells = [f"{square(r * 4 + c)}:{piece_zh(board[r * 4 + c])}" for c in range(4)]
+        lines.append("  ".join(cells))
+    return " | ".join(lines)
+
+
+def render_board_overlay(
+    frame: np.ndarray,
+    inspection: dict,
+    *,
+    title: str = "",
+    move_label: str = "",
+    candidates: list[dict] | None = None,
+) -> np.ndarray:
+    """Render an annotated 1626x915 visual overlay highlighting confidences, runner-ups, and crops."""
+    canvas = frame.copy()
+    rows = inspection.get("rows")
+    summary = inspection.get("summary")
+    hands = inspection.get("hands") or [[], []]
+
+    # Top translucent status strip
+    bar_h = 66
+    overlay = canvas.copy()
+    cv2.rectangle(overlay, (0, 0), (canvas.shape[1], bar_h), (18, 22, 28), -1)
+    cv2.addWeighted(overlay, 0.78, canvas, 0.22, 0, canvas)
+
+    status_parts = []
+    if title:
+        status_parts.append(title)
+    if rows:
+        status_parts.append(f"{rows}x4")
+    status_parts.append(f"scene={inspection.get('scene') or 'none'}")
+    status_parts.append(f"ready={int(bool(inspection.get('ready')))}")
+    if inspection.get("latency_ms") is not None:
+        status_parts.append(f"{inspection['latency_ms']:.1f}ms")
+    if summary:
+        status_parts.append(f"minP={summary['min_prob']:.4f}({summary['worst_square']})")
+        status_parts.append(f"minM={summary['min_margin']:.4f}")
+    if inspection.get("full_inventory") is not None:
+        status_parts.append(f"inv={'OK' if inspection['full_inventory'] else 'BAD'}")
+    if move_label:
+        status_parts.append(f"move={move_label}")
+    cv2.putText(canvas, " | ".join(status_parts), (16, 26),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.62, (240, 246, 252), 2, cv2.LINE_AA)
+
+    blue_h = ",".join(SHORT_NAMES[p] for p in hands[0]) or "-"
+    orange_h = ",".join(SHORT_NAMES[p] for p in hands[1]) or "-"
+    line2 = f"Hands: Blue=[{blue_h}]  Orange=[{orange_h}]"
+    if inspection.get("error"):
+        line2 += f"  |  ERR: {inspection['error']}"
+    elif candidates:
+        cand_txt = "  ".join(f"#{i+1} ll={c['ll']:.2f}(c={c['contradictions']})" for i, c in enumerate(candidates[:3]))
+        line2 += f"  |  Candidates: {cand_txt}"
+    # Keep ASCII safe for OpenCV Hershey font
+    safe_line2 = line2.encode("ascii", errors="replace").decode("ascii")
+    cv2.putText(canvas, safe_line2, (16, 54),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.56, (180, 215, 255), 1, cv2.LINE_AA)
+
+    if rows in (3, 4) and summary and summary.get("tiles"):
+        quads = vision.board_quads(rows, False)
+        worst_idx = summary.get("worst_index", -1)
+        for tile_info in summary["tiles"]:
+            idx = tile_info["index"]
+            p1 = tile_info["prob"]
+            margin = tile_info["margin"]
+            piece = tile_info["piece"]
+            top2_piece = tile_info["top2_piece"]
+            top2_prob = tile_info["top2_prob"]
+
+            if p1 >= 0.95 and margin >= 0.80:
+                color = (60, 215, 95)   # green
+            elif p1 >= 0.85 and margin >= 0.55:
+                color = (0, 200, 255)   # amber
+            else:
+                color = (60, 70, 255)   # red
+
+            quad = np.array(quads[idx], dtype=np.int32).reshape((-1, 1, 2))
+            thickness = 4 if idx == worst_idx and p1 < 0.95 else 2
+            cv2.polylines(canvas, [quad], True, color, thickness, cv2.LINE_AA)
+
+            # Draw hat crop box on flagged/low-confidence squares for immediate clip/occlusion diagnosis
+            if p1 < 0.95 or margin < 0.80:
+                px, _ = vision.point(idx, rows=rows)
+                x0, y0, x1, y1 = hat_box(idx, rows, px)
+                cv2.rectangle(canvas, (x0, y0), (x1, y1), color, 2, cv2.LINE_AA)
+
+            cx, cy = vision.point(idx, rows=rows)
+            label1 = f"{tile_info['square']} {piece_ascii(piece)} {p1 * 100:.1f}%"
+            show_top2 = top2_prob >= 0.02
+            box_w = 186
+            box_h = 42 if show_top2 else 24
+            bx0 = max(4, min(canvas.shape[1] - box_w - 4, cx - box_w // 2))
+            by0 = max(bar_h + 4, min(canvas.shape[0] - box_h - 4, cy - box_h // 2))
+
+            patch = canvas[by0:by0 + box_h, bx0:bx0 + box_w]
+            dark = np.full_like(patch, (16, 20, 26))
+            cv2.addWeighted(dark, 0.72, patch, 0.28, 0, patch)
+            cv2.rectangle(canvas, (bx0, by0), (bx0 + box_w, by0 + box_h), color, 1, cv2.LINE_AA)
+            cv2.putText(canvas, label1, (bx0 + 6, by0 + 17),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.50, color, 1, cv2.LINE_AA)
+            if show_top2:
+                label2 = f"2nd:{piece_ascii(top2_piece)} {top2_prob * 100:.1f}% m={margin:.2f}"
+                cv2.putText(canvas, label2, (bx0 + 6, by0 + 35),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.44, (220, 226, 234), 1, cv2.LINE_AA)
+    return canvas
+
+
+def _prune_old_sessions(root: Path, keep: int = MAX_SESSIONS) -> None:
+    if not root.is_dir():
+        return
+    entries = sorted(
+        (p for p in root.iterdir() if p.is_dir()),
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
+    )
+    for stale in entries[keep:]:
+        shutil.rmtree(stale, ignore_errors=True)
+
+
+def _serializable_inspection(inspection: dict) -> dict:
+    clean = {}
+    for key, value in inspection.items():
+        if key in ("probs", "position"):
+            continue
+        clean[key] = value
+    return clean
+
+
+class RaftDiagnosticsRecorder:
+    """Lightweight live session recorder with rolling frame ring buffer and auto anomaly snapshots."""
+
+    def __init__(self, base: Path | None = None, *, label: str = "session"):
+        self.root = (base or diagnostics_root()).resolve()
+        self.root.mkdir(parents=True, exist_ok=True)
+        _prune_old_sessions(self.root)
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")[:-3]
+        self.directory = self.root / f"{label}-{stamp}"
+        self.directory.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.Lock()
+        self._ring: deque[tuple[float, bytes]] = deque(maxlen=RING_BUFFER_SIZE)
+        self._last_ring_ts = 0.0
+        self._last_snapshot_by_reason: dict[str, float] = {}
+        self.snapshot_count = 0
+        self.event_count = 0
+        self.latencies_ms: list[float] = []
+        self.anomalies: list[dict] = []
+        self.started_at = time.monotonic()
+        self._events_path = self.directory / "events.jsonl"
+        self.manifest = {
+            "component": "puka_puka",
+            "created_at": datetime.now().isoformat(timespec="seconds"),
+            "model_file": MODEL_FILENAME,
+            "model_sha256": model_sha256(),
+        }
+        write_json(self.directory / "manifest.json", self.manifest, indent=2, newline=True)
+
+    def observe_frame(self, frame: np.ndarray, timestamp: float | None = None) -> None:
+        if not isinstance(frame, np.ndarray) or frame.ndim != 3:
+            return
+        now = time.monotonic() if timestamp is None else float(timestamp)
+        with self._lock:
+            if now - self._last_ring_ts < 0.22:
+                return
+            ok, encoded = encode_jpeg(frame, 82)
+            if ok:
+                self._ring.append((now, encoded.tobytes()))
+                self._last_ring_ts = now
+
+    def event(self, kind: str, **payload) -> None:
+        record = {
+            "t": round(time.monotonic() - self.started_at, 3),
+            "ts": datetime.now().isoformat(timespec="milliseconds"),
+            "kind": kind,
+            **payload,
+        }
+        if isinstance(payload.get("latency_ms"), (int, float)):
+            self.latencies_ms.append(float(payload["latency_ms"]))
+        line = json.dumps(
+            scrub_user_paths(record, root=self.directory, match_windows_users=True),
+            ensure_ascii=False,
+        )
+        with self._lock:
+            self.event_count += 1
+            with self._events_path.open("a", encoding="utf-8") as stream:
+                stream.write(line + "\n")
+
+    def maybe_capture_low_confidence(
+        self,
+        reason: str,
+        frame: np.ndarray,
+        report: dict,
+        *,
+        rows: int | None = None,
+        move_label: str = "",
+    ) -> Path | None:
+        summary = report.get("summary")
+        if not summary:
+            return None
+        low_conf = summary["min_prob"] < LOW_CONF_THRESHOLD
+        low_margin = summary["min_margin"] < LOW_MARGIN_THRESHOLD
+        bad_inv = report.get("full_inventory") is False
+        if not (low_conf or low_margin or bad_inv):
+            return None
+        tag = reason
+        if bad_inv:
+            tag += "_badinv"
+        elif low_conf:
+            tag += "_lowconf"
+        else:
+            tag += "_lowmargin"
+        return self.save_snapshot(tag, frame, rows=rows, extra=report, move_label=move_label, cooldown=2.5)
+
+    def save_snapshot(
+        self,
+        reason: str,
+        frame: np.ndarray | None,
+        *,
+        rows: int | None = None,
+        extra: dict | None = None,
+        move_label: str = "",
+        cooldown: float = 1.5,
+    ) -> Path | None:
+        now = time.monotonic()
+        with self._lock:
+            if self.snapshot_count >= MAX_SNAPSHOTS_PER_SESSION:
+                return None
+            last = self._last_snapshot_by_reason.get(reason, -1e9)
+            if now - last < cooldown:
+                return None
+            self._last_snapshot_by_reason[reason] = now
+            self.snapshot_count += 1
+            snap_index = self.snapshot_count
+            history = list(self._ring)
+
+        safe_reason = "".join(ch if ch.isalnum() or ch in ("_", "-") else "_" for ch in reason)[:48]
+        snap_dir = self.directory / f"snap-{snap_index:03d}-{safe_reason}"
+        snap_dir.mkdir(parents=True, exist_ok=True)
+
+        inspection = None
+        if isinstance(frame, np.ndarray) and frame.shape == (vision.HEIGHT, vision.WIDTH, 3):
+            ok, raw_jpg = encode_jpeg(frame, 92)
+            if ok:
+                write_bytes(snap_dir / "frame.jpg", raw_jpg.tobytes())
+            inspection = vision.inspect_frame(frame, rows=rows)
+            overlay = render_board_overlay(
+                frame,
+                inspection,
+                title=f"#{snap_index:03d} {reason}",
+                move_label=move_label,
+                candidates=(extra or {}).get("top_candidates"),
+            )
+            ok2, ov_jpg = encode_jpeg(overlay, 90)
+            if ok2:
+                write_bytes(snap_dir / "overlay.jpg", ov_jpg.tobytes())
+
+        for idx, (_ts, jpg_bytes) in enumerate(history[-3:], 1):
+            write_bytes(snap_dir / f"prev-{idx}.jpg", jpg_bytes)
+
+        details = {
+            "snapshot": snap_index,
+            "reason": reason,
+            "elapsed_s": round(now - self.started_at, 3),
+            "timestamp": datetime.now().isoformat(timespec="milliseconds"),
+            "move_label": move_label,
+            "inspection": _serializable_inspection(inspection) if inspection else None,
+            "extra": scrub_user_paths(extra or {}, root=self.directory, match_windows_users=True),
+        }
+        write_json(snap_dir / "details.json", details, indent=2, newline=True)
+        self.anomalies.append({
+            "snapshot": snap_index,
+            "folder": snap_dir.name,
+            "reason": reason,
+            "min_prob": (inspection or {}).get("summary", {}).get("min_prob") if inspection and inspection.get("summary") else None,
+            "error": (inspection or {}).get("error") if inspection else None,
+        })
+        self.event("snapshot_saved", snapshot=snap_index, folder=snap_dir.name, reason=reason)
+        return snap_dir
+
+    def finalize(self, *, status: str = "completed", error: str | None = None) -> Path:
+        summary = {
+            **self.manifest,
+            "status": status,
+            "error": error,
+            "duration_s": round(time.monotonic() - self.started_at, 2),
+            "events": self.event_count,
+            "snapshots": self.snapshot_count,
+            "latency_ms": {
+                "count": len(self.latencies_ms),
+                "median": round(float(np.median(self.latencies_ms)), 2) if self.latencies_ms else None,
+                "p95": round(float(np.percentile(self.latencies_ms, 95)), 2) if self.latencies_ms else None,
+                "max": round(float(np.max(self.latencies_ms)), 2) if self.latencies_ms else None,
+            },
+            "anomalies": self.anomalies,
+        }
+        write_json(self.directory / "summary.json", summary, indent=2, newline=True)
+        archive_path = self.directory / "diagnostics.zip"
+        with diagnostic_zip(archive_path) as bundle:
+            for item in sorted(self.directory.rglob("*")):
+                if item.is_file() and item != archive_path:
+                    bundle.write(item, item.relative_to(self.directory).as_posix())
+        verify_zip(archive_path)
+        return archive_path
+
+
+def capture_and_inspect_live(stop_requested=lambda: False, *, base: Path | None = None) -> dict:
+    """Capture one live frame from the game window (zero clicks!), run model + solver, and save overlay."""
+    from win_window import GameWindow
+
+    warmup_board_model()
+    warmup_native_search()
+    with closing(GameWindow(stop_requested)) as game:
+        frame = game.capture()
+
+    inspection = vision.inspect_frame(frame)
+    move_label = ""
+    move_info = None
+    pos = inspection.get("position")
+    if isinstance(pos, Position) and terminal(pos) is None and any(moves(pos)):
+        outcome, depth, choices, source = recommend(pos, (), seconds=1.5, online=False)
+        if choices:
+            move_label = choices[0].label()
+            move_info = {"move": move_label, "outcome": outcome, "depth": depth, "source": source}
+
+    root = (base or diagnostics_root()).resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    _prune_old_sessions(root)
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")[:-3]
+    out_dir = root / f"inspect-{stamp}"
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    ok, raw_jpg = encode_jpeg(frame, 95)
+    if ok:
+        write_bytes(out_dir / "frame.jpg", raw_jpg.tobytes())
+    overlay = render_board_overlay(frame, inspection, title="Live Inspect", move_label=move_label)
+    ok2, ov_jpg = encode_jpeg(overlay, 92)
+    if ok2:
+        write_bytes(out_dir / "overlay.jpg", ov_jpg.tobytes())
+
+    report = {
+        "timestamp": datetime.now().isoformat(timespec="seconds"),
+        "model_file": MODEL_FILENAME,
+        "model_sha256": model_sha256(),
+        "inspection": _serializable_inspection(inspection),
+        "recommendation": move_info,
+    }
+    write_json(out_dir / "details.json", report, indent=2, newline=True)
+    return {
+        "directory": out_dir,
+        "overlay": out_dir / "overlay.jpg",
+        "inspection": inspection,
+        "recommendation": move_info,
+    }

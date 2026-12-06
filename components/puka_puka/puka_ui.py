@@ -1,11 +1,14 @@
 """Embedded page for consecutive solo Puka Puka Fight matches."""
 
+from contextlib import closing
+import os
 from queue import Empty, SimpleQueue
 from threading import Event, Thread
-from contextlib import closing
 import tkinter as tk
 from tkinter import ttk
 
+from board_model import warmup_board_model
+from diagnostics import RaftDiagnosticsRecorder, capture_and_inspect_live, diagnostics_root, format_board_grid
 from holodori.global_hotkey import GlobalHotkey
 from holodori.modules import BY_ID
 from holodori.physical_keys import parse_stop_hotkey, shortcut_pressed
@@ -28,7 +31,9 @@ COPY = {
         '等待單人入口或關卡選單…', '等待棋盤…', '等待結算與領獎…',
         '落子 {moves}（{plies} 手）', '依照遊戲流程前進，兩種模式合計局數。', '關閉',
         '自動補充能量', '正在補充能量…', '無法註冊 {key}，請更換開始快捷鍵或點擊「開始」。',
-        '估算走法 {moves}', '已確認對手落子'),
+        '估算走法 {moves}', '已確認對手落子',
+        '記錄辨識診斷', '即時盤面健檢', '診斷資料夾',
+        '正在擷取遊戲畫面進行辨識健檢…', '診斷包已儲存：{path}'),
     'English': (
         'Open {game}, then click Start.',
         'Match limit', 'Completed: {done} / {target} rounds', 'Start', 'Stop', 'Ready', 'Switching to the game…',
@@ -36,7 +41,9 @@ COPY = {
         'Waiting for the solo lobby or stage menu…', 'Waiting for the board…', 'Waiting for results and rewards…',
         'Move {moves} ({plies} plies)', 'The match limit applies across both modes.', 'Close',
         'Automatically refill energy', 'Refilling energy…', 'Could not register {key}. Choose another shortcut or click Start.',
-        'Estimated best move {moves}', 'Confirmed the opponent’s move'),
+        'Estimated best move {moves}', 'Confirmed the opponent’s move',
+        'Record vision diagnostics', 'Inspect Board', 'Diagnostics Folder',
+        'Capturing one live frame for vision inspection…', 'Diagnostics saved: {path}'),
     '日本語': (
         '「{game}」を開いてから「開始」をクリックしてください。',
         '対局数の上限', '完了：{done} / {target} 回', '開始', '停止', '待機中', 'ゲームに切り替え中…',
@@ -44,7 +51,9 @@ COPY = {
         'ソロ画面またはステージ選択を待機中…', '盤面を待機中…', '結果と報酬を待機中…',
         '着手 {moves}（{plies}手）', '対局数の上限は両モードの合計です。', '閉じる',
         'エネルギーを自動回復', 'エネルギーを回復中…', '{key} を登録できません。別のキーか開始ボタンを使ってください。',
-        '探索で選んだ手 {moves}', '相手の着手を確認しました'),
+        '探索で選んだ手 {moves}', '相手の着手を確認しました',
+        '認識診断を記録', '盤面を診断', '診断フォルダ',
+        'ゲーム画面を1枚取得して認識を確認中…', '診断パックを保存：{path}'),
     '한국어': (
         '{game}에 입장한 뒤 ‘시작’을 클릭하세요.',
         '대국 수 제한', '완료: {done} / {target} 라운드', '시작', '중지', '준비', '게임으로 전환 중…',
@@ -52,7 +61,9 @@ COPY = {
         '솔로 화면 또는 스테이지 선택 대기 중…', '게임판 대기 중…', '결과 및 보상 대기 중…',
         '착수 {moves} ({plies}수)', '두 모드의 대국 수를 합산합니다.', '닫기',
         '에너지 자동 충전', '에너지 충전 중…', '{key} 등록 실패. 다른 단축키나 시작 버튼을 사용하세요.',
-        '탐색으로 고른 수 {moves}', '상대의 착수를 확인했습니다'),
+        '탐색으로 고른 수 {moves}', '상대의 착수를 확인했습니다',
+        '인식 진단 기록', '판면 점검', '진단 폴더',
+        '게임 화면을 1장 캡처해 인식을 점검하는 중…', '진단 파일 저장됨: {path}'),
     'Indonesian': (
         'Buka {game}, lalu klik Mulai.',
         'Batas pertandingan', 'Selesai: {done} / {target} ronde', 'Mulai', 'Berhenti', 'Siap', 'Beralih ke game…',
@@ -60,7 +71,9 @@ COPY = {
         'Menunggu lobi solo atau menu level…', 'Menunggu papan…', 'Menunggu hasil dan hadiah…',
         'Langkah {moves} ({plies} giliran)', 'Batas dihitung untuk kedua mode.', 'Tutup',
         'Isi ulang energi otomatis', 'Mengisi ulang energi…', 'Tidak dapat mendaftarkan {key}. Gunakan pintasan lain atau klik Mulai.',
-        'Perkiraan langkah terbaik {moves}', 'Langkah lawan terkonfirmasi'),
+        'Perkiraan langkah terbaik {moves}', 'Langkah lawan terkonfirmasi',
+        'Rekam diagnostik visi', 'Periksa Papan', 'Folder Diagnostik',
+        'Mengambil satu frame untuk pemeriksaan visi…', 'Diagnostik tersimpan: {path}'),
     '简体中文': (
         '先进入{game}，再点击「开始」',
         '局数上限', '已完成：{done} / {target} 局', '开始', '停止', '等待开始', '正在切换到游戏…',
@@ -68,12 +81,15 @@ COPY = {
         '等待单人入口或关卡菜单…', '等待棋盘…', '等待结算和领奖…',
         '落子 {moves}（{plies} 手）', '按游戏进度推进，两种模式合计局数。', '关闭',
         '自动补充能量', '正在补充能量…', '无法注册 {key}，请更换开始快捷键或点击「开始」。',
-        '估算走法 {moves}', '已确认对手落子'),
+        '估算走法 {moves}', '已确认对手落子',
+        '记录识别诊断', '即时盘面体检', '诊断文件夹',
+        '正在抓取游戏画面进行识别体检…', '诊断包已保存：{path}'),
 }
 TEXT_FIELDS = ('instructions', 'limit', 'progress', 'start', 'stop', 'ready', 'starting',
                'playing', 'stopping', 'stopped', 'finished', 'invalid',
                'waiting_entry', 'waiting_board', 'waiting_result', 'move', 'help', 'close',
-               'auto_refill', 'refilling', 'shortcut_unavailable', 'estimated_move', 'reply')
+               'auto_refill', 'refilling', 'shortcut_unavailable', 'estimated_move', 'reply',
+               'diagnostics', 'inspect_board', 'open_diagnostics', 'inspecting', 'diagnostics_saved')
 
 
 def match_limit(value):
@@ -136,6 +152,7 @@ class PukaPukaApp:
         self.root = root
         self.smoke = smoke
         self.worker = None
+        self.inspect_worker = None
         self.closing = False
         self.capturing = False
         self.help_dialog = None
@@ -153,6 +170,7 @@ class PukaPukaApp:
         self.stop_key = tk.StringVar(root, 'INSERT')
         self.rounds = tk.StringVar(root, '1')
         self.auto_refill = tk.BooleanVar(root, False)
+        self.diagnostics = tk.BooleanVar(root, False)
         scale = root.winfo_fpixels('1i') / 96
         self.px = lambda value: round(value*scale)
         root.geometry(f'{self.px(500)}x{self.px(780)}')
@@ -192,6 +210,17 @@ class PukaPukaApp:
         configure_card_checkbox(self.theme)
         self.refill_checkbox = ttk.Checkbutton(settings, style='Card.TCheckbutton', variable=self.auto_refill)
         self.refill_checkbox.grid(row=1, column=0, columnspan=3, sticky='w', pady=(self.px(6), 0))
+        self.diagnostics_checkbox = ttk.Checkbutton(settings, style='Card.TCheckbutton', variable=self.diagnostics)
+        self.diagnostics_checkbox.grid(row=2, column=0, columnspan=3, sticky='w', pady=(self.px(6), 0))
+
+        self.theme.button('CardAction', '#FFFFFF', '#F5F5F5', '#EBEBEB', '#242424', '#D1D1D1', backdrop='#FFFFFF')
+        diag_tools = ttk.Frame(settings, style='Surface.TFrame')
+        diag_tools.grid(row=3, column=0, columnspan=3, sticky='ew', pady=(self.px(10), 0))
+        diag_tools.columnconfigure((0, 1), weight=1, uniform='puka_diag')
+        self.inspect_button = ttk.Button(diag_tools, style='CardAction.TButton', command=self.inspect_board)
+        self.inspect_button.grid(row=0, column=0, sticky='ew', padx=(0, self.px(6)))
+        self.diag_folder_button = ttk.Button(diag_tools, style='CardAction.TButton', command=self.open_diagnostics)
+        self.diag_folder_button.grid(row=0, column=1, sticky='ew', padx=(self.px(6), 0))
 
         progress = ttk.Frame(self.main, style='Card.TFrame', padding=self.px(16))
         progress.grid(row=0, column=0, sticky='ew', pady=(0, self.px(12)))
@@ -244,6 +273,9 @@ class PukaPukaApp:
         self.instructions.configure(text=self.text['instructions'].format(game=GAME_NAMES[language]))
         self.limit_label.configure(text=self.text['limit'])
         self.refill_checkbox.configure(text=self.text['auto_refill'])
+        self.diagnostics_checkbox.configure(text=self.text['diagnostics'])
+        self.inspect_button.configure(text=self.text['inspect_board'])
+        self.diag_folder_button.configure(text=self.text['open_diagnostics'])
         self.start_button.configure(text=self.text['start'])
         self.stop_button.configure(text=self.text['stop'])
         self.refresh()
@@ -253,13 +285,18 @@ class PukaPukaApp:
         goal = self.target if self.target is not None else self.rounds.get() or '–'
         self.count_label.configure(text=self.text['progress'].format(done=self.completed, target=goal))
         active = self.worker is not None
-        self.entry.configure(state='disabled' if active else 'normal')
-        self.refill_checkbox.configure(state='disabled' if active else 'normal')
-        self.start_button.configure(state='disabled' if active or self.smoke else 'normal')
+        inspecting = self.inspect_worker is not None
+        busy = active or inspecting
+        self.entry.configure(state='disabled' if busy else 'normal')
+        self.refill_checkbox.configure(state='disabled' if busy else 'normal')
+        self.diagnostics_checkbox.configure(state='disabled' if busy else 'normal')
+        self.inspect_button.configure(state='disabled' if busy or self.smoke else 'normal')
+        self.diag_folder_button.configure(state='disabled' if self.smoke else 'normal')
+        self.start_button.configure(state='disabled' if busy or self.smoke else 'normal')
         self.stop_button.configure(state='normal' if active and not self.stop_event.is_set() else 'disabled')
 
     def log_event(self, event, *args):
-        if event == 'error':
+        if event in ('error', 'info'):
             message = args[0]
         elif event == 'move':
             template = 'estimated_move' if args[1] is None else 'move'
@@ -270,6 +307,8 @@ class PukaPukaApp:
             message = self.text['progress'].format(done=args[0], target=args[1])
         elif event == 'reply':
             message = f"{self.text['reply']}  {args[1]}".rstrip()
+        elif event == 'diagnostics_saved':
+            message = self.text['diagnostics_saved'].format(path=args[0])
         else:
             message = self.text[event]
 
@@ -282,7 +321,7 @@ class PukaPukaApp:
 
     def configure_start_shortcut(self):
         if self.start_listener is not None:
-            enabled = not (self.closing or self.capturing or self.help_dialog or self.worker)
+            enabled = not (self.closing or self.capturing or self.help_dialog or self.worker or self.inspect_worker)
             self.start_listener.configure(value=self.start_key.get(), enabled=enabled)
 
     def begin_capture(self):
@@ -297,8 +336,59 @@ class PukaPukaApp:
         self.capturing = False
         self.configure_start_shortcut()
 
+    def open_diagnostics(self):
+        if self.smoke:
+            return
+        folder = diagnostics_root()
+        folder.mkdir(parents=True, exist_ok=True)
+        try:
+            os.startfile(str(folder))
+        except OSError as error:
+            self.log_event('error', str(error))
+
+    def inspect_board(self):
+        if self.worker is not None or self.inspect_worker is not None or self.smoke or self.closing:
+            return
+        self.log_event('inspecting')
+        self.inspect_worker = Thread(target=self._run_inspect, name='puka-puka-inspect', daemon=True)
+        self.start_generation += 1
+        self.configure_start_shortcut()
+        self.inspect_worker.start()
+        self.refresh()
+
+    def _run_inspect(self):
+        try:
+            result = capture_and_inspect_live(self.stop_event.is_set)
+        except Exception as error:
+            self.messages.put(('info', f"[Inspect] {error or type(error).__name__}"))
+            return
+        insp = result['inspection']
+        summary = insp.get('summary') or {}
+        parts = [f"[Inspect] scene={insp.get('scene') or 'none'}"]
+        if insp.get('rows'):
+            parts.append(f"{insp['rows']}x4")
+        if insp.get('latency_ms') is not None:
+            parts.append(f"{insp['latency_ms']:.1f}ms")
+        if summary:
+            parts.append(f"minP={summary['min_prob']:.4f}({summary['worst_square']})")
+            parts.append(f"minM={summary['min_margin']:.4f}")
+        if insp.get('error'):
+            parts.append(f"err={insp['error']}")
+        elif insp.get('board') and insp.get('rows'):
+            parts.append(f"inv={'OK' if insp.get('full_inventory') else 'BAD'}")
+            self.messages.put(('info', ' | '.join(parts)))
+            self.messages.put(('info', format_board_grid(insp['board'], insp['rows'])))
+            rec = result.get('recommendation')
+            if rec:
+                self.messages.put(('info', f"[Inspect] {rec['move']} ({rec['source']}, depth={rec['depth']})"))
+            self.messages.put(('diagnostics_saved', str(result['overlay'])))
+            return
+        self.messages.put(('info', ' | '.join(parts)))
+        self.messages.put(('diagnostics_saved', str(result['overlay'])))
+
     def start(self):
-        if self.worker is not None or self.smoke or self.closing or self.capturing or self.help_dialog:
+        if (self.worker is not None or self.inspect_worker is not None
+                or self.smoke or self.closing or self.capturing or self.help_dialog):
             return
         try:
             target = match_limit(self.rounds.get().strip())
@@ -309,28 +399,50 @@ class PukaPukaApp:
         self.stop_event.clear()
         self.state = 'starting'
         self.log_event('starting')
-        self.worker = Thread(target=self.play, args=(target,),
-                             kwargs={'auto_refill': self.auto_refill.get()}, name='puka-puka-play')
+        self.worker = Thread(
+            target=self.play,
+            args=(target,),
+            kwargs={'auto_refill': self.auto_refill.get(), 'diagnostics': self.diagnostics.get()},
+            name='puka-puka-play',
+        )
         self.start_generation += 1
         self.configure_start_shortcut()
         self.worker.start()
         self.refresh()
 
-    def play(self, target, *, auto_refill):
+    def play(self, target, *, auto_refill=False, diagnostics=False):
         def notify(kind, *args):
             self.messages.put((kind, *args))
 
+        recorder = RaftDiagnosticsRecorder() if diagnostics else None
+        status = 'completed'
+        error_text = None
         try:
             warmup_native_search()
+            warmup_board_model()
             with closing(GameWindow(self.stop_event.is_set)) as game:
                 notify('playing')
-                run(game, target, notify, auto_refill=auto_refill)
+                if recorder is not None:
+                    run(game, target, notify, auto_refill=auto_refill, recorder=recorder)
+                else:
+                    run(game, target, notify, auto_refill=auto_refill)
         except InterruptedError:
+            status = 'stopped'
             notify('stopped')
         except Exception as error:
-            notify('error', str(error) or type(error).__name__)
+            status = 'error'
+            error_text = str(error) or type(error).__name__
+            notify('error', error_text)
         else:
             notify('finished')
+        finally:
+            if recorder is not None:
+                try:
+                    archive = recorder.finalize(status=status, error=error_text)
+                except Exception:
+                    pass
+                else:
+                    notify('diagnostics_saved', str(archive))
 
     def stop(self):
         if self.worker is not None and not self.stop_event.is_set():
@@ -367,7 +479,13 @@ class PukaPukaApp:
             self.worker = None
             self.configure_start_shortcut()
             self.refresh()
-        if self.closing and self.worker is None:
+        inspect_worker = getattr(self, 'inspect_worker', None)
+        if inspect_worker is not None and not inspect_worker.is_alive():
+            self.inspect_worker = None
+            inspect_worker = None
+            self.configure_start_shortcut()
+            self.refresh()
+        if self.closing and self.worker is None and inspect_worker is None:
             self.root.destroy()
             return
         if not self.smoke and self.stop_shortcut:
@@ -410,7 +528,8 @@ class PukaPukaApp:
         self.stop()
 
     def is_busy(self):
-        return bool(self.worker and self.worker.is_alive())
+        return bool((self.worker and self.worker.is_alive())
+                    or (self.inspect_worker and self.inspect_worker.is_alive()))
 
     def can_edit_language(self):
         return True

@@ -452,6 +452,13 @@ class PukaTrackingTests(unittest.TestCase):
                     self.assertEqual(capture(), 'opponent reply')
                 game.selection = True
 
+        def observe_probs(frame, *, rows=None, require_ready=False):
+            board = positions[frame].board
+            probs = np.full((len(board), 11), 1e-4, dtype=np.float32)
+            for idx, piece in enumerate(board):
+                probs[idx, piece + 5] = 0.999
+            return probs, len(board) // 4, 1.0
+
         game.capture = capture
         game.click = click
         with (patch.object(pilot, 'time', clock),
@@ -459,8 +466,7 @@ class PukaTrackingTests(unittest.TestCase):
               patch.object(pilot, 'classify_screen', side_effect=scene),
               patch.object(pilot, 'read_position', side_effect=lambda frame, **_: positions[frame]),
               patch.object(pilot, 'hand_inventory', side_effect=hands),
-              patch.object(vision, 'observe_board',
-                           side_effect=lambda frame, **_: [(piece,) for piece in positions[frame].board]),
+              patch.object(vision, 'observe_board_probabilities', side_effect=observe_probs),
               patch.object(pilot, 'selection_ready', side_effect=lambda frame, *_: frame == 'selected'),
               patch.object(pilot, 'observe_position', side_effect=observe),
               patch.object(pilot, 'choose', side_effect=[submitted, next_move]) as choose):
@@ -495,13 +501,17 @@ class PukaTrackingTests(unittest.TestCase):
             return vision.PositionSample(timestamp, tuple(piece or None for piece in reply.board),
                                          tuple(piece == 0 for piece in reply.board), reply.blue, reply.orange)
 
+        reply_probs = np.full((len(reply.board), 11), 1e-4, dtype=np.float32)
+        for idx, piece in enumerate(reply.board):
+            reply_probs[idx, piece + 5] = 0.999
+
         game.capture = capture
         notify = Mock()
         with (patch.object(pilot, 'time', clock),
               patch.object(pilot, 'classify_screen', side_effect=lambda scene: scene),
               patch.object(pilot, 'is_ready', side_effect=lambda scene: scene == 'board'),
               patch.object(pilot, 'hand_inventory', return_value=(reply.blue, reply.orange)),
-              patch.object(vision, 'observe_board', return_value=[(piece,) for piece in reply.board]),
+              patch.object(vision, 'observe_board_probabilities', return_value=(reply_probs, reply.rows, 1.0)),
               patch.object(pilot, 'observe_position', side_effect=observe),
               patch.object(pilot, 'select_move'),
               patch.object(pilot, 'choose', side_effect=[submitted, next_move]) as choose):
