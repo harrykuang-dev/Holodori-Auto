@@ -5,7 +5,14 @@ import json
 import os
 from pathlib import Path
 
-from holodori.physical_keys import NAMED_KEYS, captured_hotkey, parse_stop_hotkey
+from holodori.physical_keys import (
+    NAMED_KEYS,
+    StartHotkey,
+    captured_hotkey,
+    hotkeys_conflict,
+    parse_stop_hotkey,
+    stop_hotkey_pressed,
+)
 
 DEFAULT_SHORTCUTS = {'start_key': 'F8', 'stop_key': 'F9'}
 
@@ -36,43 +43,6 @@ def load_shortcuts():
 def save_shortcuts(values):
     normalized = validated_shortcuts(values)
     write_json(shortcuts_path(), normalized, indent=2, newline=True)
-
-
-def stop_hotkey_pressed(value, get_state):
-    modifiers,vk = parse_stop_hotkey(value)
-    return bool(get_state(vk)&0x8000) and all(get_state(m)&0x8000 for m in modifiers)
-
-
-def hotkeys_conflict(first, second):
-    a, av = parse_stop_hotkey(first)
-    b, bv = parse_stop_hotkey(second)
-    return av == bv and (set(a) <= set(b) or set(b) <= set(a))
-
-
-class StartHotkey:
-    """Consume held keys even when disabled; only a fresh press can start."""
-    def __init__(self):
-        self.binding = None
-        self.armed = False
-
-    def disarm(self):
-        self.armed = False
-
-    def poll(self, value, get_state, enabled=True):
-        mods, key = parse_stop_hotkey(value)
-        binding = (frozenset(mods), key)
-        if binding != self.binding:
-            self.binding = binding
-            self.armed = False
-        if not get_state(key) & 0x8000:
-            self.armed = True
-            return False
-        exact = all(bool(get_state(m) & 0x8000) == (m in mods)
-                    for m in (0x11, 0x12, 0x10))
-        exact = exact and not any(get_state(m) & 0x8000 for m in (0x5B, 0x5C))
-        fire = self.armed and enabled and exact
-        self.armed = False
-        return fire
 
 
 class FishingCounter:

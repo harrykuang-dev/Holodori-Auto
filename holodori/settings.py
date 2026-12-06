@@ -11,7 +11,7 @@ import json
 import os
 from pathlib import Path
 
-from .physical_keys import NAMED_KEYS, captured_hotkey, parse_stop_hotkey as _parse_stop_hotkey
+from .physical_keys import NAMED_KEYS, captured_hotkey, hotkeys_conflict, parse_stop_hotkey
 
 
 LANGUAGES = ('繁體中文', 'English', '日本語', '한국어', 'Indonesian', '简体中文')
@@ -24,21 +24,6 @@ def _data_root() -> Path:
 
 def settings_path() -> Path:
     return _data_root() / 'HolodoriAuto' / 'settings.json'
-
-
-def parse_stop_hotkey(value: str):
-    if not isinstance(value, str):
-        raise ValueError('A shortcut must be a string')
-    return _parse_stop_hotkey(value)
-
-
-def hotkeys_conflict(first: str, second: str) -> bool:
-    first_modifiers, first_key = parse_stop_hotkey(first)
-    second_modifiers, second_key = parse_stop_hotkey(second)
-    first_set, second_set = set(first_modifiers), set(second_modifiers)
-    # Original worker stop polling accepts extra held modifiers. A bare key
-    # and a modified version of that key therefore overlap during gameplay.
-    return first_key == second_key and (first_set <= second_set or second_set <= first_set)
 
 
 def canonical_hotkey(value: str) -> str:

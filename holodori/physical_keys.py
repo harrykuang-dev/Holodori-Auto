@@ -15,6 +15,8 @@ NAMED_KEYS = {'ESC':0x1B,'ESCAPE':0x1B,'PAUSE':0x13,'SPACE':0x20,'TAB':0x09,
 
 
 def parse_stop_hotkey(value):
+    if not isinstance(value, str):
+        raise ValueError('A shortcut must be a string')
     parts = value.upper().replace(' ', '').split('+')
     if not parts or any(not p for p in parts):
         raise ValueError('Invalid stop shortcut')
@@ -62,3 +64,47 @@ def captured_hotkey(keysym,state=0,keycode=0):
     try: parse_stop_hotkey(value)
     except ValueError: return None
     return value
+
+
+def hotkeys_conflict(first, second):
+    first_modifiers, first_key = parse_stop_hotkey(first)
+    second_modifiers, second_key = parse_stop_hotkey(second)
+    first_set, second_set = set(first_modifiers), set(second_modifiers)
+    # Worker stop polling accepts extra held modifiers, so a bare key overlaps
+    # with any modified combination of the same key during gameplay.
+    return first_key == second_key and (first_set <= second_set or second_set <= first_set)
+
+
+def shortcut_pressed(shortcut, get_state):
+    modifiers, vk = shortcut
+    return bool(get_state(vk) & 0x8000) and all(get_state(m) & 0x8000 for m in modifiers)
+
+
+def stop_hotkey_pressed(value, get_state):
+    return shortcut_pressed(parse_stop_hotkey(value), get_state)
+
+
+class StartHotkey:
+    """Consume held keys even when disabled; only a fresh press can start."""
+    def __init__(self):
+        self.binding = None
+        self.armed = False
+
+    def disarm(self):
+        self.armed = False
+
+    def poll(self, value, get_state, enabled=True):
+        mods, key = parse_stop_hotkey(value)
+        binding = (frozenset(mods), key)
+        if binding != self.binding:
+            self.binding = binding
+            self.armed = False
+        if not get_state(key) & 0x8000:
+            self.armed = True
+            return False
+        exact = all(bool(get_state(m) & 0x8000) == (m in mods)
+                    for m in (0x11, 0x12, 0x10))
+        exact = exact and not any(get_state(m) & 0x8000 for m in (0x5B, 0x5C))
+        fire = self.armed and enabled and exact
+        self.armed = False
+        return fire

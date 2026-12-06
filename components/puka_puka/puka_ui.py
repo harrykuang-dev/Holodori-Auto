@@ -8,7 +8,7 @@ from tkinter import ttk
 
 from holodori.global_hotkey import GlobalHotkey
 from holodori.modules import BY_ID
-from holodori.settings import parse_stop_hotkey
+from holodori.physical_keys import parse_stop_hotkey, shortcut_pressed
 from holodori.tk_theme import FluentTheme
 from pilot import run
 from solver import warmup_native_search
@@ -83,8 +83,7 @@ def match_limit(value):
 
 
 def shortcut_down(shortcut):
-    modifiers, keycode = shortcut
-    return bool(key(keycode) & 0x8000) and all(key(modifier) & 0x8000 for modifier in modifiers)
+    return shortcut_pressed(shortcut, key)
 
 
 def configure_card_checkbox(theme):
