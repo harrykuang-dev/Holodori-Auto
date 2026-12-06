@@ -408,3 +408,39 @@ class PukaPukaApp:
             self.start_listener.close()
         self.close_help()
         self.stop()
+
+    def is_busy(self):
+        return bool(self.worker and self.worker.is_alive())
+
+    def can_edit_language(self):
+        return True
+
+    def can_edit_shortcuts(self, *, shared_capture=False):
+        return not (self.is_busy() or self.closing or self.help_dialog is not None
+                    or (not shared_capture and self.capturing))
+
+    def suspend_shortcuts(self, target='start'):
+        self.begin_capture()
+
+    def resume_shortcuts(self):
+        self.end_capture()
+
+    def apply_embedded_language(self, language):
+        self.language.set(language)
+        self.translate()
+
+    def apply_embedded_settings(self, language, start_key, stop_key):
+        self.suspend_shortcuts()
+        self.start_key.set(start_key)
+        self.stop_key.set(stop_key)
+        self.apply_embedded_language(language)
+        self.resume_shortcuts()
+
+    def embedded_state(self):
+        return {'_completed': self.completed}
+
+    def restore_embedded_state(self, saved):
+        self.completed = saved.get('_completed', 0)
+        self.translate()
+
+    open_help = show_help

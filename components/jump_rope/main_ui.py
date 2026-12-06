@@ -41,6 +41,8 @@ class JumpRopeApp:
         self.session = self.worker = None
         self.messages = queue.Queue()
         self._closing = self._capturing = self.has_error = False
+        self.help_dialog = None
+        self._restored_summary = None
         self._capture_target = 'stop'
         self._hotkey_generation = 0
         self.dpi = window_dpi(root)
@@ -343,6 +345,11 @@ class JumpRopeApp:
         self.schedule_resize()
 
     def refresh_counts(self):
+        if not self.session and self._restored_summary:
+            summary = self._restored_summary
+            self.counter.configure(text=self.tr('counter',done=summary['done'],target=summary['target']))
+            self.inputs_label.configure(text=self.tr('inputs',count=summary['inputs']))
+            return
         done = self.session.completed_rounds if self.session else 0
         target = self.session.config.rounds if self.session else self.target.get()
         inputs = self.session.inputs if self.session else 0
@@ -550,12 +557,19 @@ class JumpRopeApp:
         project.pack(fill='x',pady=(0,self.px(12)))
         paragraph(project,self.tr('help_project'),(0,self.px(8)),bold=True)
         link(project,PROJECT_URL,lambda:webbrowser.open(PROJECT_URL))
-        close = ttk.Button(panel,text=self.tr('close'),style='Dialog.TButton',command=dialog.destroy)
+        close = ttk.Button(panel,text=self.tr('close'),style='Dialog.TButton',command=self.close_help)
         close.pack(anchor='e')
-        dialog.bind('<Escape>',lambda _:dialog.destroy())
+        dialog.protocol('WM_DELETE_WINDOW',self.close_help)
+        dialog.bind('<Escape>',lambda _:self.close_help())
         self.center_dialog(dialog)
         dialog.grab_set()
         close.focus_set()
+
+    def close_help(self):
+        if self.help_dialog is not None:
+            if self.help_dialog.winfo_exists():
+                self.help_dialog.destroy()
+            self.help_dialog = None
 
     def center_dialog(self,dialog):
         center_dialog(self.root,dialog)
@@ -581,6 +595,57 @@ class JumpRopeApp:
             self.logger.removeHandler(self.log_handler)
             self.log_handler.close()
             self.root.destroy()
+
+    def is_busy(self):
+        return bool(self.worker and self.worker.is_alive())
+
+    def can_edit_language(self):
+        return not self.language_choice.instate(['disabled'])
+
+    def can_edit_shortcuts(self, *, shared_capture=False):
+        if self.is_busy() or self._closing:
+            return False
+        if self.help_dialog is not None and self.help_dialog.winfo_exists():
+            return False
+        if not shared_capture and self._capturing:
+            return False
+        return not any(entry.instate(['disabled']) for entry in (self.start_shortcut_entry, self.shortcut_entry))
+
+    def suspend_shortcuts(self, target='start'):
+        if not self._capturing:
+            self._hotkey_generation += 1
+        self._capturing = True
+        self.hotkey.configure(enabled=False)
+
+    def resume_shortcuts(self):
+        self.end_capture()
+
+    def apply_embedded_language(self, language):
+        self.language.set(language)
+        self.apply_language()
+
+    def apply_embedded_settings(self, language, start_key, stop_key):
+        self.suspend_shortcuts()
+        self.start_key.set(start_key)
+        self.stop_key.set(stop_key)
+        self.start_shortcut_display.set(start_key)
+        self.shortcut_display.set(stop_key)
+        self.apply_embedded_language(language)
+        self.resume_shortcuts()
+
+    def embedded_state(self):
+        summary = (dict(done=self.session.completed_rounds,
+                        target=self.session.config.rounds,
+                        inputs=self.session.inputs)
+                   if self.session else self._restored_summary)
+        return {'_summary': summary}
+
+    def restore_embedded_state(self, saved):
+        self._restored_summary = saved.get('_summary')
+        self.apply_language()
+        self.set_controls(False)
+
+    open_help = show_help
 
 
 def main():

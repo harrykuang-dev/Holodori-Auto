@@ -453,6 +453,53 @@ class CookingApp:
             self.closing=True; self.stop()
         else: self.destroy()
 
+    def is_busy(self):
+        return self.child is not None and self.run_state not in ('ready', 'idle', 'error', 'completed')
+
+    def can_edit_language(self):
+        return not self.language_choice.instate(['disabled'])
+
+    def can_edit_shortcuts(self, *, shared_capture=False):
+        if self.is_busy() or self.child is not None or self.closing or self.help_dialog is not None:
+            return False
+        if not shared_capture and self.capturing is not None:
+            return False
+        return not any(entry.instate(['disabled']) for entry in self.shortcut_entries)
+
+    def suspend_shortcuts(self, target='start'):
+        self.capturing = self.start_key if target == 'start' else self.stop_key
+        self.configure_hotkeys()
+        self.start_listener.configure(enabled=False)
+        self.stop_listener.configure(enabled=False)
+
+    def resume_shortcuts(self):
+        self.end_capture()
+
+    def apply_embedded_language(self, language):
+        self.language.set(language)
+        self.translate()
+
+    def apply_embedded_settings(self, language, start_key, stop_key):
+        self.suspend_shortcuts()
+        self.start_key.set(start_key)
+        self.stop_key.set(stop_key)
+        self.start_display.set(start_key)
+        self.stop_display.set(stop_key)
+        self.apply_embedded_language(language)
+        self.save_settings()
+        self.configure_hotkeys()
+        self.resume_shortcuts()
+
+    def embedded_state(self):
+        return {'_completed': self.completed}
+
+    def restore_embedded_state(self, saved):
+        self.completed = saved.get('_completed', 0)
+        self.translate()
+        self.set_controls()
+
+    open_help = show_developer_help
+
 
 def publish_state(path,state,**details):
     if path is None:return

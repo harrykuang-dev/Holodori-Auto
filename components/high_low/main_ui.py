@@ -640,6 +640,58 @@ class HololiveBotUI:
         if self.worker and self.worker.is_alive(): self.root.after(50,self.finish_close)
         else: self.root.destroy()
 
+    def is_busy(self):
+        return bool(self.worker and self.worker.is_alive())
+
+    def can_edit_language(self):
+        return not self.language_choice.instate(['disabled'])
+
+    def can_edit_shortcuts(self, *, shared_capture=False):
+        if self.is_busy() or self.closing or self.reset_confirming or self.help_dialog is not None:
+            return False
+        if not shared_capture and self.capture_target:
+            return False
+        return all(str(widget.cget('state')) != 'disabled' for widget in (self.start_entry, self.stop_entry))
+
+    def suspend_shortcuts(self, target='start'):
+        if self.capture_target != target:
+            self.capture_target = target
+            self.configure_hotkeys()
+        self.start_hotkey.configure(enabled=False)
+        self.stop_hotkey.configure(enabled=False)
+
+    def resume_shortcuts(self):
+        self.end_capture()
+
+    def apply_embedded_language(self, language):
+        self.language.set(language)
+        self.change_language()
+
+    def apply_embedded_settings(self, language, start_key, stop_key):
+        self.suspend_shortcuts()
+        self.start_key, self.stop_key = start_key, stop_key
+        self.start_display.set(start_key)
+        self.stop_display.set(stop_key)
+        self.apply_embedded_language(language)
+        self.configure_hotkeys()
+        self.save_settings()
+        self.resume_shortcuts()
+
+    def embedded_state(self):
+        return {'_keys': dict(start=self.start_key, stop=self.stop_key)}
+
+    def restore_embedded_state(self, saved):
+        keys = saved.get('_keys', {})
+        self.start_key = keys.get('start', self.start_key)
+        self.stop_key = keys.get('stop', self.stop_key)
+        self.start_display.set(self.start_key)
+        self.stop_display.set(self.stop_key)
+        self.start_hotkey.configure(value=self.start_key)
+        self.stop_hotkey.configure(value=self.stop_key)
+        self.apply_language()
+
+    open_help = show_strategy_help
+
 def main():
     root=tk.Tk()
     root.withdraw()

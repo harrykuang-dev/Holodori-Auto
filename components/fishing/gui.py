@@ -52,6 +52,7 @@ class FishingApp:
         self._closing = self.has_error = False
         self.counter = FishingCounter()
         self.game_language = tk.StringVar(value='繁體中文')
+        self.language = self.game_language
         self.target = tk.StringVar(value='0')
         self.target_mode = tk.StringVar(value='unlimited')
         self.target_amount = tk.StringVar(value='1')
@@ -528,13 +529,20 @@ class FishingApp:
         link.bind('<Button-1>',self.open_project)
         link.bind('<Return>',self.open_project)
         link.bind('<space>',self.open_project)
-        close = ttk.Button(panel,text=tr(lang,'close_help'),command=dialog.destroy,style='Primary.TButton')
+        close = ttk.Button(panel,text=tr(lang,'close_help'),command=self.close_developer_help,style='Primary.TButton')
         close.pack(anchor='e')
-        dialog.bind('<Escape>',lambda _event:dialog.destroy())
+        dialog.protocol('WM_DELETE_WINDOW',self.close_developer_help)
+        dialog.bind('<Escape>',lambda _event:self.close_developer_help())
         self._center_dialog(dialog)
         dialog.grab_set()
         close.focus_set()
         return dialog
+
+    def close_developer_help(self):
+        if self._developer_help_dialog is not None:
+            if self._developer_help_dialog.winfo_exists():
+                self._developer_help_dialog.destroy()
+            self._developer_help_dialog = None
 
     @staticmethod
     def open_project(_event=None):
@@ -723,6 +731,56 @@ class FishingApp:
     def _finish_close(self):
         if self.worker and self.worker.is_alive(): self.root.after(100,self._finish_close)
         else: self.root.destroy()
+
+    def is_busy(self):
+        return bool(self.worker and self.worker.is_alive())
+
+    def can_edit_language(self):
+        return not self.language_choice.instate(['disabled'])
+
+    def can_edit_shortcuts(self, *, shared_capture=False):
+        if self.is_busy() or self._closing:
+            return False
+        if self._developer_help_dialog is not None and self._developer_help_dialog.winfo_exists():
+            return False
+        if not shared_capture and self._shortcut_capturing:
+            return False
+        return not any(entry.instate(['disabled']) for entry in (self.start_shortcut_entry, self.shortcut_entry))
+
+    def suspend_shortcuts(self, target='start'):
+        self._shortcut_capturing = True
+        self._hotkey_enabled = False
+        self._hotkey.configure(enabled=False)
+
+    def resume_shortcuts(self):
+        self._end_shortcut_capture()
+        self._snapshot_settings()
+        self._poll_start_hotkey()
+
+    def apply_embedded_language(self, language):
+        self.game_language.set(language)
+        self._apply_language()
+
+    def apply_embedded_settings(self, language, start_key, stop_key):
+        self.suspend_shortcuts()
+        self.start_key.set(start_key)
+        self.stop_key.set(stop_key)
+        self.start_shortcut_display.set(start_key)
+        self.shortcut_display.set(stop_key)
+        self.apply_embedded_language(language)
+        self._snapshot_settings()
+        self.resume_shortcuts()
+
+    def embedded_state(self):
+        return {'_counter': dict(total=self.counter.total, run_catches=self.counter.run_catches)}
+
+    def restore_embedded_state(self, saved):
+        for name, value in saved.get('_counter', {}).items():
+            setattr(self.counter, name, value)
+        self._apply_language()
+        self._snapshot_settings()
+
+    open_help = show_developer_help
 
 
 def main():

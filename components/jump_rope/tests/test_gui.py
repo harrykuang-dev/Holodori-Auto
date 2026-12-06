@@ -265,7 +265,10 @@ def test_help_is_centered_on_parent_and_reused(root):
                    -(root.winfo_rooty()+root.winfo_height()/2)) < app.px(24)
         app.show_help()
         assert app.help_dialog is dialog
-        dialog.destroy()
+        assert not app.can_edit_shortcuts()
+        app.close_help()
+        assert app.help_dialog is None
+        assert app.can_edit_shortcuts()
     finally:
         dispose(root,app)
 
