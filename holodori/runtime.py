@@ -326,12 +326,12 @@ def check_high_low():
     activate_source('high_low')
     try:
         import cv2
-        import numpy as np
+        from holodori.storage import read_image
         from auto_bot import ocr
         from poker_core import verify_engine
         from reward_vision import read_result_number
 
-        frame = cv2.imdecode(np.fromfile(fixture, dtype=np.uint8), cv2.IMREAD_COLOR)
+        frame = read_image(fixture, cv2.IMREAD_COLOR)
         if frame is None:
             raise ValueError('Cannot read the settlement reference frame')
         if frame.shape[:2] != (1080, 1920):

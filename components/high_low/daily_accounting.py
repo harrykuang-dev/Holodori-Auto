@@ -1,6 +1,7 @@
 """Display-only accounting; gross rewards remain the strategy's input."""
 import json
 from datetime import datetime, timedelta
+from holodori.storage import write_json
 
 ENTRY_COST = 50
 DAY_START_HOUR = 4
@@ -37,9 +38,7 @@ def read_record(path, today=None, now=None):
 
 
 def write_record(path, data):
-    temporary = path.with_suffix('.tmp')
-    temporary.write_text(json.dumps(data, ensure_ascii=False), encoding='utf-8')
-    temporary.replace(path)
+    write_json(path, data)
 
 
 def load_wins(path, today=None):

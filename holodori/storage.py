@@ -29,3 +29,17 @@ def write_json(path, data, *, indent=None, newline=False):
     if newline:
         text += '\n'
     write_bytes(path, text.replace('\n', os.linesep).encode('utf-8'))
+
+
+def read_image(path, flags=None):
+    """Decode an image file without passing Windows Unicode paths to OpenCV."""
+    import cv2
+    import numpy as np
+
+    if flags is None:
+        flags = cv2.IMREAD_COLOR
+    try:
+        data = Path(path).read_bytes()
+    except OSError:
+        return None
+    return cv2.imdecode(np.frombuffer(data, dtype=np.uint8), flags) if data else None

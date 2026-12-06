@@ -3,6 +3,7 @@ import numpy as np
 import cv2
 import ctypes
 from holodori.capture import CaptureUnavailable, ClientCapture
+from holodori.storage import read_image
 from holodori.windows import (
     bind_mouse_api,
     client_geometry,
@@ -359,7 +360,7 @@ def is_success_prompt(screen_bgr):
         kind = os.path.basename(path).split('_', 1)[0]
         if kind not in scores:
             continue
-        template = cv2.imdecode(np.frombuffer(Path(path).read_bytes(), dtype=np.uint8), cv2.IMREAD_GRAYSCALE)
+        template = read_image(path, cv2.IMREAD_GRAYSCALE)
         if template is not None and template.shape[0] <= gray.shape[0] and template.shape[1] <= gray.shape[1]:
             score = cv2.minMaxLoc(cv2.matchTemplate(gray, template, cv2.TM_CCOEFF_NORMED))[1]
             scores[kind] = max(scores[kind], score)

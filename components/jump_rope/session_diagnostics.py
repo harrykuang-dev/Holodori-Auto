@@ -5,7 +5,7 @@ Each flushed append leaves a complete JSON document. No system query runs in
 the capture loop. Retention limits are explicit in the final record.
 """
 
-from holodori.diagnostic_io import diagnostic_zip, verify_zip
+from holodori.diagnostic_io import diagnostic_zip, scrub_user_paths, verify_zip
 from collections import Counter
 from datetime import datetime
 import hashlib
@@ -30,11 +30,7 @@ def safe_value(value):
     if isinstance(value, float) and not math.isfinite(value):
         return None
     if isinstance(value, (str, Path)):
-        text = str(value)
-        profile = os.environ.get('USERPROFILE')
-        if profile:
-            text = text.replace(profile, '%USERPROFILE%').replace(profile.replace('\\', '/'), '%USERPROFILE%')
-        return text
+        return scrub_user_paths(value, user_placeholder='%USERPROFILE%')
     if value is None or isinstance(value, (bool, int, float)):
         return value
     if hasattr(value, 'item'):

@@ -4,12 +4,13 @@ from pathlib import Path
 
 import cv2
 import numpy as np
+from holodori.storage import read_image
 
 
 @lru_cache(maxsize=1)
 def tap_templates():
     path = Path(__file__).resolve().parent/'assets'/'vision'/'tap_letters.png'
-    template = cv2.imdecode(np.fromfile(path,np.uint8),cv2.IMREAD_GRAYSCALE) if path.is_file() else None
+    template = read_image(path, cv2.IMREAD_GRAYSCALE) if path.is_file() else None
     if template is None:
         return ()
     # analyze() normalizes to 900px; smaller inputs keep the same proportions.

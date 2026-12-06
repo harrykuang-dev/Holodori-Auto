@@ -1,6 +1,7 @@
 """Complete on-disk event logs with bounded, opt-in game screenshots."""
 
-from holodori.diagnostic_io import diagnostic_zip, encode_jpeg
+from holodori.diagnostic_io import diagnostic_zip, encode_jpeg, scrub_user_paths
+from holodori.storage import write_bytes
 from collections import Counter, OrderedDict
 import io
 import hashlib
@@ -88,13 +89,13 @@ class Store:
         except ValueError:return Path(path).name
 
     def scrub(self, value):
-        if isinstance(value, dict):return {str(k):self.scrub(v) for k,v in value.items()}
-        if isinstance(value, (list,tuple)):return [self.scrub(v) for v in value]
-        if not isinstance(value,str):return value
-        for original in (str(self.root), self.root.as_posix()):value=value.replace(original,'session')
-        # Tracebacks and model paths may contain the Windows account name.
-        value=re.sub(r'(?i)[a-z]:[\\/]Users[\\/][^\\/\s"\']+', '<user>', value)
-        return value
+        return scrub_user_paths(
+            value,
+            root=self.root,
+            root_label='session',
+            user_placeholder='<user>',
+            match_windows_users=True,
+        )
 
     def log(self, path, text):
         for line in text.splitlines():
@@ -190,8 +191,8 @@ class Store:
         ok,data=encode_jpeg(frame, 92)
         if not ok:raise RuntimeError('Final result screenshot encoding failed')
         name=self.relative(path);saved='round-screenshots/'+name+'.jpg'
-        file=self.root/saved;file.parent.mkdir(parents=True,exist_ok=True)
-        temporary=file.with_suffix('.pending');temporary.write_bytes(data.tobytes());temporary.replace(file)
+        file=self.root/saved
+        write_bytes(file, data.tobytes())
         with self.lock:
             old=self.final_images.get(name)
             if old:self.image_size-=old['bytes']

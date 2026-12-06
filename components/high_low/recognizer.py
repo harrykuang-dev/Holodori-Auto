@@ -6,21 +6,23 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from holodori.storage import read_image
 from poker_core import JOKER_ID, card_id
 
 
 def read_template_image(path: str | Path, flags: int) -> np.ndarray:
     """Read a template from a Windows path that may contain Chinese characters."""
+    image = read_image(path, flags)
+    if image is not None:
+        return image
+    file_path = Path(path)
     try:
-        encoded = np.fromfile(str(path), dtype=np.uint8)
+        size = file_path.stat().st_size if file_path.exists() else 0
     except OSError as exc:
         raise RuntimeError(f"无法读取模板文件：{path}（{exc}）") from exc
-    if encoded.size == 0:
+    if size == 0:
         raise RuntimeError(f"模板文件为空或不存在：{path}")
-    image = cv2.imdecode(encoded, flags)
-    if image is None:
-        raise RuntimeError(f"无法解码模板：{path}")
-    return image
+    raise RuntimeError(f"无法解码模板：{path}")
 
 
 @dataclass(frozen=True)
