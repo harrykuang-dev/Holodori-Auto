@@ -8,7 +8,7 @@ import threading
 import webbrowser
 from pathlib import Path
 import tkinter as tk
-from tkinter import font, messagebox, ttk
+from tkinter import messagebox, ttk
 from PIL import Image, ImageTk
 from holodori.tk_theme import center_dialog
 from holodori.windows import default_window_geometry, enable_dpi_awareness, window_dpi, window_work_area
@@ -49,9 +49,6 @@ class JumpRopeApp:
         self.dpi = window_dpi(root)
         self.scale = self.dpi/96
         root.tk.call('tk', 'scaling', self.dpi/72)
-        for name in ('TkDefaultFont', 'TkTextFont', 'TkMenuFont', 'TkHeadingFont'):
-            font.nametofont(name).configure(family='Segoe UI', size=10)
-        font.nametofont('TkFixedFont').configure(family='Consolas', size=10)
         root.configure(bg=self.BG)
         (width, height), (min_w, min_h), _ = default_window_geometry(root, self.dpi)
         root.geometry(f'{width}x{height}')
@@ -226,8 +223,8 @@ class JumpRopeApp:
         self.help_button.grid(row=0,column=1,padx=(self.px(1),0))
         logs = self.logs = ttk.Frame(main,style='Card.TFrame',padding=self.px(12))
         logs.grid(row=8,column=0,sticky='nsew',pady=(self.px(12),0))
-        self.log = tk.Text(logs,wrap='word',state='disabled',font='TkFixedFont',height=5,
-            bg='white',fg=self.TEXT,relief='flat',bd=0,padx=self.px(4),pady=self.px(4))
+        self.log = tk.Text(logs,wrap='word',state='disabled',height=5,
+            bg='white',fg=self.TEXT,relief='flat',bd=0,**self.theme.log_options())
         scroll = ttk.Scrollbar(logs,command=self.log.yview)
         self.log.configure(yscrollcommand=scroll.set)
         scroll.pack(side='right',fill='y',padx=(self.px(8),0))
@@ -297,12 +294,11 @@ class JumpRopeApp:
         if compact != self._compact:
             self._compact = compact
             self.main_frame.rowconfigure(8,minsize=self.px(60 if compact else 80))
-            self.logs.configure(padding=self.px(8 if compact else 12))
+            self.logs.configure(padding=self.px(12))
             for card in (self.summary,self.form):
                 card.configure(padding=card_pad)
                 card.grid_configure(pady=(0,self.px(gap)))
-            self.theme.style.configure('Count.TLabel',font=('Segoe UI',16,'bold'))
-            self.theme.style.configure('Title.TLabel',font=('Segoe UI',16 if compact else 18,'bold'))
+            self.theme.style.configure('Title.TLabel',font=self.theme.font('title_compact' if compact else 'title'))
             self.controls.grid_configure(pady=(0,self.px(gap)))
             self.logs.grid_configure(pady=(self.px(8 if compact else 12),0))
             self.version_label.grid_configure(pady=(self.px(0 if compact else 8),0))
@@ -543,11 +539,11 @@ class JumpRopeApp:
             widget = ttk.Label(parent,text=value,style='Card.TLabel' if bold else 'CardMuted.TLabel',
                                wraplength=wrap,justify='left')
             if bold:
-                widget.configure(font=('Segoe UI',-round(11*self.dpi/72),'bold'))
+                widget.configure(font=self.theme.font('section'))
             widget.pack(anchor='w',pady=pady)
         def link(parent,value, command,pady=0):
             widget = ttk.Label(parent,text=value,style='Card.TLabel',wraplength=wrap,justify='left',
-                foreground=self.BLUE,cursor='hand2',font=('Segoe UI',-round(10*self.dpi/72),'underline'),takefocus=True)
+                foreground=self.BLUE,cursor='hand2',font=self.theme.font('link'),takefocus=True)
             widget.pack(anchor='w',pady=pady)
             widget.bind('<Button-1>',lambda _:command())
             widget.bind('<Return>',lambda _:command())

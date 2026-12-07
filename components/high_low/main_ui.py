@@ -17,7 +17,7 @@ import threading
 import webbrowser
 import tkinter as tk
 from ctypes import wintypes
-from tkinter import font, ttk, messagebox
+from tkinter import ttk, messagebox
 from PIL import Image, ImageTk
 from fluent_theme import FluentTheme, Tooltip, BG, TEXT, MUTED, ACCENT
 from app_locale import APP_VERSION, LANGUAGES, text, error_message
@@ -95,8 +95,6 @@ class HololiveBotUI:
         dpi = window_dpi(root)
         self.scale = dpi/96
         root.tk.call('tk', 'scaling', self.scale*96/72)
-        for name in ('TkDefaultFont', 'TkTextFont', 'TkMenuFont', 'TkHeadingFont'):
-            font.nametofont(name).configure(family='Segoe UI', size=10)
         root.configure(bg=self.BG)
         (width, height), (min_w, min_h), (x, y) = default_window_geometry(root, dpi)
         root.geometry(f'{width}x{height}{x:+d}{y:+d}')
@@ -263,7 +261,7 @@ class HololiveBotUI:
         self.activity=activity=ttk.Frame(main,style='Card.TFrame',padding=self.px(12))
         activity.grid(row=6,column=0,sticky='nsew')
         self.log=tk.Text(activity,wrap='word',state='disabled',width=1,height=1,bg='white',fg=self.TEXT,
-                         relief='flat',bd=0,padx=self.px(4),pady=self.px(4),spacing3=self.px(4))
+                         relief='flat',bd=0,**self.theme.log_options())
         scroll=ttk.Scrollbar(activity,command=self.log.yview)
         self.log.configure(yscrollcommand=scroll.set)
         scroll.pack(side='right',fill='y',padx=(self.px(8),0))
@@ -356,8 +354,7 @@ class HololiveBotUI:
             for widget in (self.summary,self.form,self.controls):
                 if widget.winfo_manager():
                     widget.grid_configure(pady=(0,self.px(gap)))
-            self.theme.style.configure('Title.TLabel',font=('Segoe UI',16 if compact else 18,'bold'))
-            self.theme.style.configure('Count.TLabel',font=('Segoe UI',16,'bold'))
+            self.theme.style.configure('Title.TLabel',font=self.theme.font('title_compact' if compact else 'title'))
             for name in ('Primary','Secondary'):
                 self.theme.style.configure(name+'.TButton',padding=(self.px(10),self.px(3 if compact else 5)))
         width=max(self.px(200),event.width-self.px(32 if compact else 48))
@@ -396,7 +393,7 @@ class HololiveBotUI:
         for heading,body in (('legacy','legacy_help'),('phased','phased_help')):
             card=ttk.Frame(panel,style='Card.TFrame',padding=self.px(16))
             card.pack(fill='x',pady=(0,self.px(12)))
-            ttk.Label(card,text=self.tr(heading),style='Card.TLabel',font=('Segoe UI',11,'bold')).pack(anchor='w')
+            ttk.Label(card,text=self.tr(heading),style='Card.TLabel',font=self.theme.font('section')).pack(anchor='w')
             ttk.Label(card,text=self.tr(body),style='CardMuted.TLabel',wraplength=wrap,justify='left').pack(
                 anchor='w',pady=(self.px(8),0))
         ttk.Button(panel,text=self.tr('close'),style='Primary.TButton',command=self.close_strategy_help).pack(anchor='e')

@@ -262,7 +262,7 @@ class PukaPukaApp:
             ('Entry.padding', {'sticky': 'nswe', 'children': [('Entry.textarea', {'sticky': 'nswe'})]})]})])
         style.configure('MatchLimit.TEntry', padding=(self.px(8), 0), borderwidth=0)
         self.entry = ttk.Entry(settings, style='MatchLimit.TEntry', textvariable=self.rounds,
-                               width=12, font=('Segoe UI', 10))
+                               width=12)
         self.entry.grid(row=0, column=1, sticky='ew', pady=self.px(6))
 
         self.refill_checkbox = ttk.Checkbutton(settings, style='Card.TCheckbutton', variable=self.auto_refill)
@@ -296,9 +296,8 @@ class PukaPukaApp:
         log_card = ttk.Frame(self.main, style='Card.TFrame', padding=self.px(12))
         log_card.grid(row=4, column=0, sticky='nsew')
         self.log = tk.Text(log_card, height=1, width=1, wrap='word', state='disabled',
-                           bg=SURFACE, fg='#242424', font=('Segoe UI', 10), relief='flat',
-                           borderwidth=0, highlightthickness=0, padx=self.px(4), pady=self.px(4),
-                           spacing3=self.px(4))
+                           bg=SURFACE, fg='#242424', relief='flat',
+                           borderwidth=0, highlightthickness=0, **self.theme.log_options())
         scroll = ttk.Scrollbar(log_card, command=self.log.yview)
         self.log.configure(yscrollcommand=scroll.set)
         scroll.pack(side='right', fill='y', padx=(self.px(8), 0))
@@ -641,7 +640,7 @@ class PukaPukaApp:
         card = ttk.Frame(panel, style='Card.TFrame', padding=self.px(16))
         card.pack(fill='x', pady=(0, self.px(12)))
         ttk.Label(card, text=self.text['diagnostics'], style='Card.TLabel',
-                  font=('Segoe UI', 11, 'bold')).pack(anchor='w')
+                  font=self.theme.font('section')).pack(anchor='w')
         ttk.Label(card, text=self.text['diagnostic_body'], style='CardMuted.TLabel',
                   wraplength=wrap, justify='left').pack(anchor='w', pady=(self.px(10), 0))
         ttk.Label(card, text=self.text['diagnostic_folder'], style='CardMuted.TLabel',
@@ -649,7 +648,7 @@ class PukaPukaApp:
         folder = _diagnostics_root()
         folder_link = ttk.Label(
             card, text=str(folder), style='Card.TLabel', foreground=ACCENT,
-            font=('Segoe UI', 10, 'underline'), cursor='hand2', wraplength=wrap,
+            font=self.theme.font('link'), cursor='hand2', wraplength=wrap,
             justify='left', takefocus=True,
         )
         folder_link.pack(anchor='w', pady=(self.px(4), 0))
@@ -661,10 +660,10 @@ class PukaPukaApp:
         project = ttk.Frame(panel, style='Card.TFrame', padding=self.px(16))
         project.pack(fill='x', pady=(0, self.px(12)))
         ttk.Label(project, text=self.text['project'], style='Card.TLabel',
-                  font=('Segoe UI', 11, 'bold')).pack(anchor='w')
+                  font=self.theme.font('section')).pack(anchor='w')
         project_link = ttk.Label(
             project, text=PROJECT_URL, style='Card.TLabel', foreground=ACCENT,
-            font=('Segoe UI', 10, 'underline'), cursor='hand2', wraplength=wrap,
+            font=self.theme.font('link'), cursor='hand2', wraplength=wrap,
             justify='left', takefocus=True,
         )
         project_link.pack(anchor='w', pady=(self.px(8), 0))

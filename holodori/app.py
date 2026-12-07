@@ -142,7 +142,7 @@ class HolodoriApp:
             label.grid(row=row, column=0, sticky='w', padx=(0,self.px(16)), pady=self.px(4))
             self.setting_labels.append(label)
         self.language_choice = ttk.Combobox(self.shared_card, textvariable=self.language,
-            values=tuple(LABELS), state='disabled', width=14, font=('Segoe UI',10),
+            values=tuple(LABELS), state='disabled', width=14,
             style=f'{initial}.TCombobox')
         self.language_choice.grid(row=0, column=1, sticky='ew', pady=self.px(4))
         self.language_choice.bind('<<ComboboxSelected>>', self.change_language)
@@ -154,7 +154,7 @@ class HolodoriApp:
             field.grid(row=row,column=1,sticky='ew',pady=self.px(4))
             entry = tk.Entry(field,textvariable=display,state='readonly',width=14,
                 background='white',readonlybackground='white',foreground=TEXT,
-                relief='flat',borderwidth=0,highlightthickness=0,font=('Segoe UI',10),cursor='hand2')
+                relief='flat',borderwidth=0,highlightthickness=0,cursor='hand2')
             entry.pack(fill='x',expand=True)
             entry.bind('<Button-1>',lambda event,target=kind:self.begin_capture(target))
             entry.bind('<KeyPress>',self.capture_key)
@@ -172,7 +172,7 @@ class HolodoriApp:
             self.navigation.columnconfigure(index, weight=1, uniform='tab')
             button = tk.Button(self.navigation, bg=BG, fg=TEXT, activeforeground=TEXT,
                                activebackground='#E8E8E8', relief='flat', bd=0,
-                               font=('Segoe UI', 10), cursor='hand2', anchor='n',
+                               cursor='hand2', anchor='n',
                                padx=self.px(4), pady=self.px(9), takefocus=True,
                                command=lambda mid=module.id: self.select(mid))
             button.grid(row=0, column=index, sticky='nsew', padx=self.px(3))
@@ -192,21 +192,21 @@ class HolodoriApp:
         self.container = None
         self.placeholder = tk.Frame(self.body, bg=BG)
         self.placeholder.place(relx=.5, rely=.45, anchor='center')
-        self.progress = tk.Label(self.placeholder, bg=BG, fg=MUTED, font=('Segoe UI', 11))
+        self.progress = tk.Label(self.placeholder, bg=BG, fg=MUTED, font=self.theme.font('lead'))
         self.progress.pack()
         self.reload = tk.Button(self.placeholder, command=self.retry, relief='flat', bg='#E8E8E8',
-                                fg=TEXT, font=('Segoe UI', 10), padx=14, pady=6)
+                                fg=TEXT, padx=14, pady=6)
         self.footer = tk.Frame(root, bg=BG)
         self.footer.pack(side='bottom', before=self.body, fill='x', padx=self.px(20),
                          pady=(self.px(4), self.px(8)))
         self.version_label = tk.Label(self.footer, text='v'+__version__, bg=BG, fg=MUTED,
-                                      font=('Segoe UI',9), cursor='hand2')
+                                      font=self.theme.font('small'), cursor='hand2')
         self.version_label.pack(side='left')
         self.version_label.configure(takefocus=True)
         self.version_label.bind('<Button-1>', self.open_project)
         self.version_label.bind('<Return>', self.open_project)
         self.version_label.bind('<space>', self.open_project)
-        self.note = tk.Label(self.footer, bg=BG, fg=MUTED, font=('Segoe UI', 9), anchor='e')
+        self.note = tk.Label(self.footer, bg=BG, fg=MUTED, font=self.theme.font('small'), anchor='e')
         self.note.pack(side='right', fill='x', expand=True)
         self.translate()
         try:

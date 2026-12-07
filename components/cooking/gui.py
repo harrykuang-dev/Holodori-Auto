@@ -122,18 +122,18 @@ class CookingApp:
         form=ttk.Frame(main,style='Card.TFrame',padding=self.px(16));form.grid(row=4,column=0,sticky='ew',pady=(0,self.px(12)))
         form.columnconfigure(1,weight=1)
         self.language_label=ttk.Label(form);self.language_label.grid(row=0,column=0,sticky='w',padx=(0,self.px(16)),pady=self.px(6))
-        self.language_choice=ttk.Combobox(form,textvariable=self.language,values=tuple(TEXT),state='readonly',width=12,font=('Segoe UI',10))
+        self.language_choice=ttk.Combobox(form,textvariable=self.language,values=tuple(TEXT),state='readonly',width=12)
         self.language_choice.grid(row=0,column=1,sticky='ew',pady=self.px(6))
         self.language_choice.bind('<<ComboboxSelected>>',lambda e:self.translate())
         self.games_label=ttk.Label(form);self.games_label.grid(row=1,column=0,sticky='w',padx=(0,self.px(16)),pady=self.px(6))
-        self.games_entry=ttk.Entry(form,textvariable=self.games,width=12,font=('Segoe UI',10));self.games_entry.grid(row=1,column=1,sticky='ew',pady=self.px(6))
+        self.games_entry=ttk.Entry(form,textvariable=self.games,width=12);self.games_entry.grid(row=1,column=1,sticky='ew',pady=self.px(6))
         self.hint=ttk.Label(form,style='Muted.TLabel',wraplength=self.px(230))
         self.hotkey_label=ttk.Label(form);self.hotkeys=ttk.Label(form)
         self.start_key_label=ttk.Label(form);self.start_key_label.grid(row=3,column=0,sticky='w',padx=(0,self.px(16)),pady=self.px(6))
         self.stop_key_label=ttk.Label(form);self.stop_key_label.grid(row=4,column=0,sticky='w',padx=(0,self.px(16)),pady=self.px(6))
         self.shortcut_entries=[]
         for row,variable,display in ((3,self.start_key,self.start_display),(4,self.stop_key,self.stop_display)):
-            entry=ttk.Entry(form,textvariable=display,state='readonly',width=12,font=('Segoe UI',10))
+            entry=ttk.Entry(form,textvariable=display,state='readonly',width=12)
             entry.grid(row=row,column=1,sticky='ew',pady=self.px(6))
             entry.bind('<Button-1>',lambda event,v=variable:self.begin_capture(event,v))
             entry.bind('<KeyPress>',self.capture_key)
@@ -158,8 +158,8 @@ class CookingApp:
         self.developer_help.pack(side='left',padx=(self.px(1),0))
         log_card=ttk.Frame(main,style='Card.TFrame',padding=self.px(12));log_card.grid(row=8,column=0,sticky='nsew')
         self.log_title=ttk.Label(log_card)
-        self.log=tk.Text(log_card,height=1,width=1,wrap='word',bg=SURFACE,fg=UI_TEXT,font=('Segoe UI',10),relief='flat',borderwidth=0,
-                         highlightthickness=0,state='disabled',padx=self.px(4),pady=self.px(4),spacing3=self.px(4))
+        self.log=tk.Text(log_card,height=1,width=1,wrap='word',bg=SURFACE,fg=UI_TEXT,relief='flat',borderwidth=0,
+                         highlightthickness=0,state='disabled',**self.theme.log_options())
         scrollbar=ttk.Scrollbar(log_card,command=self.log.yview);self.log.configure(yscrollcommand=scrollbar.set)
         scrollbar.pack(side='right',fill='y',padx=(self.px(8),0));self.log.pack(fill='both',expand=True)
         footer=ttk.Frame(main);footer.grid(row=9,column=0,sticky='ew',pady=(self.px(8),0));footer.columnconfigure(0,weight=1)
@@ -296,19 +296,19 @@ class CookingApp:
         panel=ttk.Frame(dialog,padding=self.px(20));panel.pack(fill='both',expand=True)
         wrap=min(self.px(480),self.root.winfo_screenwidth()-self.px(100))
         card=ttk.Frame(panel,style='Card.TFrame',padding=self.px(16));card.pack(fill='x',pady=(0,self.px(12)))
-        ttk.Label(card,text=self.tr('developer'),font=('Segoe UI',11,'bold')).pack(anchor='w')
+        ttk.Label(card,text=self.tr('developer'),font=self.theme.font('section')).pack(anchor='w')
         for key in ('diagnostic_body','diagnostic_folder'):
             ttk.Label(card,text=self.tr(key),style='CardMuted.TLabel',wraplength=wrap,justify='left').pack(anchor='w',pady=(self.px(12),0))
         folder=self.diagnostic_base()
-        link=ttk.Label(card,text=str(folder),foreground='#0067C0',font=('Segoe UI',10,'underline'),
+        link=ttk.Label(card,text=str(folder),foreground='#0067C0',font=self.theme.font('link'),
                        cursor='hand2',wraplength=wrap,takefocus=True)
         link.pack(anchor='w',pady=(self.px(6),0))
         link.bind('<Button-1>',lambda _:os.startfile(str(folder)))
         link.bind('<Return>',lambda _:os.startfile(str(folder)))
         ttk.Label(card,text=self.tr('diagnostic_detail'),style='CardMuted.TLabel',wraplength=wrap,justify='left').pack(anchor='w',pady=(self.px(12),0))
         project=ttk.Frame(panel,style='Card.TFrame',padding=self.px(16));project.pack(fill='x',pady=(0,self.px(12)))
-        ttk.Label(project,text=self.tr('project'),font=('Segoe UI',11,'bold')).pack(anchor='w')
-        link=ttk.Label(project,text=PROJECT_URL,foreground='#0067C0',font=('Segoe UI',10,'underline'),
+        ttk.Label(project,text=self.tr('project'),font=self.theme.font('section')).pack(anchor='w')
+        link=ttk.Label(project,text=PROJECT_URL,foreground='#0067C0',font=self.theme.font('link'),
                        cursor='hand2',wraplength=wrap,takefocus=True)
         link.pack(anchor='w',pady=(self.px(12),0))
         link.bind('<Button-1>',lambda _:webbrowser.open(PROJECT_URL))

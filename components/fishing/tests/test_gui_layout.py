@@ -33,10 +33,11 @@ class LayoutTests(unittest.TestCase):
             root=tk.Tk()
             root.maxsize(3840,2160)
             try:
-                with patch('gui.window_dpi',return_value=dpi), patch('gui.window_work_area',return_value=(3840,2160)):
+                with patch('gui.window_dpi',return_value=dpi), patch('gui.window_work_area',return_value=(3840,2160)), \
+                     patch('holodori.windows.window_work_rect_and_frame',return_value=((0,0,3840,2160),16,40)):
                     app=FishingApp(root,persist_shortcuts=False)
                     root.update()
-                    width,height=round(517*dpi/120),round(1055*dpi/120)
+                    width,height=round(450*dpi/120),round(1055*dpi/120)
                     self.assertEqual(win32gui.GetClientRect(root.winfo_id()),(0,0,width,height))
                     self.assertEqual(root.resizable(),(1,1))
                     root.geometry(f'{width+40}x{height+40}')
@@ -207,14 +208,14 @@ class LayoutTests(unittest.TestCase):
                         # Move to a higher-DPI monitor, including pixel spacing.
                         old_wrap = int(app.instructions.cget('wraplength'))
                         from tkinter import font
-                        old_title_height = font.nametofont('FishingTitleFont').metrics('linespace')
+                        old_title_height = font.nametofont(app.theme.font('title')).metrics('linespace')
                         original_theme = app.theme
                         with patch('gui.window_dpi',return_value=144):
                             app._dpi_changed(SimpleNamespace(widget=root))
                             root.update()
                             self.assertEqual(int(app.instructions.cget('wraplength')),round(old_wrap*1.5))
                             self.assertEqual(app.start_button.winfo_height(),app.stop_button.winfo_height())
-                            self.assertGreater(font.nametofont('FishingTitleFont').metrics('linespace'),old_title_height)
+                            self.assertGreater(font.nametofont(app.theme.font('title')).metrics('linespace'),old_title_height)
                         with patch('gui.window_dpi',return_value=96):
                             app._dpi_changed(SimpleNamespace(widget=root))
                             root.update()

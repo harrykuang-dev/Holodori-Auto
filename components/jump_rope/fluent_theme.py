@@ -4,7 +4,7 @@ from itertools import count
 import tkinter as tk
 from PIL import Image, ImageDraw, ImageTk
 
-from holodori.tk_theme import BG, BORDER, CARD_BORDER, FluentTheme as BaseFluentTheme, MUTED, SURFACE, TEXT
+from holodori.tk_theme import BG, BORDER, CARD_BORDER, FluentTheme as BaseFluentTheme, MUTED, SURFACE, TEXT, ui_font_name
 
 ACCENT, HOVER, PRESSED, INK = '#FFE36A', '#F6D75A', '#EACB4C', '#483800'
 _instances = count()
@@ -120,7 +120,7 @@ class FluentTimingSlider(tk.Canvas):
             self.create_text(mark_x,self.px(25),text=('-40','-20','0','+20','+40')[index],
                              anchor='w' if index == 0 else 'e' if index == 4 else 'center',
                              fill=TEXT if index == 2 and active else MUTED,
-                             font=('Segoe UI',9,'bold' if index == 2 else 'normal'),
+                             font=ui_font_name('small_bold' if index == 2 else 'small'),
                              tags='timing_mark')
         thumb_margin = self.px(10)
         thumb_x = max(thumb_margin,min(self.winfo_width()-thumb_margin,x))
@@ -157,8 +157,6 @@ class FluentTheme(BaseFluentTheme):
             check_disabled_outline='#A0A0A0',
             check_tick_width=2.0,
             radio_padding=0,
-            listbox_font=True,
             extra_buttons=(('Dialog', ACCENT, HOVER, PRESSED, INK, None, BG, (12, 10)),),
         )
         self.style.configure('Timing.TFrame', background=SURFACE)
-        self.style.configure('Dialog.TButton', font=('Segoe UI', -round(10 * px(96) / 72)))

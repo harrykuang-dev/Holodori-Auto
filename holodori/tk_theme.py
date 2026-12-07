@@ -1,10 +1,93 @@
 """Shared Fluent ttk styling and supersampled artwork for the host and features."""
 
-from tkinter import ttk
+import os
+from pathlib import Path
+from tkinter import font as tkfont, ttk
 from PIL import Image, ImageDraw, ImageFont, ImageTk
 
 BG, SURFACE, TEXT, MUTED = '#F5F5F5', '#FFFFFF', '#242424', '#616161'
 BORDER, CARD_BORDER = '#D1D1D1', '#E5E5E5'
+
+UI_FONT = 'Segoe UI'
+_UI_FONT_FALLBACKS = (UI_FONT, 'Microsoft YaHei UI', 'Microsoft JhengHei UI', 'Arial')
+_TK_STANDARD_FONTS = ('TkDefaultFont', 'TkTextFont', 'TkFixedFont', 'TkMenuFont', 'TkHeadingFont')
+_NAMED_FONT_SPECS = {
+    'link': ('UiLinkFont', 10, 'normal', True),
+    'section': ('UiSectionFont', 11, 'bold', False),
+    'lead': ('UiLeadFont', 11, 'normal', False),
+    'small': ('UiSmallFont', 9, 'normal', False),
+    'small_bold': ('UiSmallBoldFont', 9, 'bold', False),
+    'count': ('UiCountFont', 16, 'bold', False),
+    'title': ('UiTitleFont', 18, 'bold', False),
+    'title_compact': ('UiCompactTitleFont', 16, 'bold', False),
+}
+_FONT_ROLE_NAMES = {
+    'body': 'TkDefaultFont',
+    'log': 'TkTextFont',
+    **{role: spec[0] for role, spec in _NAMED_FONT_SPECS.items()},
+}
+
+
+def resolve_ui_font(root):
+    """Return the primary UI font family if installed, with minimal system fallback."""
+    cached = getattr(root, '_holodori_ui_font', None)
+    if cached:
+        return cached
+    try:
+        available = set(tkfont.families(root))
+    except Exception:
+        available = set()
+    chosen = next((family for family in _UI_FONT_FALLBACKS if family in available), None)
+    if not chosen:
+        try:
+            chosen = tkfont.nametofont('TkDefaultFont', root=root).actual()['family']
+        except Exception:
+            chosen = UI_FONT
+    root._holodori_ui_font = chosen
+    return chosen
+
+
+def ui_font_name(role='body'):
+    """Return the Tk named font for a semantic UI role."""
+    return _FONT_ROLE_NAMES[role]
+
+
+def configure_ui_fonts(root, *, dpi=None):
+    """Configure all standard and semantic Tk named fonts using unified +pt sizing."""
+    if dpi is not None:
+        root.tk.call('tk', 'scaling', dpi / 72)
+    family = resolve_ui_font(root)
+    existing = set(tkfont.names(root))
+    for name in _TK_STANDARD_FONTS:
+        if name in existing:
+            tkfont.nametofont(name, root=root).configure(family=family, size=10, weight='normal', underline=False)
+    registry = getattr(root, '_holodori_fonts', None)
+    if registry is None:
+        registry = {}
+        root._holodori_fonts = registry
+    for name, size, weight, underline in _NAMED_FONT_SPECS.values():
+        if name in existing:
+            tkfont.nametofont(name, root=root).configure(
+                family=family, size=size, weight=weight, underline=underline,
+            )
+        else:
+            registry[name] = tkfont.Font(
+                root=root, name=name, family=family, size=size, weight=weight, underline=underline,
+            )
+    root.option_add('*TCombobox*Listbox.font', 'TkDefaultFont')
+    return family
+
+
+def _load_symbol_font(size_px):
+    fonts_dir = Path(os.environ.get('WINDIR', r'C:\Windows')) / 'Fonts'
+    for filename in ('segoeui.ttf', 'msyh.ttc', 'arial.ttf'):
+        candidate = fonts_dir / filename
+        if candidate.is_file():
+            try:
+                return ImageFont.truetype(str(candidate), size_px)
+            except OSError:
+                continue
+    return ImageFont.load_default()
 
 
 def paint_photo(root, keepalive, size, unit, painter):
@@ -75,9 +158,9 @@ class FluentTheme:
         focus_border=None,
         primary_focus='#45216F',
         prefix='Fluent',
-        base_font=('Segoe UI', 10),
-        title_font=('Segoe UI', 18, 'bold'),
-        count_font=('Segoe UI', 16, 'bold'),
+        base_font=None,
+        title_font=None,
+        count_font=None,
         label_bg=BG,
         button_padding=(10, 5),
         button_content_padding=None,
@@ -106,7 +189,6 @@ class FluentTheme:
         check_tick_width=1.5,
         radio_width=21,
         radio_padding=(0, 4),
-        listbox_font=False,
         listbox_select=False,
         extra_buttons=(),
         cache_styles=False,
@@ -121,7 +203,10 @@ class FluentTheme:
         self.disabled_fg = disabled_fg
         self.disabled_border = disabled_border
         self.field_height = field_height
-        self.base_font = base_font
+        self.ui_font = configure_ui_fonts(root)
+        self.base_font = base_font or ui_font_name('body')
+        title_font = title_font or ui_font_name('title')
+        count_font = count_font or ui_font_name('count')
         self.button_padding = button_padding
         self.button_content_padding = button_content_padding
         if callable(px_or_scale):
@@ -134,7 +219,7 @@ class FluentTheme:
 
         self.style = s = ttk.Style(root)
         s.theme_use('clam')
-        s.configure('.', font=base_font, background=BG, foreground=TEXT)
+        s.configure('.', font=self.base_font, background=BG, foreground=TEXT)
         s.configure('TFrame', background=BG)
         s.configure('Surface.TFrame', background=SURFACE)
         s.configure('TLabel', background=label_bg, foreground=TEXT)
@@ -142,9 +227,9 @@ class FluentTheme:
         s.configure('Title.TLabel', background=BG, font=title_font)
         s.configure('Card.TLabel', background=SURFACE)
         s.configure('CardMuted.TLabel', background=SURFACE, foreground=MUTED)
-        s.configure('CardStatus.TLabel', background=SURFACE, font=base_font)
+        s.configure('CardStatus.TLabel', background=SURFACE, font=self.base_font)
         s.configure('Count.TLabel', background=SURFACE, font=count_font)
-        s.configure('Profit.TLabel', background=SURFACE, font=('Segoe UI', 11))
+        s.configure('Profit.TLabel', background=SURFACE, font=ui_font_name('lead'))
 
         self.surface('Card', SURFACE, CARD_BORDER, 8, BG)
         for name, fill, border in (
@@ -181,8 +266,7 @@ class FluentTheme:
 
         self._install_fields(has_entry=has_entry, entry_inset_y=entry_inset_y,
                              combo_padding=combo_padding, compact_combo_padding=compact_combo_padding,
-                             combo_arrow_size=combo_arrow_size, listbox_font=listbox_font,
-                             listbox_select=listbox_select)
+                             combo_arrow_size=combo_arrow_size, listbox_select=listbox_select)
         if has_checkbox:
             self._install_checkbox(check_disabled_fill, check_outline, check_disabled_outline,
                                    check_tick_width, width=check_width)
@@ -202,6 +286,13 @@ class FluentTheme:
         else:
             self.layouts = {}
             self.configs = {}
+
+    def font(self, role='body'):
+        return ui_font_name(role)
+
+    def log_options(self):
+        pad = self.px(4)
+        return {'font': ui_font_name('log'), 'padx': pad, 'pady': pad, 'spacing3': pad}
 
     def activate(self):
         """Reapply cached layouts and configs after revisiting a DPI."""
@@ -291,13 +382,13 @@ class FluentTheme:
                 draw.rounded_rectangle((w * .2, h * .2, w * .8, h * .8), radius=unit, fill=color)
             else:
                 draw.ellipse((unit, unit, w - unit, h - unit), outline=color, width=max(1, round(unit)))
-                face = ImageFont.truetype('C:/Windows/Fonts/segoeui.ttf', round(h * .72))
+                face = _load_symbol_font(round(h * .72))
                 draw.text((w * .5, h * .49), '?', font=face, fill=color, anchor='mm')
 
         return self.raster((size, size), paint)
 
     def _install_fields(self, *, has_entry, entry_inset_y, combo_padding, compact_combo_padding,
-                        combo_arrow_size, listbox_font, listbox_select):
+                        combo_arrow_size, listbox_select):
         s = self.style
         size = (320, self.field_height)
         normal = self.rounded(SURFACE, BORDER, 4, SURFACE, size)
@@ -351,8 +442,6 @@ class FluentTheme:
         if compact_combo_padding is not None:
             s.configure('Compact.TCombobox', padding=(self.px(compact_combo_padding[0]),
                                                       self.px(compact_combo_padding[1])))
-        if listbox_font or listbox_select:
-            self.root.option_add('*TCombobox*Listbox.font', 'TkDefaultFont')
         if listbox_select:
             self.root.option_add('*TCombobox*Listbox.background', SURFACE)
             self.root.option_add('*TCombobox*Listbox.selectBackground', self.accent)

@@ -8,7 +8,7 @@ import time
 import webbrowser
 from pathlib import Path
 import tkinter as tk
-from tkinter import font, messagebox, ttk
+from tkinter import messagebox, ttk
 from PIL import Image, ImageTk
 from global_hotkey import GlobalHotkey
 from startup_trace import startup_log, remove_legacy_startup_logs
@@ -16,7 +16,7 @@ from auto_fishing import enable_dpi_awareness, run
 from app_locale import GAME_LANGUAGES, text as tr
 from app_settings import (FishingCounter, parse_stop_hotkey, captured_hotkey, hotkeys_conflict,
                           load_shortcuts, save_shortcuts, validated_shortcuts)
-from holodori.tk_theme import center_dialog
+from holodori.tk_theme import center_dialog, configure_ui_fonts
 from holodori.windows import default_window_geometry, window_dpi, window_work_area
 from fluent_theme import FluentTheme, BG, TEXT, MUTED, ACCENT, SURFACE
 
@@ -114,13 +114,7 @@ class FishingApp:
         self.root.geometry(f'{content_width}x{content_height}')
 
     def _configure_fonts(self):
-        for name in ('TkDefaultFont','TkTextFont','TkMenuFont','TkHeadingFont'):
-            font.nametofont(name).configure(family='Segoe UI',size=-round(10*self.dpi/72))
-        font.nametofont('TkFixedFont').configure(family='Consolas',size=-round(10*self.dpi/72))
-        for name,points in (('FishingTitleFont',18),('FishingCountFont',16)):
-            if name not in font.names(self.root):
-                setattr(self,'_'+name,font.Font(self.root,name=name,family='Segoe UI',weight='bold'))
-            font.nametofont(name).configure(size=-round(points*self.dpi/72))
+        configure_ui_fonts(self.root, dpi=self.dpi)
 
     def _dpi_changed(self,event):
         if event.widget is not self.root: return
@@ -128,11 +122,8 @@ class FishingApp:
         if dpi==self.dpi: return
         old_scale = self.scale
         self.dpi,self.scale = dpi,dpi/96
-        self.root.tk.call('tk','scaling',dpi/72)
         self._configure_fonts()
         self._scale_layout(self.scale/old_scale)
-        self.style.configure('Title.TLabel',font='FishingTitleFont')
-        self.style.configure('Count.TLabel',font='FishingCountFont')
         self._activate_theme()
         if self.root.state()!='zoomed':
             self._set_window_size(round(self.root.winfo_width()*self.scale/old_scale),round(self.root.winfo_height()*self.scale/old_scale))
@@ -147,7 +138,7 @@ class FishingApp:
             result = tuple(round(float(v)*ratio) for v in values)
             return result[0] if len(result)==1 else result
         def visit(widget):
-            for key in ('padding','wraplength','padx','pady'):
+            for key in ('padding','wraplength','padx','pady','spacing3'):
                 if key in widget.keys():
                     value = widget.cget(key)
                     if str(value):
@@ -259,14 +250,14 @@ class FishingApp:
         self.diagnostics_check.pack(side='left')
         self.help_button = ttk.Button(developer,style='Help.TButton',command=self.show_developer_help)
         self.help_button.pack(side='left',padx=(self.px(1),0))
-        activity = self.log_card = ttk.Frame(main,style='Card.TFrame',padding=self.px(16))
+        activity = self.log_card = ttk.Frame(main,style='Card.TFrame',padding=self.px(12))
         activity.grid(row=7,column=0,sticky='nsew')
         activity.columnconfigure(0,weight=1)
         activity.rowconfigure(0,weight=1)
         log_frame = ttk.Frame(activity,style='Surface.TFrame')
         log_frame.grid(row=0,column=0,sticky='nsew')
-        self.log = tk.Text(log_frame,wrap='word',state='disabled',font='TkFixedFont',height=1,width=1,bg=SURFACE,fg=self.TEXT,
-                           relief='flat',bd=0,highlightthickness=0,padx=0,pady=self.py(2),spacing3=self.py(3))
+        self.log = tk.Text(log_frame,wrap='word',state='disabled',height=1,width=1,bg=SURFACE,fg=self.TEXT,
+                           relief='flat',bd=0,highlightthickness=0,**self.theme.log_options())
         scroll = ttk.Scrollbar(log_frame,orient='vertical',command=self.log.yview)
         self.log.configure(yscrollcommand=scroll.set)
         scroll.pack(side='right',fill='y',padx=(self.px(8),0))
@@ -330,7 +321,8 @@ class FishingApp:
                 if widget.winfo_manager()=='grid':
                     info = widget.grid_info()
                     widget.grid_configure(pady=scaled(info['pady']),ipady=scaled(info['ipady']))
-                if 'pady' in widget.keys(): widget.configure(pady=scaled(widget.cget('pady')))
+                if 'pady' in widget.keys() and widget is not self.log:
+                    widget.configure(pady=scaled(widget.cget('pady')))
                 for child in widget.winfo_children(): visit(child)
             visit(self.main_frame)
             self.main_frame.configure(padding=(self.px(24),self.py(24)))
@@ -509,13 +501,13 @@ class FishingApp:
         content.pack(fill='x',pady=(0,self.px(12)))
         wrap=min(self.px(420),window_work_area(self.root)[0]-self.px(80))
         ttk.Label(content,text=tr(lang,'developer_mode'),style='Card.TLabel',
-                  font=('Segoe UI',-round(11*self.dpi/72),'bold')).pack(anchor='w',pady=(0,self.px(8)))
+                  font=self.theme.font('section')).pack(anchor='w',pady=(0,self.px(8)))
         marker = '__DIAGNOSTIC_FOLDER__'
         before,_,after = tr(lang,'developer_help',path=marker).partition(marker)
         ttk.Label(content,name='body',text=before.rstrip(),style='CardMuted.TLabel',
                   wraplength=wrap,justify='left').pack(anchor='w')
         path_link = ttk.Label(content,name='diagnostic_link',text=str(self.diagnostic_base()),style='Card.TLabel',
-                              foreground=self.CYAN,font=('Segoe UI',-round(10*self.dpi/72),'underline'),
+                              foreground=self.CYAN,font=self.theme.font('link'),
                               cursor='hand2',takefocus=True,wraplength=wrap,justify='left')
         path_link.pack(anchor='w',pady=(self.px(4),0))
         path_link.bind('<Button-1>',self.open_diagnostics)
@@ -526,9 +518,9 @@ class FishingApp:
         project = ttk.Frame(panel,name='project',style='Card.TFrame',padding=self.px(16))
         project.pack(fill='x',pady=(0,self.px(12)))
         ttk.Label(project,name='project_label',text=tr(lang,'project_address'),style='Card.TLabel',
-                  font=('Segoe UI',-round(11*self.dpi/72),'bold')).pack(anchor='w',pady=(0,self.px(8)))
+                  font=self.theme.font('section')).pack(anchor='w',pady=(0,self.px(8)))
         link = ttk.Label(project,name='project_link',text=PROJECT_URL,style='Card.TLabel',foreground=self.CYAN,
-                         font=('Segoe UI',-round(10*self.dpi/72),'underline'),cursor='hand2',takefocus=True,
+                         font=self.theme.font('link'),cursor='hand2',takefocus=True,
                          wraplength=wrap,justify='left')
         link.pack(anchor='w')
         link.bind('<Button-1>',self.open_project)

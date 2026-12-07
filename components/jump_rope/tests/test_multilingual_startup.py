@@ -1,4 +1,5 @@
 """Synthetic lettering variation plus real page fixtures; no live game input."""
+import os
 import cv2
 import numpy as np
 import pytest
@@ -19,7 +20,8 @@ def test_button_lettering_does_not_change_page_recognition(page, expected, word)
     center = round(StartupScreen.BUTTONS[expected][0]*960)
     image[475:506, center-60:center+65] = (234, 180, 45)
     pil = Image.fromarray(cv2.cvtColor(image, cv2.COLOR_BGR2RGB))
-    font_path = next((p for p in ('C:/Windows/Fonts/msyh.ttc','C:/Windows/Fonts/arial.ttf') if Path(p).exists()),None)
+    fonts_dir = Path(os.environ.get('WINDIR', r'C:\Windows')) / 'Fonts'
+    font_path = next((str(fonts_dir / name) for name in ('msyh.ttc', 'arial.ttf') if (fonts_dir / name).exists()), None)
     font = ImageFont.truetype(font_path, 18) if font_path else ImageFont.load_default()
     draw = ImageDraw.Draw(pil)
     draw.text((center, 490), word, font=font, anchor='mm', fill='white')
