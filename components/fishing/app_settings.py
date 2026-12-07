@@ -8,6 +8,7 @@ from pathlib import Path
 from holodori.physical_keys import (
     NAMED_KEYS,
     StartHotkey,
+    canonical_hotkey,
     captured_hotkey,
     hotkeys_conflict,
     parse_stop_hotkey,
@@ -27,7 +28,7 @@ def validated_shortcuts(values):
     result = {key: values.get(key) for key in DEFAULT_SHORTCUTS}
     if not all(isinstance(value, str) for value in result.values()):
         raise ValueError('Start and stop shortcuts must be strings')
-    result = {key: value.strip() for key, value in result.items()}
+    result = {key: canonical_hotkey(value.strip()) for key, value in result.items()}
     if hotkeys_conflict(result['start_key'], result['stop_key']):
         raise ValueError('Start and stop shortcuts must not overlap')
     return result

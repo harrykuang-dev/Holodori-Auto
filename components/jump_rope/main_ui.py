@@ -129,8 +129,8 @@ class JumpRopeApp:
         self.title_label = ttk.Label(header,style='Title.TLabel',
             wraplength=self.px(330),justify='left')
         self.title_label.grid(row=0,column=1,sticky='ew')
-        label('instructions',1,'Muted.TLabel',(self.px(8),self.px(12)))
-        label('status',2,'Muted.TLabel',(0,self.px(12)))
+        self.instructions = ttk.Label(main, style='Muted.TLabel', wraplength=self.px(570), justify='left')
+        label('status',2,'Muted.TLabel',(self.px(8),self.px(12)))
         self.summary = ttk.Frame(main,style='Card.TFrame',padding=self.px(16))
         self.summary.grid(row=3,column=0,sticky='ew',pady=(0,self.px(12)))
         self.summary.columnconfigure(0,weight=1)
@@ -145,7 +145,7 @@ class JumpRopeApp:
         for row,name in ((0,'language_label'),(1,'rounds_label'),(2,'score_label'),(3,'timing_label'),
                          (4,'start_shortcut_label'),(5,'shortcut_label')):
             widget = ttk.Label(form,style='Card.TLabel')
-            widget.grid(row=row,column=0,sticky='w',padx=(0,self.px(18)),pady=self.px(6))
+            widget.grid(row=row,column=0,sticky='w',padx=(0,self.px(16)),pady=self.px(6))
             setattr(self,name,widget)
             self.form_labels.append(widget)
         self.language_choice = ttk.Combobox(form,textvariable=self.language,values=tuple(LANGUAGES),state='readonly')
@@ -222,7 +222,7 @@ class JumpRopeApp:
         self.diagnostics_check.grid(row=0,column=0,sticky='w')
         self.help_button = ttk.Button(options,style='Info.TButton',
             image=(self.theme.help_icon,'disabled',self.theme.help_disabled_icon),command=self.show_help)
-        self.help_button.grid(row=0,column=1,padx=self.px(6))
+        self.help_button.grid(row=0,column=1,padx=(self.px(6),0))
         logs = self.logs = ttk.Frame(main,style='Card.TFrame',padding=self.px(12))
         logs.grid(row=8,column=0,sticky='nsew',pady=(self.px(12),0))
         self.log = tk.Text(logs,wrap='word',state='disabled',font='TkFixedFont',height=5,
@@ -302,8 +302,8 @@ class JumpRopeApp:
             self.theme.style.configure('Count.TLabel',font=('Segoe UI',18 if compact else 20,'bold'))
             self.theme.style.configure('Title.TLabel',font=('Segoe UI',16 if compact else 18,'bold'))
             self.controls.grid_configure(pady=(0,self.px(gap)))
-            self.status.grid_configure(pady=(0,self.px(gap)))
-            self.instructions.grid_configure(pady=(self.px(4 if compact else 8),self.px(gap)))
+            if self.status.winfo_manager():
+                self.status.grid_configure(pady=(self.px(4 if compact else 8),self.px(gap)))
             self.logs.grid_configure(pady=(self.px(8 if compact else 12),0))
             self.version_label.grid_configure(pady=(self.px(0 if compact else 8),0))
             for label in self.form_labels:

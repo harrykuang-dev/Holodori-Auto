@@ -25,7 +25,7 @@ DEFAULT_CLIENT_DPI = 120
 ROOT = Path(__file__).resolve().parent
 BOT = ROOT / 'outputs' / 'kitchen-bot'
 sys.path.insert(0,str(BOT))
-from app_settings import parse_stop_hotkey, captured_hotkey, hotkeys_conflict
+from app_settings import canonical_hotkey, parse_stop_hotkey, captured_hotkey, hotkeys_conflict
 from global_hotkey import GlobalHotkey
 from game_window import request_game_foreground
 from model_selection import DEFAULT_MODEL, point_model
@@ -74,7 +74,7 @@ class CookingApp:
         self.start_key = tk.StringVar(value=settings.get('start_key', 'F8'))
         self.stop_key = tk.StringVar(value=settings.get('stop_key', 'Esc'))
         try:
-            parse_stop_hotkey(self.start_key.get()); parse_stop_hotkey(self.stop_key.get())
+            self.start_key.set(canonical_hotkey(self.start_key.get())); self.stop_key.set(canonical_hotkey(self.stop_key.get()))
             if hotkeys_conflict(self.start_key.get(),self.stop_key.get()): raise ValueError('Conflicting shortcuts')
         except ValueError: self.start_key.set('F8'); self.stop_key.set('Esc')
         self.start_display = tk.StringVar(value=self.start_key.get())
@@ -113,24 +113,22 @@ class CookingApp:
         ttk.Label(heading,image=self._game_logo,style='Intro.TLabel').grid(row=0,column=0,padx=(0,self.px(12)))
         self.title=ttk.Label(heading,style='Title.TLabel',wraplength=self.px(280));self.title.grid(row=0,column=1,sticky='ew')
         self.instructions=ttk.Label(main,style='Intro.TLabel',wraplength=self.px(402))
-        self.instructions.grid(row=1,column=0,sticky='ew',pady=(self.px(8),self.px(12)))
-        self.instructions.bind('<Configure>',lambda e:self.instructions.configure(wraplength=max(self.px(180),e.width)))
-        self.status=ttk.Label(main,style='Intro.TLabel',foreground='#F15B60');self.status.grid(row=2,column=0,sticky='w',pady=(0,self.px(12)))
+        self.status=ttk.Label(main,style='Intro.TLabel',foreground='#F15B60');self.status.grid(row=2,column=0,sticky='w',pady=(self.px(8),self.px(12)))
         summary=ttk.Frame(main,style='Card.TFrame',padding=self.px(16));summary.grid(row=3,column=0,sticky='ew',pady=(0,self.px(12)))
         self.count=ttk.Label(summary,style='Count.TLabel');self.count.pack(anchor='w')
         self.count.bind('<Configure>',lambda e:self.count.configure(wraplength=max(self.px(180),summary.winfo_width()-self.px(32))))
         form=ttk.Frame(main,style='Card.TFrame',padding=self.px(16));form.grid(row=4,column=0,sticky='ew',pady=(0,self.px(12)))
         form.columnconfigure(1,weight=1)
-        self.language_label=ttk.Label(form);self.language_label.grid(row=0,column=0,sticky='w',padx=(0,self.px(12)),pady=self.px(6))
+        self.language_label=ttk.Label(form);self.language_label.grid(row=0,column=0,sticky='w',padx=(0,self.px(16)),pady=self.px(6))
         self.language_choice=ttk.Combobox(form,textvariable=self.language,values=tuple(TEXT),state='readonly',width=12,font=('Segoe UI',10))
         self.language_choice.grid(row=0,column=1,sticky='ew',pady=self.px(6))
         self.language_choice.bind('<<ComboboxSelected>>',lambda e:self.translate())
-        self.games_label=ttk.Label(form);self.games_label.grid(row=1,column=0,sticky='w',pady=self.px(6))
+        self.games_label=ttk.Label(form);self.games_label.grid(row=1,column=0,sticky='w',padx=(0,self.px(16)),pady=self.px(6))
         self.games_entry=ttk.Entry(form,textvariable=self.games,width=12,font=('Segoe UI',10));self.games_entry.grid(row=1,column=1,sticky='ew',pady=self.px(6))
         self.hint=ttk.Label(form,style='Muted.TLabel',wraplength=self.px(230))
         self.hotkey_label=ttk.Label(form);self.hotkeys=ttk.Label(form)
-        self.start_key_label=ttk.Label(form);self.start_key_label.grid(row=3,column=0,sticky='w',pady=self.px(6))
-        self.stop_key_label=ttk.Label(form);self.stop_key_label.grid(row=4,column=0,sticky='w',pady=self.px(6))
+        self.start_key_label=ttk.Label(form);self.start_key_label.grid(row=3,column=0,sticky='w',padx=(0,self.px(16)),pady=self.px(6))
+        self.stop_key_label=ttk.Label(form);self.stop_key_label.grid(row=4,column=0,sticky='w',padx=(0,self.px(16)),pady=self.px(6))
         self.shortcut_entries=[]
         for row,variable,display in ((3,self.start_key,self.start_display),(4,self.stop_key,self.stop_display)):
             entry=ttk.Entry(form,textvariable=display,state='readonly',width=12,font=('Segoe UI',10))
@@ -143,7 +141,7 @@ class CookingApp:
         self.hint.bind('<Configure>',lambda e:self.hint.configure(wraplength=max(self.px(130),e.width)))
         self.burst_option = ttk.Checkbutton(form, variable=self.burst_after_dish,
                                            style='Card.TCheckbutton', command=self.save_settings)
-        self.burst_option.grid(row=5, column=0, columnspan=2, sticky='w', pady=(self.px(6), 0))
+        self.burst_option.grid(row=5, column=0, columnspan=2, sticky='w', pady=(self.px(8), 0))
         controls=ttk.Frame(main);controls.grid(row=5,column=0,sticky='ew',pady=(0,self.px(12)));controls.columnconfigure((0,1),weight=1,uniform='buttons')
         self.start_button=ttk.Button(controls,command=self.start,style='Primary.TButton',image=(self.theme.operation_icons['play'],'disabled',self.theme.disabled_play_icon),compound='left')
         self.start_button.grid(row=0,column=0,sticky='ew',padx=(0,self.px(6)))

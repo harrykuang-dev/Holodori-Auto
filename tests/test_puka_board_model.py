@@ -299,6 +299,53 @@ class RaftBoardModelTests(unittest.TestCase):
             rec.event("reply_matched", rows=4, move="A1 → B1", latency_ms=6.0, min_prob=0.72)
             self.assertEqual(rec.event_count, 2)
 
+    def test_live_analyze_writes_zero_files_when_save_files_is_false(self):
+        board = (0, 0, 0, 0, 0, solver.KING, -solver.KING, 0, 0, 0, 0, 0)
+        pos = solver.Position(board)
+        fake_inspection = {
+            "scene": "board",
+            "rows": 3,
+            "ready": True,
+            "latency_ms": 4.2,
+            "board": board,
+            "position": pos,
+            "hands": [[], []],
+            "full_inventory": False,
+            "summary": {"min_prob": 0.99, "min_margin": 0.98, "worst_square": "A1", "worst_index": 0, "tiles": []},
+        }
+
+        class FakeWindow:
+            def __init__(self, _stop):
+                pass
+            def capture(self):
+                return np.zeros((vision.HEIGHT, vision.WIDTH, 3), dtype=np.uint8)
+            def close(self):
+                pass
+
+        with tempfile.TemporaryDirectory(prefix="holodori-puka-nowrite-") as tmp:
+            diag_root = Path(tmp) / "diagnostics"
+            with (patch.object(sys, "path", [str(COMPONENT), *sys.path]),
+                  patch.dict(sys.modules, {"win_window": type("M", (), {"GameWindow": FakeWindow})()}),
+                  patch.object(diagnostics, "warmup_board_model", return_value=True),
+                  patch.object(diagnostics, "warmup_native_search", return_value=True),
+                  patch.object(diagnostics.vision, "inspect_frame", return_value=fake_inspection)):
+                # Developer mode OFF (save_files=False): zero files and zero directories created.
+                res_off = diagnostics.capture_and_inspect_live(base=diag_root, save_files=False)
+                self.assertFalse(res_off["saved"])
+                self.assertIsNone(res_off["directory"])
+                self.assertIsNone(res_off["overlay"])
+                self.assertIsNotNone(res_off["recommendation"])
+                self.assertEqual(res_off["recommendation"]["move"], "B2 → C2")
+                self.assertFalse(diag_root.exists())
+                self.assertEqual(list(Path(tmp).rglob("*")), [])
+
+                # Developer mode ON (save_files=True): creates inspect folder with frame, overlay, and details.
+                res_on = diagnostics.capture_and_inspect_live(base=diag_root, save_files=True)
+                self.assertTrue(res_on["saved"])
+                self.assertTrue(res_on["overlay"].is_file())
+                self.assertTrue((res_on["directory"] / "frame.jpg").is_file())
+                self.assertTrue((res_on["directory"] / "details.json").is_file())
+
 
 if __name__ == "__main__":
     unittest.main()

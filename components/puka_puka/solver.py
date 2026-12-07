@@ -86,7 +86,7 @@ def lookup_offline_book(pos, history=()):
 
 
 def warmup_native_search() -> bool:
-    """Compile the native 3×4/4×4 engine and warm up the offline book."""
+    """Compile or load cached 3×4/4×4 native engine and warm up the offline book."""
     global _native_search, _native_reset
     with _native_lock:
         if _native_search is None:

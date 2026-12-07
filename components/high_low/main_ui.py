@@ -23,7 +23,7 @@ from fluent_theme import FluentTheme, Tooltip, BG, TEXT, MUTED, ACCENT
 from app_locale import APP_VERSION, LANGUAGES, text, error_message
 from daily_accounting import net_profit, record_day
 from holodori.global_hotkey import GlobalHotkey
-from hotkey_settings import captured_hotkey, parse_stop_hotkey
+from hotkey_settings import canonical_hotkey, captured_hotkey, parse_stop_hotkey
 from user_storage import USER_DATA_DIR, prepare_user_data
 import auto_bot
 
@@ -146,7 +146,7 @@ class HololiveBotUI:
 
     @staticmethod
     def load_settings():
-        defaults = dict(language='繁體中文', start_key='F8', stop_key='INSERT', strategy=0)
+        defaults = dict(language='繁體中文', start_key='F8', stop_key='Insert', strategy=0)
         try:
             saved = json.loads(SETTINGS_FILE.read_text(encoding='utf-8'))
             if not isinstance(saved,dict): return defaults
@@ -154,7 +154,10 @@ class HololiveBotUI:
             sm,sk = parse_stop_hotkey(saved['start_key'])
             tm,tk = parse_stop_hotkey(saved['stop_key'])
             if sk==tk and set(sm)==set(tm): return defaults
-            return {key:saved[key] for key in defaults}
+            result = {key:saved[key] for key in defaults}
+            result['start_key'] = canonical_hotkey(result['start_key'])
+            result['stop_key'] = canonical_hotkey(result['stop_key'])
+            return result
         except (OSError, ValueError, KeyError, TypeError): return defaults
 
     def save_settings(self):
@@ -191,9 +194,8 @@ class HololiveBotUI:
         self.title_label=ttk.Label(heading,style='Title.TLabel',justify='left')
         self.title_label.grid(row=0,column=1,sticky='ew')
         self.instructions=ttk.Label(main,style='Muted.TLabel',justify='left')
-        self.instructions.grid(row=1,column=0,sticky='ew',pady=(self.px(8),self.px(12)))
         self.status=ttk.Label(main,style='Muted.TLabel',foreground=ACCENT)
-        self.status.grid(row=2,column=0,sticky='w',pady=(0,self.px(12)))
+        self.status.grid(row=2,column=0,sticky='w',pady=(self.px(8),self.px(12)))
         self.summary=ttk.Frame(main,style='Card.TFrame',padding=self.px(16))
         self.summary.grid(row=3,column=0,sticky='ew',pady=(0,self.px(12)))
         self.summary.columnconfigure(0,weight=1)
@@ -204,24 +206,24 @@ class HololiveBotUI:
         self.counts_label=ttk.Label(self.summary,style='CardMuted.TLabel')
         self.counts_label.grid(row=2,column=0,sticky='ew',pady=(self.px(4),0))
         self.form=form=ttk.Frame(main,style='Card.TFrame',padding=self.px(16))
-        form.grid(row=4,column=0,sticky='ew',pady=(0,self.px(16)))
+        form.grid(row=4,column=0,sticky='ew',pady=(0,self.px(12)))
         form.columnconfigure(1,weight=1)
         self.form_rows=[]
         for row,name in enumerate(('language_label','strategy_label','start_key_label','stop_key_label')):
             parent=form
             if name=='strategy_label':
                 parent=ttk.Frame(form,style='Surface.TFrame')
-                parent.grid(row=row,column=0,sticky='w',padx=(0,self.px(12)))
+                parent.grid(row=row,column=0,sticky='w',padx=(0,self.px(16)))
                 widget=ttk.Label(parent,style='Card.TLabel')
                 widget.pack(side='left')
                 self.strategy_help=ttk.Button(parent,text='?',image=self.theme.help_icon,
                     style='Info.TButton',command=self.show_strategy_help,takefocus=True)
-                self.strategy_help.pack(side='left',padx=(self.px(4),0))
+                self.strategy_help.pack(side='left',padx=(self.px(6),0))
                 self.help_tooltip=Tooltip(self.strategy_help,lambda:self.tr('strategy_help'),self.px)
                 self.form_rows.append(parent)
             else:
                 widget=ttk.Label(parent,style='Card.TLabel')
-                widget.grid(row=row,column=0,sticky='w',padx=(0,self.px(12)))
+                widget.grid(row=row,column=0,sticky='w',padx=(0,self.px(16)))
                 self.form_rows.append(widget)
             setattr(self,name,widget)
         self.language_choice=ttk.Combobox(form,textvariable=self.language,values=tuple(LANGUAGES),
@@ -257,7 +259,7 @@ class HololiveBotUI:
             self.field_frames[kind]=field
             self.form_rows.append(field)
         self.controls=controls=ttk.Frame(main)
-        controls.grid(row=5,column=0,sticky='ew',pady=(0,self.px(16)))
+        controls.grid(row=5,column=0,sticky='ew',pady=(0,self.px(12)))
         controls.columnconfigure((0,1),weight=1,uniform='actions')
         self.start_button=ttk.Button(controls,style='Primary.TButton',command=self.start,
                                      image=(self.theme.play_icons['normal'],'disabled',self.theme.play_icons['disabled']),compound='left')
@@ -358,8 +360,8 @@ class HololiveBotUI:
                 field.configure(padding=(self.px(8),self.px(3 if compact else 5)))
             self.language_choice.configure(style='Compact.TCombobox' if compact else 'TCombobox')
             for widget in (self.status,self.summary,self.form,self.controls):
-                widget.grid_configure(pady=(0,self.px(gap)))
-            self.instructions.grid_configure(pady=(self.px(8),self.px(gap)))
+                if widget.winfo_manager():
+                    widget.grid_configure(pady=(0,self.px(gap)))
             self.theme.style.configure('Title.TLabel',font=('Segoe UI',16 if compact else 18,'bold'))
             self.theme.style.configure('Count.TLabel',font=('Segoe UI',16 if compact else 20,'bold'))
             for name in ('Primary','Secondary'):

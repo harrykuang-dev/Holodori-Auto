@@ -3,11 +3,43 @@ from __future__ import annotations
 
 from collections import Counter
 import ctypes
+import hashlib
+import os
+from pathlib import Path
+import shutil
 import sys
 import threading
 import time
 
-from numba import njit, objmode
+
+def _configure_numba_cache() -> None:
+    if os.environ.get("NUMBA_CACHE_DIR"):
+        return
+    try:
+        src_path = Path(__file__).resolve()
+        digest = hashlib.sha256(src_path.read_bytes()).hexdigest()[:12]
+        py_tag = f"py{sys.version_info.major}{sys.version_info.minor}"
+        base = Path(os.environ.get("LOCALAPPDATA", str(Path.cwd())))
+        cache_root = base / "Holodori-Auto" / "puka_puka" / "numba_cache"
+        target = cache_root / f"{py_tag}-{digest}"
+        target.mkdir(parents=True, exist_ok=True)
+        os.environ["NUMBA_CACHE_DIR"] = str(target)
+        siblings = sorted(
+            (p for p in cache_root.iterdir() if p.is_dir() and p != target),
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
+        )
+        for stale in siblings[1:]:
+            shutil.rmtree(stale, ignore_errors=True)
+    except OSError:
+        pass
+
+
+_configure_numba_cache()
+
+from llvmlite import ir as _llvm_ir
+from numba import njit, objmode, types as _nb_types
+from numba.extending import intrinsic as _nb_intrinsic
 import numpy as np
 
 from solver import KING_ADVANCE, MATERIAL, MATE, Move, destinations
@@ -40,29 +72,43 @@ for _row_idx, _rows in enumerate((3, 4)):
 
 _REAL_MONOTONIC = time.monotonic
 _HAS_WIN32_CLOCK = False
+_CLOCK_ADDR = np.uint64(0)
 if sys.platform == "win32":
     try:
         _get_tick_count64 = ctypes.windll.kernel32.GetTickCount64
         _get_tick_count64.restype = ctypes.c_uint64
         _get_tick_count64.argtypes = []
-        _HAS_WIN32_CLOCK = True
+        _CLOCK_ADDR = np.uint64(ctypes.cast(_get_tick_count64, ctypes.c_void_p).value)
+        _HAS_WIN32_CLOCK = bool(_CLOCK_ADDR)
     except Exception:
         _get_tick_count64 = None
 else:
     _get_tick_count64 = None
 
 
-@njit(inline="always")
-def _now_ms():
-    return _get_tick_count64()
+@_nb_intrinsic
+def _call_u64_fn(typingctx, addr):
+    sig = _nb_types.uint64(_nb_types.uint64)
+
+    def codegen(context, builder, signature, args):
+        fn_ty = _llvm_ir.FunctionType(_llvm_ir.IntType(64), ())
+        fn_ptr = builder.inttoptr(args[0], fn_ty.as_pointer())
+        return builder.call(fn_ptr, ())
+
+    return sig, codegen
 
 
-@njit(inline="always")
+@njit(inline="always", cache=True)
+def _now_ms(clock_addr):
+    return _call_u64_fn(clock_addr)
+
+
+@njit(inline="always", cache=True)
 def _piece_at(board, square):
     return np.int64((board >> np.uint64(4 * square)) & np.uint64(15))
 
 
-@njit(inline="always")
+@njit(inline="always", cache=True)
 def _hand_shift(side, kind):
     return 1 + 15 * side + 3 * (kind - 1)
 
@@ -102,7 +148,7 @@ def _decode(action):
     return Move(source if source < 16 else 16 - source, int(action) & 15)
 
 
-@njit
+@njit(cache=True)
 def _available(board, meta, row_idx, actions):
     active = meta & 1
     owned = active << 3
@@ -131,7 +177,7 @@ def _available(board, meta, row_idx, actions):
     return count
 
 
-@njit
+@njit(cache=True)
 def _ordered(board, meta, row_idx, enemy_king, actions, preferred, killer0, killer1, hist_heur):
     count = _available(board, meta, row_idx, actions)
     active = meta & 1
@@ -182,7 +228,7 @@ def _ordered(board, meta, row_idx, enemy_king, actions, preferred, killer0, kill
     return count
 
 
-@njit(inline="always")
+@njit(inline="always", cache=True)
 def _child(board, meta, blue_king, orange_king, action):
     side = meta & 1
     source, target = action >> 4, action & 15
@@ -215,7 +261,7 @@ def _child(board, meta, blue_king, orange_king, action):
     return board, meta ^ 1, blue_king, orange_king
 
 
-@njit(inline="always")
+@njit(inline="always", cache=True)
 def _terminal(meta, blue_king, orange_king):
     side = meta & 1
     own, enemy = (orange_king, blue_king) if side else (blue_king, orange_king)
@@ -226,7 +272,7 @@ def _terminal(meta, blue_king, orange_king):
     return 0
 
 
-@njit
+@njit(cache=True)
 def _evaluate(board, meta, row_idx, blue_king, orange_king):
     active = meta & 1
     num_squares = 12 + (row_idx << 2)
@@ -276,19 +322,19 @@ def _evaluate(board, meta, row_idx, blue_king, orange_king):
     return (-score if active else score) - (75 if threatened else 0)
 
 
-@njit(inline="always")
+@njit(inline="always", cache=True)
 def _mix(value):
     value = (value ^ (value >> np.uint64(30))) * np.uint64(0xBF58476D1CE4E5B9)
     value = (value ^ (value >> np.uint64(27))) * np.uint64(0x94D049BB133111EB)
     return value ^ (value >> np.uint64(31))
 
 
-@njit(inline="always")
+@njit(inline="always", cache=True)
 def _position_hash(board, meta):
     return _mix(board ^ (np.uint64(meta) * np.uint64(0x9E3779B97F4A7C15)))
 
 
-@njit(inline="always")
+@njit(inline="always", cache=True)
 def _history_slot(board, meta, hashed, history):
     boards, metas, counts = history
     mask = len(counts) - 1
@@ -305,177 +351,312 @@ def _expired_py(deadline):
     return now >= deadline
 
 
-@njit
-def _visit(board, meta, row_idx, blue_king, orange_king, remaining, ply, alpha, beta,
+@njit(cache=True)
+def _visit(root_board, root_meta, row_idx, root_blue, root_orange, root_rem, root_ply, root_alpha, root_beta,
            history, path, table, tt_gen, scratch, killers, hist_heur,
-           clock, deadline_ms, abort_flag):
-    clock[0] += 1
-    if (clock[0] & 4095) == 0:
-        if abort_flag[0] != 0 or _now_ms() >= deadline_ms:
-            return UNRANKED
-
-    outcome = _terminal(meta, blue_king, orange_king)
-    if outcome:
-        return outcome * (MATE - ply)
-
+           clock, deadline_ms, abort_flag, clock_addr, stack):
+    """Iterative explicit-stack PVS search (cache-safe under Numba on Windows x64)."""
+    (s_board, s_meta, s_bking, s_oking, s_rem, s_ply, s_alpha, s_beta,
+     s_orig_alpha, s_best, s_best_action, s_legal, s_idx, s_attempt,
+     s_count, s_slot0, s_stage) = stack
     path_boards, path_metas = path
-    hashed = _position_hash(board, meta)
-    count = history[2][_history_slot(board, meta, hashed, history)]
-    if count >= 2:
-        return 0
-    for previous in range(ply - 1, -1, -1):
-        if path_boards[previous] == board and path_metas[previous] == meta:
-            count += 1
-            if count >= 2:
-                return 0
-
-    if remaining == 0:
-        score = _evaluate(board, meta, row_idx, blue_king, orange_king)
-        return MATE - ply - 1 if score == MATE else score
-
-    # Mate-distance pruning (100% exact: cannot beat mate-in-ply or do worse than mated-in-ply).
-    lo_mate = -MATE + ply
-    hi_mate = MATE - ply - 1
-    if alpha < lo_mate:
-        alpha = lo_mate
-        if alpha >= beta:
-            return alpha
-    if beta > hi_mate:
-        beta = hi_mate
-        if alpha >= beta:
-            return beta
-
-    # Probe 2-bucket transposition table
     tt_keys, tt_metas, tt_words, tt_gens = table
     bucket_mask = (len(tt_words) >> 1) - 1
-    slot0 = np.int64(hashed & np.uint64(bucket_mask)) << 1
-    slot1 = slot0 + 1
-    meta_u32 = np.uint32(meta & 0xFFFFFFFF)
-    preferred = -1
-    hit_word = np.int64(0)
-    if tt_gens[slot0] == tt_gen and tt_keys[slot0] == board and tt_metas[slot0] == meta_u32:
-        hit_word = tt_words[slot0]
-    elif tt_gens[slot1] == tt_gen and tt_keys[slot1] == board and tt_metas[slot1] == meta_u32:
-        hit_word = tt_words[slot1]
 
-    if hit_word:
-        preferred = (hit_word & ACTION_MASK) - 1
-        # Only use score cutoff when this position hasn't already occurred on the current path/history.
-        if count == 0:
-            stored_depth = (hit_word >> 9) & 127
-            cached = (hit_word >> 18) - MATE
-            if cached != 0:
-                is_mate_bound = abs(cached) >= MATE_THRESHOLD
-                if stored_depth >= remaining or (is_mate_bound and stored_depth >= (MATE - abs(cached))):
-                    if cached >= MATE - 128:
-                        cached -= ply
-                    elif cached <= -MATE + 128:
-                        cached += ply
-                    bound = (hit_word >> 16) & 3
-                    if bound == 1:
-                        return cached
-                    if bound == 2 and cached >= beta:
-                        return cached
-                    if bound == 0 and cached <= alpha:
-                        return cached
+    sp = 0
+    s_board[0] = root_board
+    s_meta[0] = root_meta
+    s_bking[0] = root_blue
+    s_oking[0] = root_orange
+    s_rem[0] = root_rem
+    s_ply[0] = root_ply
+    s_alpha[0] = root_alpha
+    s_beta[0] = root_beta
+    s_stage[0] = 0
 
-    active = meta & 1
-    enemy_king = blue_king if active else orange_king
-    actions = scratch[ply]
-    legal = _ordered(board, meta, row_idx, enemy_king, actions, preferred,
-                     killers[ply, 0], killers[ply, 1], hist_heur)
-    if not legal:
-        return 0
+    ret_val = np.int64(0)
+    returning = False
 
-    path_boards[ply] = board
-    path_metas[ply] = meta
-    original_alpha = alpha
-    best = -MATE
-    best_action = -1
-    next_rem = remaining - 1
-    next_ply = ply + 1
+    while True:
+        if returning:
+            sp -= 1
+            if sp < 0:
+                return ret_val
+            if ret_val == UNRANKED:
+                return UNRANKED
 
-    for idx in range(legal):
-        action = actions[idx] & ACTION_MASK
-        child, child_meta, child_blue, child_orange = _child(board, meta, blue_king, orange_king, action)
-        # Principal Variation Search using a single recursive call site (fast JIT compile).
-        c_alpha = -beta if idx == 0 else -alpha - 1
-        c_beta = -alpha
-        result = UNRANKED
-        for attempt in range(2):
-            result = _visit(child, child_meta, row_idx, child_blue, child_orange, next_rem, next_ply,
-                            c_alpha, c_beta, history, path, table, tt_gen, scratch, killers, hist_heur,
-                            clock, deadline_ms, abort_flag)
-            if result == UNRANKED or idx == 0 or attempt == 1:
-                break
-            score = -result
-            if not (alpha < score < beta):
-                break
-            c_alpha = -beta
-            c_beta = -alpha
-        if result == UNRANKED:
-            return UNRANKED
-        score = -result
-        if score > best:
-            best = score
-            best_action = action
-        if best >= beta:
-            # Update killer moves and history heuristic for quiet cutoffs.
-            target = action & 15
-            if (_piece_at(board, target) & 7) == 0:
-                if killers[ply, 0] != action:
-                    killers[ply, 1] = killers[ply, 0]
-                    killers[ply, 0] = action
-                bonus = remaining * remaining
-                new_val = hist_heur[active, action] + bonus
-                if new_val > 200_000:
-                    for a in range(512):
-                        hist_heur[active, a] >>= 1
+            idx = s_idx[sp]
+            attempt = s_attempt[sp]
+            alpha = s_alpha[sp]
+            beta = s_beta[sp]
+            ply = s_ply[sp]
+            board = s_board[sp]
+            meta = s_meta[sp]
+            score = -ret_val
+
+            if idx > 0 and attempt == 0 and alpha < score < beta:
+                s_attempt[sp] = 1
+                action = scratch[ply, idx] & ACTION_MASK
+                child, child_meta, child_blue, child_orange = _child(
+                    board, meta, s_bking[sp], s_oking[sp], action
+                )
+                nxt = sp + 1
+                s_board[nxt] = child
+                s_meta[nxt] = child_meta
+                s_bking[nxt] = child_blue
+                s_oking[nxt] = child_orange
+                s_rem[nxt] = s_rem[sp] - 1
+                s_ply[nxt] = ply + 1
+                s_alpha[nxt] = -beta
+                s_beta[nxt] = -alpha
+                s_stage[nxt] = 0
+                sp = nxt
+                returning = False
+                continue
+
+            action = scratch[ply, idx] & ACTION_MASK
+            best = s_best[sp]
+            best_action = s_best_action[sp]
+            if score > best:
+                best = score
+                best_action = action
+                s_best[sp] = best
+                s_best_action[sp] = best_action
+
+            cutoff = False
+            if best >= beta:
+                target = action & 15
+                if (_piece_at(board, target) & 7) == 0:
+                    if killers[ply, 0] != action:
+                        killers[ply, 1] = killers[ply, 0]
+                        killers[ply, 0] = action
+                    active = meta & 1
+                    rem = s_rem[sp]
+                    bonus = rem * rem
                     new_val = hist_heur[active, action] + bonus
-                hist_heur[active, action] = new_val
-            break
-        if best > alpha:
-            alpha = best
+                    if new_val > 200_000:
+                        for a in range(512):
+                            hist_heur[active, a] >>= 1
+                        new_val = hist_heur[active, action] + bonus
+                    hist_heur[active, action] = new_val
+                cutoff = True
+            elif best > alpha:
+                alpha = best
+                s_alpha[sp] = alpha
 
-    # Store into 2-bucket TT when clean (not repetition-tainted and not an exact-0 draw score).
-    if count == 0 and best != 0 and best_action >= 0:
-        bound = 0 if best <= original_alpha else 2 if best >= beta else 1
-        stored = best
-        if best >= MATE - 128:
-            stored += ply
-        elif best <= -MATE + 128:
-            stored -= ply
-        word = (best_action + 1) | (remaining << 9) | (bound << 16) | ((stored + MATE) << 18)
+            next_idx = idx + 1
+            if (not cutoff) and next_idx < s_legal[sp]:
+                s_idx[sp] = next_idx
+                s_attempt[sp] = 0
+                next_action = scratch[ply, next_idx] & ACTION_MASK
+                child, child_meta, child_blue, child_orange = _child(
+                    board, meta, s_bking[sp], s_oking[sp], next_action
+                )
+                nxt = sp + 1
+                s_board[nxt] = child
+                s_meta[nxt] = child_meta
+                s_bking[nxt] = child_blue
+                s_oking[nxt] = child_orange
+                s_rem[nxt] = s_rem[sp] - 1
+                s_ply[nxt] = ply + 1
+                s_alpha[nxt] = -alpha - 1
+                s_beta[nxt] = -alpha
+                s_stage[nxt] = 0
+                sp = nxt
+                returning = False
+                continue
 
+            # Store into 2-bucket TT when clean (not repetition-tainted and not an exact-0 draw score).
+            if s_count[sp] == 0 and best != 0 and best_action >= 0:
+                rem = s_rem[sp]
+                bound = 0 if best <= s_orig_alpha[sp] else 2 if best >= beta else 1
+                stored = best
+                if best >= MATE - 128:
+                    stored += ply
+                elif best <= -MATE + 128:
+                    stored -= ply
+                word = (best_action + 1) | (rem << 9) | (bound << 16) | ((stored + MATE) << 18)
+                slot0 = s_slot0[sp]
+                slot1 = slot0 + 1
+                meta_u32 = np.uint32(meta & 0xFFFFFFFF)
+                if tt_gens[slot0] == tt_gen and tt_keys[slot0] == board and tt_metas[slot0] == meta_u32:
+                    if rem >= ((tt_words[slot0] >> 9) & 127) or bound == 1:
+                        tt_words[slot0] = word
+                elif tt_gens[slot1] == tt_gen and tt_keys[slot1] == board and tt_metas[slot1] == meta_u32:
+                    if rem >= ((tt_words[slot1] >> 9) & 127) or bound == 1:
+                        tt_words[slot1] = word
+                elif tt_gens[slot0] != tt_gen or rem >= ((tt_words[slot0] >> 9) & 127):
+                    if tt_gens[slot0] == tt_gen:
+                        tt_keys[slot1] = tt_keys[slot0]
+                        tt_metas[slot1] = tt_metas[slot0]
+                        tt_words[slot1] = tt_words[slot0]
+                        tt_gens[slot1] = tt_gen
+                    tt_keys[slot0] = board
+                    tt_metas[slot0] = meta_u32
+                    tt_words[slot0] = word
+                    tt_gens[slot0] = tt_gen
+                else:
+                    tt_keys[slot1] = board
+                    tt_metas[slot1] = meta_u32
+                    tt_words[slot1] = word
+                    tt_gens[slot1] = tt_gen
+
+            ret_val = best
+            returning = True
+            continue
+
+        board = s_board[sp]
+        meta = s_meta[sp]
+        blue_king = s_bking[sp]
+        orange_king = s_oking[sp]
+        remaining = s_rem[sp]
+        ply = s_ply[sp]
+        alpha = s_alpha[sp]
+        beta = s_beta[sp]
+
+        clock[0] += 1
+        if (clock[0] & 4095) == 0:
+            if abort_flag[0] != 0 or _now_ms(clock_addr) >= deadline_ms:
+                return UNRANKED
+
+        outcome = _terminal(meta, blue_king, orange_king)
+        if outcome:
+            ret_val = outcome * (MATE - ply)
+            returning = True
+            continue
+
+        hashed = _position_hash(board, meta)
+        count = history[2][_history_slot(board, meta, hashed, history)]
+        if count >= 2:
+            ret_val = 0
+            returning = True
+            continue
+        rep_draw = False
+        for previous in range(ply - 1, -1, -1):
+            if path_boards[previous] == board and path_metas[previous] == meta:
+                count += 1
+                if count >= 2:
+                    rep_draw = True
+                    break
+        if rep_draw:
+            ret_val = 0
+            returning = True
+            continue
+
+        if remaining == 0:
+            score = _evaluate(board, meta, row_idx, blue_king, orange_king)
+            ret_val = MATE - ply - 1 if score == MATE else score
+            returning = True
+            continue
+
+        lo_mate = -MATE + ply
+        hi_mate = MATE - ply - 1
+        if alpha < lo_mate:
+            alpha = lo_mate
+            if alpha >= beta:
+                ret_val = alpha
+                returning = True
+                continue
+        if beta > hi_mate:
+            beta = hi_mate
+            if alpha >= beta:
+                ret_val = beta
+                returning = True
+                continue
+
+        slot0 = np.int64(hashed & np.uint64(bucket_mask)) << 1
+        slot1 = slot0 + 1
+        meta_u32 = np.uint32(meta & 0xFFFFFFFF)
+        preferred = -1
+        hit_word = np.int64(0)
         if tt_gens[slot0] == tt_gen and tt_keys[slot0] == board and tt_metas[slot0] == meta_u32:
-            if remaining >= ((tt_words[slot0] >> 9) & 127) or bound == 1:
-                tt_words[slot0] = word
+            hit_word = tt_words[slot0]
         elif tt_gens[slot1] == tt_gen and tt_keys[slot1] == board and tt_metas[slot1] == meta_u32:
-            if remaining >= ((tt_words[slot1] >> 9) & 127) or bound == 1:
-                tt_words[slot1] = word
-        elif tt_gens[slot0] != tt_gen or remaining >= ((tt_words[slot0] >> 9) & 127):
-            if tt_gens[slot0] == tt_gen:
-                tt_keys[slot1] = tt_keys[slot0]
-                tt_metas[slot1] = tt_metas[slot0]
-                tt_words[slot1] = tt_words[slot0]
-                tt_gens[slot1] = tt_gen
-            tt_keys[slot0] = board
-            tt_metas[slot0] = meta_u32
-            tt_words[slot0] = word
-            tt_gens[slot0] = tt_gen
-        else:
-            tt_keys[slot1] = board
-            tt_metas[slot1] = meta_u32
-            tt_words[slot1] = word
-            tt_gens[slot1] = tt_gen
-    return best
+            hit_word = tt_words[slot1]
+
+        if hit_word:
+            preferred = (hit_word & ACTION_MASK) - 1
+            if count == 0:
+                stored_depth = (hit_word >> 9) & 127
+                cached = (hit_word >> 18) - MATE
+                if cached != 0:
+                    is_mate_bound = abs(cached) >= MATE_THRESHOLD
+                    if stored_depth >= remaining or (is_mate_bound and stored_depth >= (MATE - abs(cached))):
+                        if cached >= MATE - 128:
+                            cached -= ply
+                        elif cached <= -MATE + 128:
+                            cached += ply
+                        bound = (hit_word >> 16) & 3
+                        if bound == 1 or (bound == 2 and cached >= beta) or (bound == 0 and cached <= alpha):
+                            ret_val = cached
+                            returning = True
+                            continue
+
+        active = meta & 1
+        enemy_king = blue_king if active else orange_king
+        actions = scratch[ply]
+        legal = _ordered(board, meta, row_idx, enemy_king, actions, preferred,
+                         killers[ply, 0], killers[ply, 1], hist_heur)
+        if not legal:
+            ret_val = 0
+            returning = True
+            continue
+
+        path_boards[ply] = board
+        path_metas[ply] = meta
+        s_alpha[sp] = alpha
+        s_beta[sp] = beta
+        s_orig_alpha[sp] = alpha
+        s_best[sp] = -MATE
+        s_best_action[sp] = -1
+        s_legal[sp] = legal
+        s_idx[sp] = 0
+        s_attempt[sp] = 0
+        s_count[sp] = count
+        s_slot0[sp] = slot0
+        s_stage[sp] = 1
+
+        action0 = actions[0] & ACTION_MASK
+        child, child_meta, child_blue, child_orange = _child(board, meta, blue_king, orange_king, action0)
+        nxt = sp + 1
+        s_board[nxt] = child
+        s_meta[nxt] = child_meta
+        s_bking[nxt] = child_blue
+        s_oking[nxt] = child_orange
+        s_rem[nxt] = remaining - 1
+        s_ply[nxt] = ply + 1
+        s_alpha[nxt] = -beta
+        s_beta[nxt] = -alpha
+        s_stage[nxt] = 0
+        sp = nxt
+        returning = False
 
 
-@njit(nogil=True)
+@njit(nogil=True, cache=True)
 def _iterations(board, meta, row_idx, blue, orange,
                 history_boards, history_metas, history_counts,
                 start_ms, deadline_ms, soft_ms,
-                max_depth, table, tt_gen, abort_flag):
+                max_depth, table, tt_gen, abort_flag, clock_addr):
+    stack_cap = max_depth + 4
+    visit_stack = (
+        np.empty(stack_cap, np.uint64),
+        np.empty(stack_cap, np.int64),
+        np.empty(stack_cap, np.int64),
+        np.empty(stack_cap, np.int64),
+        np.empty(stack_cap, np.int64),
+        np.empty(stack_cap, np.int64),
+        np.empty(stack_cap, np.int64),
+        np.empty(stack_cap, np.int64),
+        np.empty(stack_cap, np.int64),
+        np.empty(stack_cap, np.int64),
+        np.empty(stack_cap, np.int64),
+        np.empty(stack_cap, np.int64),
+        np.empty(stack_cap, np.int64),
+        np.empty(stack_cap, np.int64),
+        np.empty(stack_cap, np.int64),
+        np.empty(stack_cap, np.int64),
+        np.empty(stack_cap, np.int8),
+    )
     chosen = np.empty(MAX_ACTIONS, np.int64)
     clock = np.zeros(1, np.int64)
     outcome = _terminal(meta, blue, orange)
@@ -529,9 +710,9 @@ def _iterations(board, meta, row_idx, blue, orange,
     stable_iters = 0
 
     for depth in range(1, max_depth + 1):
-        if not legal or abort_flag[0] != 0 or _now_ms() >= deadline_ms:
+        if not legal or abort_flag[0] != 0 or _now_ms(clock_addr) >= deadline_ms:
             break
-        iter_start_ms = _now_ms()
+        iter_start_ms = _now_ms(clock_addr)
         alpha = -MATE
         result = 0
         found_win_score = -MATE
@@ -561,7 +742,7 @@ def _iterations(board, meta, row_idx, blue, orange,
             for attempt in range(2):
                 result = _visit(child, child_meta, row_idx, child_blue, child_orange, depth - 1, 1,
                                 c_alpha, c_beta, history, path, table, tt_gen, scratch, killers, hist_heur,
-                                clock, deadline_ms, abort_flag)
+                                clock, deadline_ms, abort_flag, clock_addr, visit_stack)
                 if result == UNRANKED or attempt == 1 or depth == 1:
                     break
                 s_try = -result
@@ -581,7 +762,7 @@ def _iterations(board, meta, row_idx, blue, orange,
             score = -result
             scores[index] = score
             if score >= MATE_THRESHOLD:
-                if abort_flag[0] != 0 or _now_ms() >= deadline_ms:
+                if abort_flag[0] != 0 or _now_ms(clock_addr) >= deadline_ms:
                     result = UNRANKED
                     break
                 if score > found_win_score:
@@ -593,8 +774,8 @@ def _iterations(board, meta, row_idx, blue, orange,
             if score > alpha:
                 alpha = score
 
-        if result == UNRANKED or abort_flag[0] != 0 or _now_ms() >= deadline_ms:
-            if found_win_action >= 0 and abort_flag[0] == 0 and _now_ms() < deadline_ms:
+        if result == UNRANKED or abort_flag[0] != 0 or _now_ms(clock_addr) >= deadline_ms:
+            if found_win_action >= 0 and abort_flag[0] == 0 and _now_ms(clock_addr) < deadline_ms:
                 chosen[0] = found_win_action
                 return depth, found_win_score, chosen[:1], clock[0]
             break
@@ -631,7 +812,7 @@ def _iterations(board, meta, row_idx, blue, orange,
             stable_iters = 1
 
         if soft_ms > 0:
-            now_ms = _now_ms()
+            now_ms = _now_ms(clock_addr)
             elapsed_ms = now_ms - start_ms
             iter_ms = now_ms - iter_start_ms
             rem_ms = deadline_ms - now_ms if deadline_ms > now_ms else np.uint64(0)
@@ -808,8 +989,10 @@ def reset_transposition_table():
 
 
 def warmup():
-    """Compile the fast zero-GIL native entry point used by production searches."""
+    """Compile or load the cached zero-GIL native entry point used by production searches."""
     global _WARMED
+    if _WARMED:
+        return
     small_tt = _new_table(128)
     abort = np.zeros(1, dtype=np.int8)
     empty_u64 = np.empty(0, dtype=np.uint64)
@@ -820,7 +1003,7 @@ def warmup():
         _iterations(board, np.int64(1 << 31), 1, 0, 15,
                     empty_u64, empty_i64, empty_i64,
                     now_ms, now_ms + np.uint64(120_000), np.uint64(0),
-                    2, small_tt, np.uint16(1), abort)
+                    2, small_tt, np.uint16(1), abort, _CLOCK_ADDR)
     else:
         _iterations_pyclock(board, np.int64(1 << 31), 1, 0, 15,
                             empty_u64, empty_i64, empty_i64,
@@ -857,7 +1040,7 @@ def search_detailed(position, history=(), *, deadline, max_depth=MAX_DEPTH,
         if use_fast_clock:
             return _iterations(
                 board, meta, row_idx, blue, orange, boards, metas, counts,
-                start_ms, deadline_ms, soft_ms, int(max_depth), tt_data, np.uint16(tt_gen), abort,
+                start_ms, deadline_ms, soft_ms, int(max_depth), tt_data, np.uint16(tt_gen), abort, _CLOCK_ADDR,
             )
         return _iterations_pyclock(
             board, meta, row_idx, blue, orange, boards, metas, counts,

@@ -345,7 +345,7 @@ class FluentTheme:
     def _install_checkbox(self, disabled_fill, outline_color, disabled_outline, tick_width):
         def indicator(selected=False, disabled=False):
             def paint(draw, dimensions, unit):
-                w, h = dimensions
+                w = h = dimensions[1]
                 fill = disabled_fill if disabled else self.accent if selected else SURFACE
                 outline = disabled_outline if disabled else (outline_color if outline_color != BORDER else self.accent) if selected else outline_color
                 draw.rounded_rectangle((unit, unit, w - unit, h - unit), radius=3 * unit,
@@ -355,7 +355,7 @@ class FluentTheme:
                               fill='#A0A0A0' if disabled else self.action_text,
                               width=max(1, round(unit * tick_width)))
 
-            return self.raster((18, 18), paint)
+            return self.raster((24, 18), paint)
 
         s = self.style
         name = f'{self.prefix}.check'

@@ -429,8 +429,13 @@ class RaftDiagnosticsRecorder:
         return archive_path
 
 
-def capture_and_inspect_live(stop_requested=lambda: False, *, base: Path | None = None) -> dict:
-    """Capture one live frame from the game window (zero clicks!), run model + solver, and save overlay."""
+def capture_and_inspect_live(
+    stop_requested=lambda: False,
+    *,
+    base: Path | None = None,
+    save_files: bool = False,
+) -> dict:
+    """Capture one live frame from the game window (zero clicks!), run model + solver, and optionally save files."""
     from win_window import GameWindow
 
     warmup_board_model()
@@ -447,6 +452,15 @@ def capture_and_inspect_live(stop_requested=lambda: False, *, base: Path | None 
         if choices:
             move_label = choices[0].label()
             move_info = {"move": move_label, "outcome": outcome, "depth": depth, "source": source}
+
+    if not save_files:
+        return {
+            "directory": None,
+            "overlay": None,
+            "inspection": inspection,
+            "recommendation": move_info,
+            "saved": False,
+        }
 
     root = (base or diagnostics_root()).resolve()
     root.mkdir(parents=True, exist_ok=True)
@@ -476,4 +490,5 @@ def capture_and_inspect_live(stop_requested=lambda: False, *, base: Path | None 
         "overlay": out_dir / "overlay.jpg",
         "inspection": inspection,
         "recommendation": move_info,
+        "saved": True,
     }

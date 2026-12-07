@@ -33,9 +33,9 @@ class FakeEmbeddedApp:
         self.language_label = Widget()
         self.language_choice = Widget()
         self.start_key = Variable('F8')
-        self.stop_key = Variable('INSERT')
+        self.stop_key = Variable('Insert')
         self.start_display = Variable('F8')
-        self.stop_display = Variable('INSERT')
+        self.stop_display = Variable('Insert')
         self.start_entry = Widget('pack')
         self.stop_entry = Widget('pack')
         self.field_frames = {'start': Widget(), 'stop': Widget(), 'target': Widget()}
@@ -203,7 +203,7 @@ class RuntimeContractTests(unittest.TestCase):
         change_language(app, '日本語')
         self.assertEqual(app.language.get(), '日本語')
         self.assertEqual(app.language_calls, ['日本語'])
-        self.assertEqual(shortcut_values(app), dict(start_key='F8', stop_key='INSERT'))
+        self.assertEqual(shortcut_values(app), dict(start_key='F8', stop_key='Insert'))
 
         apply_shared_settings(app, 'English', 'Ctrl+F7', 'Alt+F10')
         self.assertEqual(shortcut_values(app), dict(start_key='Ctrl+F7', stop_key='Alt+F10'))
@@ -215,7 +215,7 @@ class RuntimeContractTests(unittest.TestCase):
         app = FakeEmbeddedApp()
         with self.assertRaises(ValueError):
             apply_shared_settings(app, 'English', 'F8', 'Ctrl+F8')
-        self.assertEqual(shortcut_values(app), dict(start_key='F8', stop_key='INSERT'))
+        self.assertEqual(shortcut_values(app), dict(start_key='F8', stop_key='Insert'))
         self.assertEqual(app.language.get(), '繁體中文')
         self.assertEqual(app.suspended, [])
 
@@ -295,12 +295,14 @@ class RuntimeContractTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             channel = Path(temporary)
             app = FakeEmbeddedApp()
-            app.instructions, app.status = Caption(), Caption()
+            app.status = Caption()
             session = EmbeddedSession(SimpleNamespace(after=Mock()), app,
                 SimpleNamespace(id='fishing', fields=()), channel)
             app.status.text = 'Running'
             session.poll()
-            self.assertEqual(read_json(channel / 'status.json')['display_status'], 'Running')
+            status = read_json(channel / 'status.json')
+            self.assertEqual(status['display_status'], 'Running')
+            self.assertNotIn('instructions', status)
 
 
 if __name__ == '__main__':

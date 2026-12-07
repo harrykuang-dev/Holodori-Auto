@@ -75,3 +75,43 @@ class ForegroundTests(unittest.TestCase):
                 with patch.object(ui, 'shortcut_down', return_value=False):
                     ui.PukaPukaApp.poll(app)
                 self.assertEqual(app.start.call_count, int(should_start))
+
+    def test_prewarm_reuse_and_interruptible_wait(self):
+        from threading import Event
+
+        # Completed prewarm is reused with zero duplicate warmup calls.
+        done = Event()
+        done.set()
+        app = SimpleNamespace(
+            messages=SimpleQueue(), stop_event=Event(),
+            _warmup_done=done, _warmup_started=True,
+        )
+        with (patch.object(ui, 'warmup_native_search') as w_search,
+              patch.object(ui, 'warmup_board_model') as w_board,
+              patch.object(ui, 'GameWindow'),
+              patch.object(ui, 'run')):
+            ui.PukaPukaApp.play(app, 1, auto_refill=False)
+        w_search.assert_not_called()
+        w_board.assert_not_called()
+
+        # In-flight prewarm aborts cleanly if stop_event is set while waiting.
+        pending = Event()
+        stop_ev = Event()
+        stop_ev.set()
+        app2 = SimpleNamespace(
+            messages=SimpleQueue(), stop_event=stop_ev,
+            _warmup_done=pending, _warmup_started=True,
+        )
+        with (patch.object(ui, 'GameWindow') as gw,
+              patch.object(ui, 'run') as run_fn):
+            ui.PukaPukaApp.play(app2, 1, auto_refill=False)
+        gw.assert_not_called()
+        run_fn.assert_not_called()
+        self.assertEqual(app2.messages.get_nowait(), ('stopped',))
+
+        # Smoke mode must never launch prewarming.
+        smoke_app = SimpleNamespace(
+            closing=False, smoke=True, _prewarm_job=None, _warmup_started=False,
+        )
+        ui.PukaPukaApp.start_prewarm(smoke_app)
+        self.assertFalse(smoke_app._warmup_started)

@@ -28,7 +28,7 @@ class SharedSettingsTests(unittest.TestCase):
     def test_defaults_without_creating_settings_or_changing_returned_defaults(self):
         self.assertEqual(settings.settings_path(), self.shared)
         loaded = settings.load_settings()
-        self.assertEqual(loaded, {'language': '繁體中文', 'start_key': 'F8', 'stop_key': 'INSERT'})
+        self.assertEqual(loaded, {'language': '繁體中文', 'start_key': 'F8', 'stop_key': 'Insert'})
         loaded['language'] = 'English'
         self.assertEqual(settings.load_settings()['language'], '繁體中文')
         self.assertFalse(self.shared.exists())
@@ -40,7 +40,7 @@ class SharedSettingsTests(unittest.TestCase):
         records.write_bytes(b'original records')
         before = self.legacy.read_bytes()
         loaded = settings.load_settings()
-        self.assertEqual(loaded, {'language': 'English', 'start_key': 'Ctrl+Alt+F7', 'stop_key': 'ESC'})
+        self.assertEqual(loaded, {'language': 'English', 'start_key': 'Ctrl+Alt+F7', 'stop_key': 'Esc'})
         self.assertEqual(self.legacy.read_bytes(), before)
         self.assertEqual(records.read_bytes(), b'original records')
         self.assertFalse(self.shared.exists())
@@ -48,7 +48,26 @@ class SharedSettingsTests(unittest.TestCase):
     def test_shared_settings_take_precedence_over_legacy(self):
         self.write(self.legacy, {'language': 'English', 'start_key': 'F9', 'stop_key': 'F10'})
         settings.save_settings({'language': '日本語', 'start_key': 'Shift+F8', 'stop_key': 'INSERT'})
-        self.assertEqual(settings.load_settings(), {'language': '日本語', 'start_key': 'Shift+F8', 'stop_key': 'INSERT'})
+        self.assertEqual(settings.load_settings(), {'language': '日本語', 'start_key': 'Shift+F8', 'stop_key': 'Insert'})
+
+    def test_legacy_uppercase_named_keys_load_as_standard_camelcase(self):
+        self.write(self.shared, {'language': '简体中文', 'start_key': 'PAGEUP', 'stop_key': 'PAGEDOWN'})
+        self.assertEqual(
+            settings.load_settings(),
+            {'language': '简体中文', 'start_key': 'PageUp', 'stop_key': 'PageDown'},
+        )
+        for raw, expected in (
+            ('PAGEUP', 'PageUp'), ('pageup', 'PageUp'), ('PAGEDOWN', 'PageDown'),
+            ('INSERT', 'Insert'), ('ESC', 'Esc'), ('Escape', 'Esc'),
+            ('CAPSLOCK', 'CapsLock'), ('PRINTSCREEN', 'PrintScreen'),
+            ('BACKSPACE', 'Backspace'), ('NUM0', 'Num0'), ('CTRL+SHIFT+PAGEDOWN', 'Ctrl+Shift+PageDown'),
+        ):
+            with self.subTest(raw=raw):
+                self.assertEqual(settings.canonical_hotkey(raw), expected)
+        self.assertEqual(settings.captured_hotkey('Prior', 0, 0x21), 'PageUp')
+        self.assertEqual(settings.captured_hotkey('Next', 0, 0x22), 'PageDown')
+        self.assertEqual(settings.captured_hotkey('Insert', 0, 0x2D), 'Insert')
+        self.assertEqual(settings.captured_hotkey('Caps_Lock', 0, 0x14), 'CapsLock')
 
     def test_invalid_shared_data_falls_back_without_overwriting_shared_or_legacy(self):
         self.write(self.legacy, {'language': 'English', 'start_key': 'F9', 'stop_key': 'F10'})
@@ -95,7 +114,7 @@ class SharedSettingsTests(unittest.TestCase):
         for language in settings.LANGUAGES:
             with self.subTest(language=language):
                 settings.save_settings({'language': language, 'start_key': 'shift + ctrl + a', 'stop_key': 'Escape'})
-                self.assertEqual(settings.load_settings(), {'language': language, 'start_key': 'Ctrl+Shift+A', 'stop_key': 'ESC'})
+                self.assertEqual(settings.load_settings(), {'language': language, 'start_key': 'Ctrl+Shift+A', 'stop_key': 'Esc'})
         self.assertEqual(self.legacy.read_bytes(), legacy_before)
         self.assertEqual(list(self.shared.parent.glob('.settings-*.tmp')), [])
 

@@ -63,6 +63,7 @@ def configure_shared_field_colors(theme):
         combo = f'{module.id}.combo'
         focused = theme.rounded(surface, module.accent, 4, surface, (320, 48))
         style.element_create(combo, 'image', neutral, ('focus', focused), border=theme.px(6),
+                             padding=(1, theme.px(6), theme.px(4), theme.px(6)),
                              width=theme.px(13), height=theme.px(13), sticky='nswe')
         style.layout(f'{module.id}.TCombobox', [(combo, language_layout)])
 
@@ -129,7 +130,7 @@ class HolodoriApp:
         self.theme = family_theme(root, self.px)
         configure_shared_field_colors(self.theme)
         self.language = tk.StringVar(root, self.settings['language'])
-        self.shared_card = ttk.Frame(root, style='Card.TFrame', padding=self.px(12))
+        self.shared_card = ttk.Frame(root, style='Card.TFrame', padding=(self.px(16), self.px(12)))
         self.shared_card.pack(fill='x', padx=self.px(20), pady=(0,self.px(8)))
         self.shared_card.columnconfigure(1, weight=1)
         self.setting_labels = []
@@ -138,7 +139,8 @@ class HolodoriApp:
             label.grid(row=row, column=0, sticky='w', padx=(0,self.px(16)), pady=self.px(4))
             self.setting_labels.append(label)
         self.language_choice = ttk.Combobox(self.shared_card, textvariable=self.language,
-            values=tuple(LABELS), state='disabled', width=14, font=('Segoe UI',10))
+            values=tuple(LABELS), state='disabled', width=14, font=('Segoe UI',10),
+            style=f'{initial}.TCombobox')
         self.language_choice.grid(row=0, column=1, sticky='ew', pady=self.px(4))
         self.language_choice.bind('<<ComboboxSelected>>', self.change_language)
         self.shortcut_displays, self.shortcut_entries, self.shortcut_frames = {}, {}, {}
@@ -181,16 +183,13 @@ class HolodoriApp:
                 button.configure(image=icon, compound='top')
             self.buttons[module.id] = button
         self.navigation.bind('<Configure>', self.wrap_tab_labels)
-        self.navigation.pack_configure(before=self.shared_card, pady=(self.px(12),self.px(8)))
+        self.navigation.pack_configure(before=self.shared_card, pady=(self.px(12),self.px(6)))
         self.intro = tk.Frame(root, bg=BG)
-        self.intro.pack(before=self.shared_card, fill='x', padx=self.px(20), pady=(0,self.px(12)))
-        self.instructions = tk.Label(self.intro, bg=BG, fg=MUTED, font=('Segoe UI',10),
-                                     justify='left', anchor='w')
-        self.instructions.pack(fill='x')
+        self.intro.pack(before=self.shared_card, fill='x', padx=self.px(20), pady=(0,self.px(8)))
         self.status = tk.Label(self.intro, bg=BG, fg='#6D43AA', font=('Segoe UI',10),
                                justify='left', anchor='w')
-        self.status.pack(fill='x', pady=(self.px(8),0))
-        self.intro.bind('<Configure>', lambda event: self.instructions.configure(wraplength=event.width))
+        self.status.pack(fill='x')
+        self.intro.bind('<Configure>', lambda event: self.status.configure(wraplength=event.width))
         self.body = tk.Frame(root, bg=BG)
         self.body.pack(fill='both', expand=True)
         self.container = None
@@ -411,7 +410,6 @@ class HolodoriApp:
         self.placeholder.lift()
         self.reload.pack_forget()
         self.progress.configure(text=LABELS[self.language.get()][4])
-        self.instructions.configure(text='')
         self.status.configure(text=LABELS[self.language.get()][4], fg=BY_ID[module_id].accent)
         self.language_choice.configure(style=f'{module_id}.TCombobox')
         self.note.configure(text='')
@@ -478,8 +476,7 @@ class HolodoriApp:
     def _read_status(self):
         status = read_json(self.channel / 'status.json', {})
         self.last_status = status
-        if hasattr(self,'instructions'):
-            self.instructions.configure(text=status.get('instructions',''))
+        if hasattr(self,'status'):
             self.status.configure(text=status.get('display_status',''),
                                   fg=status.get('status_color') or '#6D43AA')
         gap = status.get('layout', {}).get('card_gap')

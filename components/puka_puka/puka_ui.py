@@ -1,95 +1,161 @@
 """Embedded page for consecutive solo Puka Puka Fight matches."""
 
 from contextlib import closing
+import ctypes
 import os
+from pathlib import Path
 from queue import Empty, SimpleQueue
-from threading import Event, Thread
+import sys
+from threading import Event, Lock, Thread
+import time
 import tkinter as tk
 from tkinter import ttk
+import webbrowser
 
-from board_model import warmup_board_model
-from diagnostics import RaftDiagnosticsRecorder, capture_and_inspect_live, diagnostics_root, format_board_grid
 from holodori.global_hotkey import GlobalHotkey
 from holodori.modules import BY_ID
-from holodori.physical_keys import parse_stop_hotkey, shortcut_pressed
-from holodori.tk_theme import FluentTheme
-from pilot import run
-from solver import warmup_native_search
-from win_window import GameWindow, key
+from holodori.physical_keys import canonical_hotkey, parse_stop_hotkey, shortcut_pressed
+from holodori.tk_theme import BG, FluentTheme, SURFACE, center_dialog
 
 
 ACCENT = BY_ID['puka_puka'].accent
-GAME_NAMES = {
-    '繁體中文': '漂漂大亂鬥', 'English': 'Puka Puka Fight', '日本語': 'ぷかぷかファイト',
-    '한국어': '둥실둥실 파이트', 'Indonesian': 'Puka Puka Fight', '简体中文': '浮排大战',
-}
+PROJECT_URL = 'https://github.com/harrykuang-dev/Holodori-Auto'
+_KEY_STATE = None
+
 COPY = {
     '繁體中文': (
-        '先進入{game}，再點擊「開始」',
         '局數上限', '已完成：{done} / {target} 局', '開始', '停止', '等待開始', '正在切換到遊戲…',
         '遊玩中', '正在停止', '已停止', '已達局數上限', '請輸入 1 至 9999 局。',
         '等待單人入口或關卡選單…', '等待棋盤…', '等待結算與領獎…',
-        '落子 {moves}（{plies} 手）', '依照遊戲流程前進，兩種模式合計局數。', '關閉',
+        '落子 {moves}（{plies} 手）', '關閉',
         '自動補充能量', '正在補充能量…', '無法註冊 {key}，請更換開始快捷鍵或點擊「開始」。',
         '估算走法 {moves}', '已確認對手落子',
-        '記錄辨識診斷', '即時盤面健檢', '診斷資料夾',
-        '正在擷取遊戲畫面進行辨識健檢…', '診斷包已儲存：{path}'),
+        '開發者模式', '試算當前局面',
+        '正在擷取遊戲畫面並試算當前局面…', '診斷資料已儲存：{path}',
+        '開發者模式說明',
+        '對局期間會儲存棋盤辨識結果、標註每格機率的疊圖、近期畫面與耗時摘要，用於定位與排查異常；點擊「試算當前局面」時亦會將截圖與標註疊圖寫入磁碟。未開啟時不會寫入任何檔案，資料不會自動上傳。',
+        '診斷資料位於：',
+        '每次對局會建立以日期時間命名的資料夾與 diagnostics.zip。如遇異常，可透過下方項目地址提交 GitHub issue，附上問題描述與診斷包。開啟開發者模式會增加效能負擔。',
+        '項目地址：'),
     'English': (
-        'Open {game}, then click Start.',
         'Match limit', 'Completed: {done} / {target} rounds', 'Start', 'Stop', 'Ready', 'Switching to the game…',
         'Playing', 'Stopping', 'Stopped', 'Match limit reached', 'Enter 1 to 9999 matches.',
         'Waiting for the solo lobby or stage menu…', 'Waiting for the board…', 'Waiting for results and rewards…',
-        'Move {moves} ({plies} plies)', 'The match limit applies across both modes.', 'Close',
+        'Move {moves} ({plies} plies)', 'Close',
         'Automatically refill energy', 'Refilling energy…', 'Could not register {key}. Choose another shortcut or click Start.',
         'Estimated best move {moves}', 'Confirmed the opponent’s move',
-        'Record vision diagnostics', 'Inspect Board', 'Diagnostics Folder',
-        'Capturing one live frame for vision inspection…', 'Diagnostics saved: {path}'),
+        'Developer mode', 'Analyze Board',
+        'Capturing one live frame to analyze the board…', 'Diagnostics saved: {path}',
+        'Developer mode information',
+        'Saves board recognition results, annotated confidence overlays, recent frames, and timing summaries during matches for troubleshooting. Clicking “Analyze Board” also saves screenshots and overlays to disk when enabled; when disabled, no files are written. Data is never uploaded automatically.',
+        'Diagnostic files:',
+        'Each match creates a timestamped folder and diagnostics.zip. If a problem occurs, attach it to a GitHub issue via the project link below with a description. Developer mode adds processing overhead.',
+        'Project:'),
     '日本語': (
-        '「{game}」を開いてから「開始」をクリックしてください。',
         '対局数の上限', '完了：{done} / {target} 回', '開始', '停止', '待機中', 'ゲームに切り替え中…',
         '対局中', '停止中', '停止しました', '設定した対局数に到達', '1〜9999の対局数を入力してください。',
         'ソロ画面またはステージ選択を待機中…', '盤面を待機中…', '結果と報酬を待機中…',
-        '着手 {moves}（{plies}手）', '対局数の上限は両モードの合計です。', '閉じる',
+        '着手 {moves}（{plies}手）', '閉じる',
         'エネルギーを自動回復', 'エネルギーを回復中…', '{key} を登録できません。別のキーか開始ボタンを使ってください。',
         '探索で選んだ手 {moves}', '相手の着手を確認しました',
-        '認識診断を記録', '盤面を診断', '診断フォルダ',
-        'ゲーム画面を1枚取得して認識を確認中…', '診断パックを保存：{path}'),
+        '開発者モード', '現局面を解析',
+        'ゲーム画面を1枚取得して現局面を解析中…', '診断データを保存：{path}',
+        '開発者モードの説明',
+        '対局中の盤面認識結果、各マスの確信度オーバーレイ、直近フレーム、処理時間の概要を保存します。有効時は「現局面を解析」でも画像とオーバーレイを保存します（無効時はファイルを一切保存しません）。自動アップロードは行いません。',
+        '診断データの保存先：',
+        '実行ごとに日時付きフォルダーと diagnostics.zip を作成します。問題が発生した場合は、下記のプロジェクトから GitHub issue に状況と診断パックを添付してください。有効にすると処理負荷が増えます。',
+        'プロジェクト：'),
     '한국어': (
-        '{game}에 입장한 뒤 ‘시작’을 클릭하세요.',
         '대국 수 제한', '완료: {done} / {target} 라운드', '시작', '중지', '준비', '게임으로 전환 중…',
         '진행 중', '중지 중', '중지됨', '대국 수 제한에 도달', '1~9999 사이의 대국 수를 입력하세요.',
         '솔로 화면 또는 스테이지 선택 대기 중…', '게임판 대기 중…', '결과 및 보상 대기 중…',
-        '착수 {moves} ({plies}수)', '두 모드의 대국 수를 합산합니다.', '닫기',
+        '착수 {moves} ({plies}수)', '닫기',
         '에너지 자동 충전', '에너지 충전 중…', '{key} 등록 실패. 다른 단축키나 시작 버튼을 사용하세요.',
         '탐색으로 고른 수 {moves}', '상대의 착수를 확인했습니다',
-        '인식 진단 기록', '판면 점검', '진단 폴더',
-        '게임 화면을 1장 캡처해 인식을 점검하는 중…', '진단 파일 저장됨: {path}'),
+        '개발자 모드', '현재 국면 분석',
+        '게임 화면을 1장 캡처해 현재 국면을 분석하는 중…', '진단 파일 저장됨: {path}',
+        '개발자 모드 안내',
+        '대국 중 판면 인식 결과, 칸별 신뢰도 오버레이, 최근 프레임 및 처리 시간 요약을 저장합니다. 활성화 시 ‘현재 국면 분석’에서도 스크린샷과 오버레이를 저장하며, 비활성화 시 파일을 전혀 저장하지 않습니다. 자료는 자동으로 업로드되지 않습니다.',
+        '진단 자료 위치:',
+        '실행마다 날짜와 시간이 포함된 폴더와 diagnostics.zip을 생성합니다. 문제가 생기면 아래 프로젝트 링크의 GitHub issue에 설명과 진단 파일을 첨부하세요. 활성화하면 처리 부하가 늘어납니다.',
+        '프로젝트:'),
     'Indonesian': (
-        'Buka {game}, lalu klik Mulai.',
         'Batas pertandingan', 'Selesai: {done} / {target} ronde', 'Mulai', 'Berhenti', 'Siap', 'Beralih ke game…',
         'Sedang bermain', 'Menghentikan', 'Berhenti', 'Batas pertandingan tercapai', 'Masukkan 1 hingga 9999 pertandingan.',
         'Menunggu lobi solo atau menu level…', 'Menunggu papan…', 'Menunggu hasil dan hadiah…',
-        'Langkah {moves} ({plies} giliran)', 'Batas dihitung untuk kedua mode.', 'Tutup',
+        'Langkah {moves} ({plies} giliran)', 'Tutup',
         'Isi ulang energi otomatis', 'Mengisi ulang energi…', 'Tidak dapat mendaftarkan {key}. Gunakan pintasan lain atau klik Mulai.',
         'Perkiraan langkah terbaik {moves}', 'Langkah lawan terkonfirmasi',
-        'Rekam diagnostik visi', 'Periksa Papan', 'Folder Diagnostik',
-        'Mengambil satu frame untuk pemeriksaan visi…', 'Diagnostik tersimpan: {path}'),
+        'Mode pengembang', 'Analisis Papan',
+        'Mengambil satu frame untuk menganalisis papan…', 'Diagnostik tersimpan: {path}',
+        'Penjelasan mode pengembang',
+        'Menyimpan hasil pengenalan papan, overlay keyakinan beranotasi, frame terbaru, dan ringkasan waktu selama pertandingan untuk diagnosis masalah. Saat aktif, “Analisis Papan” juga menyimpan tangkapan layar dan overlay; saat nonaktif, tidak ada file yang disimpan. Data tidak diunggah otomatis.',
+        'Lokasi data diagnostik:',
+        'Setiap sesi membuat folder bertanggal dan diagnostics.zip. Jika terjadi masalah, lampirkan pada issue GitHub melalui tautan proyek di bawah beserta penjelasannya. Mode pengembang menambah beban pemrosesan.',
+        'Proyek:'),
     '简体中文': (
-        '先进入{game}，再点击「开始」',
         '局数上限', '已完成：{done} / {target} 局', '开始', '停止', '等待开始', '正在切换到游戏…',
         '游玩中', '正在停止', '已停止', '已达局数上限', '请输入 1 至 9999 局。',
         '等待单人入口或关卡菜单…', '等待棋盘…', '等待结算和领奖…',
-        '落子 {moves}（{plies} 手）', '按游戏进度推进，两种模式合计局数。', '关闭',
+        '落子 {moves}（{plies} 手）', '关闭',
         '自动补充能量', '正在补充能量…', '无法注册 {key}，请更换开始快捷键或点击「开始」。',
         '估算走法 {moves}', '已确认对手落子',
-        '记录识别诊断', '即时盘面体检', '诊断文件夹',
-        '正在抓取游戏画面进行识别体检…', '诊断包已保存：{path}'),
+        '开发者模式', '试算当前局面',
+        '正在抓取游戏画面并试算当前局面…', '诊断资料已保存：{path}',
+        '开发者模式说明',
+        '对局期间会保存棋盘识别结果、标注每格概率的叠图、近期画面与耗时摘要，用于定位与排查异常；点击「试算当前局面」时也会将截图与标注叠图写入磁盘。未开启时不会写入任何文件，资料不会自动上传。',
+        '诊断资料位于：',
+        '每次对局会建立以日期时间命名的文件夹与 diagnostics.zip。如遇异常，可通过下方项目地址提交 GitHub issue，附上问题描述与诊断包。开启开发者模式会增加性能负担。',
+        '项目地址：'),
 }
-TEXT_FIELDS = ('instructions', 'limit', 'progress', 'start', 'stop', 'ready', 'starting',
-               'playing', 'stopping', 'stopped', 'finished', 'invalid',
-               'waiting_entry', 'waiting_board', 'waiting_result', 'move', 'help', 'close',
-               'auto_refill', 'refilling', 'shortcut_unavailable', 'estimated_move', 'reply',
-               'diagnostics', 'inspect_board', 'open_diagnostics', 'inspecting', 'diagnostics_saved')
+TEXT_FIELDS = (
+    'limit', 'progress', 'start', 'stop', 'ready', 'starting',
+    'playing', 'stopping', 'stopped', 'finished', 'invalid',
+    'waiting_entry', 'waiting_board', 'waiting_result', 'move', 'close',
+    'auto_refill', 'refilling', 'shortcut_unavailable', 'estimated_move', 'reply',
+    'diagnostics', 'inspect_board', 'inspecting', 'diagnostics_saved',
+    'developer_help_title', 'diagnostic_body', 'diagnostic_folder', 'diagnostic_detail', 'project',
+)
+
+
+def _diagnostics_root() -> Path:
+    base = Path(os.environ.get('LOCALAPPDATA', str(Path.cwd())))
+    return base / 'Holodori-Auto' / 'puka_puka' / 'diagnostics'
+
+
+def warmup_board_model():
+    from board_model import warmup_board_model as _warmup
+    return _warmup()
+
+
+def warmup_native_search():
+    from solver import warmup_native_search as _warmup
+    return _warmup()
+
+
+def warmup_opening_book():
+    from opening_book import get_book
+    return get_book()
+
+
+def GameWindow(*args, **kwargs):
+    from win_window import GameWindow as _GameWindow
+    return _GameWindow(*args, **kwargs)
+
+
+def run(*args, **kwargs):
+    from pilot import run as _run
+    return _run(*args, **kwargs)
+
+
+def _key_state(vk):
+    global _KEY_STATE
+    if _KEY_STATE is None:
+        fn = ctypes.WinDLL('user32', use_last_error=True).GetAsyncKeyState
+        fn.argtypes = (ctypes.c_int,)
+        fn.restype = ctypes.c_short
+        _KEY_STATE = fn
+    return _KEY_STATE(vk)
 
 
 def match_limit(value):
@@ -99,52 +165,7 @@ def match_limit(value):
 
 
 def shortcut_down(shortcut):
-    return shortcut_pressed(shortcut, key)
-
-
-def configure_card_checkbox(theme):
-    style = theme.style
-    surface = style.lookup('Card.TFrame', 'background')
-
-    def indicator(selected=False, disabled=False):
-        def paint(draw, size, _unit):
-            w, h = size
-            unit = w/18
-            fill = '#E5E5E5' if disabled else ACCENT if selected else surface
-            border = fill if selected or disabled else '#D1D1D1'
-            draw.rounded_rectangle((unit, unit, w-unit, h-unit), radius=3*unit,
-                                   fill=fill, outline=border, width=round(unit))
-            if selected:
-                draw.line([(w*.25, h*.5), (w*.43, h*.68), (w*.76, h*.32)],
-                          fill='#A0A0A0' if disabled else '#FFFFFF', width=round(unit*1.5))
-        return theme.raster((18, 18), paint)
-
-    style.element_create('Puka.check', 'image', indicator(),
-                         ('disabled', 'selected', indicator(True, True)),
-                         ('disabled', indicator(disabled=True)), ('selected', indicator(True)), sticky='')
-    style.layout('Card.TCheckbutton', [('Checkbutton.padding', {'sticky': 'nswe', 'children': [
-        ('Puka.check', {'side': 'left'}), ('Checkbutton.focus', {'side': 'left', 'sticky': 'nswe',
-         'children': [('Checkbutton.label', {'sticky': 'nswe'})]})]})])
-    style.configure('Card.TCheckbutton', background=surface, padding=0,
-                    indicatormargin=(0, 0, theme.px(6), 0))
-    style.map('Card.TCheckbutton', background=[('disabled', surface), ('active', surface)],
-              foreground=[('disabled', '#A0A0A0')])
-
-
-def configure_start_button(theme):
-    style = theme.style
-    background = style.lookup('Primary.TButton', 'background')
-    [(_, layout)] = style.layout('Primary.TButton')
-
-    def tile(fill, border=None):
-        return theme.rounded(fill, border or fill, 6, background)
-
-    style.element_create('Puka.start', 'image', tile(ACCENT),
-                         ('disabled', tile('#F0F0F0', '#EEEEEE')),
-                         ('pressed', tile('#0C6168')), ('active', tile('#0E7077')),
-                         ('focus', tile(ACCENT, '#084A50')), border=theme.px(6),
-                         width=theme.px(17), height=theme.px(17), sticky='nswe')
-    style.layout('Puka.Primary.TButton', [('Puka.start', layout)])
+    return shortcut_pressed(shortcut, _key_state)
 
 
 class PukaPukaApp:
@@ -165,62 +186,49 @@ class PukaPukaApp:
         self.stop_held = False
         self.start_generation = 0
         self.start_listener = None
+        self._warmup_lock = Lock()
+        self._warmup_done = Event()
+        self._warmup_started = False
+        self._warmup_thread = None
+        self._prewarm_job = None
         self.language = tk.StringVar(root, '繁體中文')
         self.start_key = tk.StringVar(root, 'F8')
-        self.stop_key = tk.StringVar(root, 'INSERT')
+        self.stop_key = tk.StringVar(root, 'Insert')
         self.rounds = tk.StringVar(root, '1')
         self.auto_refill = tk.BooleanVar(root, False)
         self.diagnostics = tk.BooleanVar(root, False)
         scale = root.winfo_fpixels('1i') / 96
-        self.px = lambda value: round(value*scale)
+        self.scale = scale
+        self.px = lambda value: round(value * scale)
         root.geometry(f'{self.px(500)}x{self.px(780)}')
         root.minsize(self.px(400), self.px(580))
-        root.configure(bg='#F5F5F5')
+        root.configure(bg=BG)
         root.columnconfigure(0, weight=1)
         root.rowconfigure(0, weight=1)
-        self.theme = FluentTheme(root, self.px)
+        self.theme = FluentTheme(
+            root, self.px,
+            accent=ACCENT, hover='#0E7077', pressed='#0C6168',
+            action_text='#FFFFFF', focus_border=ACCENT, primary_focus='#084A50',
+            prefix='Puka',
+            stop_icon_color='#242424',
+            info_name='PageInfo', info_backdrop=BG,
+            info_hover='#DDF1F1', info_pressed='#CBE6E6', info_padding=0,
+            has_subtle=False, has_checkbox=True,
+        )
+        style = self.theme.style
+        style.configure('Page.TCheckbutton', background=BG)
+        style.map('Page.TCheckbutton', background=[('disabled', BG), ('active', BG)],
+                  foreground=[('disabled', '#A0A0A0')])
+        style.configure('Card.TCheckbutton', background=SURFACE)
+        style.map('Card.TCheckbutton', background=[('disabled', SURFACE), ('active', SURFACE)],
+                  foreground=[('disabled', '#A0A0A0')])
+        self.theme.button('CardAction', SURFACE, '#F5F5F5', '#EBEBEB', '#242424', '#D1D1D1', backdrop=SURFACE)
+
         self.main = ttk.Frame(root, padding=(self.px(20), 0))
         self.main.grid(sticky='nsew')
         self.main.columnconfigure(0, weight=1)
-        self.main.rowconfigure(3, weight=1)
-        self.instructions = ttk.Label(root)
+        self.main.rowconfigure(4, weight=1)
         self.status = tk.Label(root, fg=ACCENT)
-
-        settings = ttk.Frame(self.main, style='Card.TFrame', padding=self.px(16))
-        settings.grid(row=1, column=0, sticky='ew', pady=(0, self.px(12)))
-        settings.columnconfigure(1, weight=1)
-        self.limit_label = ttk.Label(settings, style='Card.TLabel')
-        self.limit_label.grid(row=0, column=0, padx=(0, self.px(12)), sticky='w')
-        round_field = self.theme.rounded
-        style = self.theme.style
-        inset = self.px(5) + 1
-        style.element_create('MatchLimit.field', 'image', round_field('#FFFFFF', '#D1D1D1', 4, '#FFFFFF'),
-                             ('disabled', round_field('#F0F0F0', '#E5E5E5', 4, '#FFFFFF')),
-                             ('focus', round_field('#FFFFFF', ACCENT, 4, '#FFFFFF')),
-                             border=(self.px(6), inset, self.px(6), inset),
-                             width=self.px(13), height=2*inset+1, sticky='nswe')
-        style.layout('MatchLimit.TEntry', [('MatchLimit.field', {'sticky': 'nswe', 'children': [
-            ('Entry.padding', {'sticky': 'nswe', 'children': [('Entry.textarea', {'sticky': 'nswe'})]})]})])
-        style.configure('MatchLimit.TEntry', padding=(self.px(8), 0), borderwidth=0)
-        self.entry = ttk.Entry(settings, style='MatchLimit.TEntry', textvariable=self.rounds,
-                               width=12, font=('Segoe UI', 10))
-        self.entry.grid(row=0, column=1, sticky='ew', pady=self.px(6))
-        help_button = ttk.Button(settings, style='Info.TButton', image=self.theme.help_icon, command=self.show_help)
-        help_button.grid(row=0, column=2, padx=(self.px(8), 0))
-        configure_card_checkbox(self.theme)
-        self.refill_checkbox = ttk.Checkbutton(settings, style='Card.TCheckbutton', variable=self.auto_refill)
-        self.refill_checkbox.grid(row=1, column=0, columnspan=3, sticky='w', pady=(self.px(6), 0))
-        self.diagnostics_checkbox = ttk.Checkbutton(settings, style='Card.TCheckbutton', variable=self.diagnostics)
-        self.diagnostics_checkbox.grid(row=2, column=0, columnspan=3, sticky='w', pady=(self.px(6), 0))
-
-        self.theme.button('CardAction', '#FFFFFF', '#F5F5F5', '#EBEBEB', '#242424', '#D1D1D1', backdrop='#FFFFFF')
-        diag_tools = ttk.Frame(settings, style='Surface.TFrame')
-        diag_tools.grid(row=3, column=0, columnspan=3, sticky='ew', pady=(self.px(10), 0))
-        diag_tools.columnconfigure((0, 1), weight=1, uniform='puka_diag')
-        self.inspect_button = ttk.Button(diag_tools, style='CardAction.TButton', command=self.inspect_board)
-        self.inspect_button.grid(row=0, column=0, sticky='ew', padx=(0, self.px(6)))
-        self.diag_folder_button = ttk.Button(diag_tools, style='CardAction.TButton', command=self.open_diagnostics)
-        self.diag_folder_button.grid(row=0, column=1, sticky='ew', padx=(self.px(6), 0))
 
         progress = ttk.Frame(self.main, style='Card.TFrame', padding=self.px(16))
         progress.grid(row=0, column=0, sticky='ew', pady=(0, self.px(12)))
@@ -228,13 +236,37 @@ class PukaPukaApp:
         self.count_label = ttk.Label(progress, style='Count.TLabel', justify='left')
         self.count_label.grid(row=0, column=0, sticky='ew')
         progress.bind('<Configure>', lambda event: self.count_label.configure(
-            wraplength=max(1, event.width-self.px(32))))
+            wraplength=max(1, event.width - self.px(32))))
+
+        settings = ttk.Frame(self.main, style='Card.TFrame', padding=self.px(16))
+        settings.grid(row=1, column=0, sticky='ew', pady=(0, self.px(12)))
+        settings.columnconfigure(1, weight=1)
+        self.limit_label = ttk.Label(settings, style='Card.TLabel')
+        self.limit_label.grid(row=0, column=0, padx=(0, self.px(16)), sticky='w')
+        round_field = self.theme.rounded
+        inset = self.px(5) + 1
+        style.element_create('MatchLimit.field', 'image', round_field(SURFACE, '#D1D1D1', 4, SURFACE),
+                             ('disabled', round_field('#F0F0F0', '#E5E5E5', 4, SURFACE)),
+                             ('focus', round_field(SURFACE, ACCENT, 4, SURFACE)),
+                             border=(self.px(6), inset, self.px(6), inset),
+                             width=self.px(13), height=2 * inset + 1, sticky='nswe')
+        style.layout('MatchLimit.TEntry', [('MatchLimit.field', {'sticky': 'nswe', 'children': [
+            ('Entry.padding', {'sticky': 'nswe', 'children': [('Entry.textarea', {'sticky': 'nswe'})]})]})])
+        style.configure('MatchLimit.TEntry', padding=(self.px(8), 0), borderwidth=0)
+        self.entry = ttk.Entry(settings, style='MatchLimit.TEntry', textvariable=self.rounds,
+                               width=12, font=('Segoe UI', 10))
+        self.entry.grid(row=0, column=1, sticky='ew', pady=self.px(6))
+
+        self.refill_checkbox = ttk.Checkbutton(settings, style='Card.TCheckbutton', variable=self.auto_refill)
+        self.refill_checkbox.grid(row=1, column=0, columnspan=2, sticky='w', pady=(self.px(8), 0))
+
+        self.inspect_button = ttk.Button(settings, style='CardAction.TButton', command=self.inspect_board)
+        self.inspect_button.grid(row=2, column=0, columnspan=2, sticky='ew', pady=(self.px(10), 0))
 
         controls = ttk.Frame(self.main)
-        controls.grid(row=2, column=0, sticky='ew')
+        controls.grid(row=2, column=0, sticky='ew', pady=(0, self.px(12)))
         controls.columnconfigure((0, 1), weight=1, uniform='puka')
-        configure_start_button(self.theme)
-        self.start_button = ttk.Button(controls, style='Puka.Primary.TButton', command=self.start,
+        self.start_button = ttk.Button(controls, style='Primary.TButton', command=self.start,
                                        image=(self.theme.play_icons['normal'], 'disabled', self.theme.play_icons['disabled']),
                                        compound='left')
         self.start_button.grid(row=0, column=0, sticky='nsew', padx=(0, self.px(6)))
@@ -243,10 +275,20 @@ class PukaPukaApp:
                                       compound='left')
         self.stop_button.grid(row=0, column=1, sticky='nsew', padx=(self.px(6), 0))
 
+        developer_row = ttk.Frame(self.main)
+        developer_row.grid(row=3, column=0, sticky='ew', pady=(0, self.px(12)))
+        self.diagnostics_checkbox = ttk.Checkbutton(developer_row, style='Page.TCheckbutton', variable=self.diagnostics)
+        self.diagnostics_checkbox.pack(side='left')
+        self.developer_help = ttk.Button(
+            developer_row, image=self.theme.help_icon, style='PageInfo.TButton',
+            command=self.show_developer_help, takefocus=True,
+        )
+        self.developer_help.pack(side='left', padx=(self.px(6), 0))
+
         log_card = ttk.Frame(self.main, style='Card.TFrame', padding=self.px(12))
-        log_card.grid(row=3, column=0, sticky='nsew', pady=(self.px(12), 0))
+        log_card.grid(row=4, column=0, sticky='nsew')
         self.log = tk.Text(log_card, height=1, width=1, wrap='word', state='disabled',
-                           bg='#FFFFFF', fg='#242424', font=('Segoe UI', 10), relief='flat',
+                           bg=SURFACE, fg='#242424', font=('Segoe UI', 10), relief='flat',
                            borderwidth=0, highlightthickness=0, padx=self.px(4), pady=self.px(4),
                            spacing3=self.px(4))
         scroll = ttk.Scrollbar(log_card, command=self.log.yview)
@@ -265,19 +307,67 @@ class PukaPukaApp:
             )
             self.start_listener.configure(enabled=False)
             self.start_listener.start()
+            root.after_idle(self._schedule_prewarm)
         root.after(50, self.poll)
+
+    def _schedule_prewarm(self):
+        if self.closing or self.smoke:
+            return
+        self._prewarm_job = self.root.after(40, self.start_prewarm)
+
+    def start_prewarm(self):
+        self._prewarm_job = None
+        if self.closing or self.smoke:
+            return
+        with self._warmup_lock:
+            if self._warmup_started:
+                return
+            self._warmup_started = True
+            self._warmup_thread = Thread(target=self._run_prewarm, name='puka-puka-prewarm', daemon=True)
+            self._warmup_thread.start()
+
+    def _run_prewarm(self):
+        prev_interval = sys.getswitchinterval()
+        try:
+            sys.setswitchinterval(0.002)
+            for stage in (warmup_opening_book, warmup_board_model, warmup_native_search):
+                if self.closing:
+                    return
+                try:
+                    stage()
+                except Exception:
+                    pass
+                if self.closing:
+                    return
+                time.sleep(0.01)
+        finally:
+            try:
+                sys.setswitchinterval(prev_interval)
+            except Exception:
+                pass
+            self._warmup_done.set()
+
+    def _await_warmup(self, stop_check=None):
+        done = getattr(self, '_warmup_done', None)
+        if done is not None and getattr(self, '_warmup_started', False):
+            while not done.wait(0.05):
+                if stop_check is not None and stop_check():
+                    raise InterruptedError('已停止')
+            if not getattr(self, 'closing', False):
+                return
+        warmup_native_search()
+        warmup_board_model()
 
     def translate(self):
         language = self.language.get()
         self.text = dict(zip(TEXT_FIELDS, COPY[language]))
-        self.instructions.configure(text=self.text['instructions'].format(game=GAME_NAMES[language]))
         self.limit_label.configure(text=self.text['limit'])
         self.refill_checkbox.configure(text=self.text['auto_refill'])
         self.diagnostics_checkbox.configure(text=self.text['diagnostics'])
         self.inspect_button.configure(text=self.text['inspect_board'])
-        self.diag_folder_button.configure(text=self.text['open_diagnostics'])
         self.start_button.configure(text=self.text['start'])
         self.stop_button.configure(text=self.text['stop'])
+        self.close_help()
         self.refresh()
 
     def refresh(self):
@@ -287,12 +377,13 @@ class PukaPukaApp:
         active = self.worker is not None
         inspecting = self.inspect_worker is not None
         busy = active or inspecting
+        dialog_open = self.help_dialog is not None
         self.entry.configure(state='disabled' if busy else 'normal')
         self.refill_checkbox.configure(state='disabled' if busy else 'normal')
         self.diagnostics_checkbox.configure(state='disabled' if busy else 'normal')
-        self.inspect_button.configure(state='disabled' if busy or self.smoke else 'normal')
-        self.diag_folder_button.configure(state='disabled' if self.smoke else 'normal')
-        self.start_button.configure(state='disabled' if busy or self.smoke else 'normal')
+        self.developer_help.configure(state='disabled' if self.closing else 'normal')
+        self.inspect_button.configure(state='disabled' if busy or dialog_open or self.smoke else 'normal')
+        self.start_button.configure(state='disabled' if busy or dialog_open or self.smoke else 'normal')
         self.stop_button.configure(state='normal' if active and not self.stop_event.is_set() else 'disabled')
 
     def log_event(self, event, *args):
@@ -336,35 +427,46 @@ class PukaPukaApp:
         self.capturing = False
         self.configure_start_shortcut()
 
-    def open_diagnostics(self):
+    def open_diagnostics(self, _event=None):
         if self.smoke:
-            return
-        folder = diagnostics_root()
+            return 'break'
+        folder = _diagnostics_root()
         folder.mkdir(parents=True, exist_ok=True)
         try:
             os.startfile(str(folder))
         except OSError as error:
             self.log_event('error', str(error))
+        return 'break'
 
     def inspect_board(self):
-        if self.worker is not None or self.inspect_worker is not None or self.smoke or self.closing:
+        if (self.worker is not None or self.inspect_worker is not None
+                or self.smoke or self.closing or self.help_dialog):
             return
+        save_files = bool(self.diagnostics.get())
         self.log_event('inspecting')
-        self.inspect_worker = Thread(target=self._run_inspect, name='puka-puka-inspect', daemon=True)
+        self.inspect_worker = Thread(
+            target=self._run_inspect,
+            args=(save_files,),
+            name='puka-puka-inspect',
+            daemon=True,
+        )
         self.start_generation += 1
         self.configure_start_shortcut()
         self.inspect_worker.start()
         self.refresh()
 
-    def _run_inspect(self):
+    def _run_inspect(self, save_files=False):
         try:
-            result = capture_and_inspect_live(self.stop_event.is_set)
+            self._await_warmup(self.stop_event.is_set)
+            from diagnostics import capture_and_inspect_live, format_board_grid
+
+            result = capture_and_inspect_live(self.stop_event.is_set, save_files=save_files)
         except Exception as error:
-            self.messages.put(('info', f"[Inspect] {error or type(error).__name__}"))
+            self.messages.put(('info', f"[Analyze] {error or type(error).__name__}"))
             return
         insp = result['inspection']
         summary = insp.get('summary') or {}
-        parts = [f"[Inspect] scene={insp.get('scene') or 'none'}"]
+        parts = [f"[Analyze] scene={insp.get('scene') or 'none'}"]
         if insp.get('rows'):
             parts.append(f"{insp['rows']}x4")
         if insp.get('latency_ms') is not None:
@@ -374,17 +476,18 @@ class PukaPukaApp:
             parts.append(f"minM={summary['min_margin']:.4f}")
         if insp.get('error'):
             parts.append(f"err={insp['error']}")
+            self.messages.put(('info', ' | '.join(parts)))
         elif insp.get('board') and insp.get('rows'):
             parts.append(f"inv={'OK' if insp.get('full_inventory') else 'BAD'}")
             self.messages.put(('info', ' | '.join(parts)))
             self.messages.put(('info', format_board_grid(insp['board'], insp['rows'])))
             rec = result.get('recommendation')
             if rec:
-                self.messages.put(('info', f"[Inspect] {rec['move']} ({rec['source']}, depth={rec['depth']})"))
+                self.messages.put(('info', f"[Analyze] {rec['move']} ({rec['source']}, depth={rec['depth']})"))
+        else:
+            self.messages.put(('info', ' | '.join(parts)))
+        if save_files and result.get('overlay'):
             self.messages.put(('diagnostics_saved', str(result['overlay'])))
-            return
-        self.messages.put(('info', ' | '.join(parts)))
-        self.messages.put(('diagnostics_saved', str(result['overlay'])))
 
     def start(self):
         if (self.worker is not None or self.inspect_worker is not None
@@ -414,12 +517,21 @@ class PukaPukaApp:
         def notify(kind, *args):
             self.messages.put((kind, *args))
 
-        recorder = RaftDiagnosticsRecorder() if diagnostics else None
+        recorder = None
+        if diagnostics:
+            from diagnostics import RaftDiagnosticsRecorder
+            recorder = RaftDiagnosticsRecorder()
         status = 'completed'
         error_text = None
         try:
-            warmup_native_search()
-            warmup_board_model()
+            done = getattr(self, '_warmup_done', None)
+            if done is not None and getattr(self, '_warmup_started', False):
+                while not done.wait(0.05):
+                    if self.stop_event.is_set():
+                        raise InterruptedError('已停止')
+            if done is None or not done.is_set():
+                warmup_native_search()
+                warmup_board_model()
             with closing(GameWindow(self.stop_event.is_set)) as game:
                 notify('playing')
                 if recorder is not None:
@@ -499,29 +611,81 @@ class PukaPukaApp:
                     self.start()
         self.root.after(50, self.poll)
 
-    def show_help(self):
-        if self.help_dialog is not None:
+    def show_developer_help(self):
+        if self.closing:
+            return
+        if self.help_dialog is not None and self.help_dialog.winfo_exists():
             self.help_dialog.lift()
             return
         dialog = self.help_dialog = tk.Toplevel(self.root)
+        dialog.withdraw()
         self.start_generation += 1
         self.configure_start_shortcut()
-        dialog.title(self.text['limit'])
-        panel = ttk.Frame(dialog, padding=self.px(16))
+        dialog.title(self.text['developer_help_title'])
+        dialog.transient(self.root)
+        dialog.resizable(False, False)
+        dialog.configure(bg=BG)
+
+        panel = ttk.Frame(dialog, padding=self.px(20))
         panel.pack(fill='both', expand=True)
-        ttk.Label(panel, text=self.text['help'], wraplength=self.px(280), justify='left').pack(anchor='w')
-        ttk.Button(panel, text=self.text['close'], command=self.close_help).pack(anchor='e', pady=(self.px(12), 0))
+        wrap = min(self.px(440), self.root.winfo_screenwidth() - self.px(100))
+
+        card = ttk.Frame(panel, style='Card.TFrame', padding=self.px(16))
+        card.pack(fill='x', pady=(0, self.px(12)))
+        ttk.Label(card, text=self.text['diagnostics'], style='Card.TLabel',
+                  font=('Segoe UI', 11, 'bold')).pack(anchor='w')
+        ttk.Label(card, text=self.text['diagnostic_body'], style='CardMuted.TLabel',
+                  wraplength=wrap, justify='left').pack(anchor='w', pady=(self.px(10), 0))
+        ttk.Label(card, text=self.text['diagnostic_folder'], style='CardMuted.TLabel',
+                  wraplength=wrap, justify='left').pack(anchor='w', pady=(self.px(10), 0))
+        folder = _diagnostics_root()
+        folder_link = ttk.Label(
+            card, text=str(folder), style='Card.TLabel', foreground=ACCENT,
+            font=('Segoe UI', 10, 'underline'), cursor='hand2', wraplength=wrap,
+            justify='left', takefocus=True,
+        )
+        folder_link.pack(anchor='w', pady=(self.px(4), 0))
+        for sequence in ('<Button-1>', '<Return>', '<space>'):
+            folder_link.bind(sequence, self.open_diagnostics)
+        ttk.Label(card, text=self.text['diagnostic_detail'], style='CardMuted.TLabel',
+                  wraplength=wrap, justify='left').pack(anchor='w', pady=(self.px(10), 0))
+
+        project = ttk.Frame(panel, style='Card.TFrame', padding=self.px(16))
+        project.pack(fill='x', pady=(0, self.px(12)))
+        ttk.Label(project, text=self.text['project'], style='Card.TLabel',
+                  font=('Segoe UI', 11, 'bold')).pack(anchor='w')
+        project_link = ttk.Label(
+            project, text=PROJECT_URL, style='Card.TLabel', foreground=ACCENT,
+            font=('Segoe UI', 10, 'underline'), cursor='hand2', wraplength=wrap,
+            justify='left', takefocus=True,
+        )
+        project_link.pack(anchor='w', pady=(self.px(8), 0))
+        for sequence in ('<Button-1>', '<Return>', '<space>'):
+            project_link.bind(sequence, lambda _event: webbrowser.open(PROJECT_URL))
+
+        close_button = ttk.Button(panel, text=self.text['close'], style='Primary.TButton', command=self.close_help)
+        close_button.pack(anchor='e')
         dialog.protocol('WM_DELETE_WINDOW', self.close_help)
         dialog.bind('<Escape>', lambda _event: self.close_help())
+        center_dialog(self.root, dialog)
+        self.refresh()
 
     def close_help(self):
         if self.help_dialog is not None:
-            self.help_dialog.destroy()
+            if self.help_dialog.winfo_exists():
+                self.help_dialog.destroy()
             self.help_dialog = None
             self.configure_start_shortcut()
+            self.refresh()
 
     def close(self):
         self.closing = True
+        if self._prewarm_job is not None:
+            try:
+                self.root.after_cancel(self._prewarm_job)
+            except tk.TclError:
+                pass
+            self._prewarm_job = None
         if self.start_listener is not None:
             self.start_listener.close()
         self.close_help()
@@ -550,8 +714,8 @@ class PukaPukaApp:
 
     def apply_embedded_settings(self, language, start_key, stop_key):
         self.suspend_shortcuts()
-        self.start_key.set(start_key)
-        self.stop_key.set(stop_key)
+        self.start_key.set(canonical_hotkey(start_key))
+        self.stop_key.set(canonical_hotkey(stop_key))
         self.apply_embedded_language(language)
         self.resume_shortcuts()
 
@@ -562,4 +726,5 @@ class PukaPukaApp:
         self.completed = saved.get('_completed', 0)
         self.translate()
 
-    open_help = show_help
+    show_help = show_developer_help
+    open_help = show_developer_help

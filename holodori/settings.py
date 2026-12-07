@@ -11,11 +11,11 @@ import json
 import os
 from pathlib import Path
 
-from .physical_keys import NAMED_KEYS, captured_hotkey, hotkeys_conflict, parse_stop_hotkey
+from .physical_keys import NAMED_KEYS, canonical_hotkey, captured_hotkey, hotkeys_conflict, parse_stop_hotkey
 
 
 LANGUAGES = ('繁體中文', 'English', '日本語', '한국어', 'Indonesian', '简体中文')
-DEFAULT_SETTINGS = {'language': '繁體中文', 'start_key': 'F8', 'stop_key': 'INSERT'}
+DEFAULT_SETTINGS = {'language': '繁體中文', 'start_key': 'F8', 'stop_key': 'Insert'}
 
 
 def _data_root() -> Path:
@@ -24,20 +24,6 @@ def _data_root() -> Path:
 
 def settings_path() -> Path:
     return _data_root() / 'HolodoriAuto' / 'settings.json'
-
-
-def canonical_hotkey(value: str) -> str:
-    modifiers, keycode = parse_stop_hotkey(value)
-    if 0x70 <= keycode <= 0x87:
-        key = f'F{keycode - 0x70 + 1}'
-    elif 0x60 <= keycode <= 0x69:
-        key = f'NUM{keycode - 0x60}'
-    elif 0x30 <= keycode <= 0x39 or 0x41 <= keycode <= 0x5A:
-        key = chr(keycode)
-    else:
-        key = next(name for name, code in NAMED_KEYS.items() if code == keycode)
-    prefixes = [name for code, name in ((0x11, 'Ctrl'), (0x12, 'Alt'), (0x10, 'Shift')) if code in modifiers]
-    return '+'.join([*prefixes, key])
 
 
 def normalize_settings(settings: dict) -> dict:

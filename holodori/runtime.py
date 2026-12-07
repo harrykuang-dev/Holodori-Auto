@@ -13,7 +13,7 @@ import traceback
 
 from holodori.channel import read_json, write_json
 from holodori.modules import BY_ID
-from holodori.settings import LANGUAGES, hotkeys_conflict
+from holodori.settings import LANGUAGES, canonical_hotkey, hotkeys_conflict
 from holodori.windows import enable_dpi_awareness
 
 
@@ -146,8 +146,7 @@ def intro_status(app):
     def label_value(name, option):
         widget = getattr(app,name,None)
         return str(widget.cget(option)) if widget is not None else ''
-    return dict(instructions=label_value('instructions','text'),
-                display_status=label_value('status','text'),
+    return dict(display_status=label_value('status','text'),
                 status_color=label_value('status','foreground'))
 
 
@@ -171,6 +170,7 @@ def resume_shortcuts(app):
 def apply_shared_settings(app, language, start_key, stop_key):
     """Validate all fields before changing native listeners or Tk variables."""
     validate_shared_settings(language, start_key, stop_key)
+    start_key, stop_key = canonical_hotkey(start_key), canonical_hotkey(stop_key)
     app.apply_embedded_settings(language, start_key, stop_key)
     hide_shared_controls(app)
 
@@ -575,7 +575,7 @@ def embedded_main():
     parser.add_argument('--channel', type=Path, required=True)
     parser.add_argument('--language', choices=LANGUAGES, default='繁體中文')
     parser.add_argument('--start-key', default='F8')
-    parser.add_argument('--stop-key', default='INSERT')
+    parser.add_argument('--stop-key', default='Insert')
     parser.add_argument('--smoke', action='store_true')
     args = parser.parse_args()
     dpi_awareness()
