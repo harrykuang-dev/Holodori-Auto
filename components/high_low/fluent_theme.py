@@ -5,7 +5,7 @@ from tkinter import ttk
 
 from holodori.tk_theme import BG, BORDER, FluentTheme, MUTED, SURFACE, TEXT
 
-ACCENT, HOVER, PRESSED = '#6d43aa', '#603b97', '#533282'
+ACCENT, HOVER, PRESSED = '#6D43AA', '#603B97', '#533282'
 
 
 class Tooltip:

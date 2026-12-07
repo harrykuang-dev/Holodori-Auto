@@ -44,12 +44,88 @@ def window_dpi(root):
     return round(root.winfo_fpixels('1i'))
 
 
+DEFAULT_CLIENT_SIZE = (450, 1055)
+DEFAULT_CLIENT_DPI = 120
+DEFAULT_ASPECT_RATIO = DEFAULT_CLIENT_SIZE[0] / DEFAULT_CLIENT_SIZE[1]
+
+
 def window_work_area(root):
     try:
         area = win32api.GetMonitorInfo(win32api.MonitorFromWindow(root.winfo_id(), 2))['Work']
         return area[2] - area[0], area[3] - area[1]
     except Exception:
         return root.winfo_screenwidth(), root.winfo_screenheight()
+
+
+def window_work_rect_and_frame(root, dpi):
+    """Return the current monitor's work rect and native window-frame size."""
+    try:
+        user32 = ctypes.windll.user32
+        user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+        user32.GetAncestor.restype = wintypes.HWND
+        hwnd = user32.GetAncestor(root.winfo_id(), 2) or root.winfo_id()
+        user32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
+        user32.MonitorFromWindow.restype = wintypes.HANDLE
+
+        class MonitorInfo(ctypes.Structure):
+            _fields_ = [('size', wintypes.DWORD), ('monitor', wintypes.RECT),
+                        ('work', wintypes.RECT), ('flags', wintypes.DWORD)]
+
+        info = MonitorInfo()
+        info.size = ctypes.sizeof(info)
+        user32.GetMonitorInfoW.argtypes = [wintypes.HANDLE, ctypes.POINTER(MonitorInfo)]
+        if not user32.GetMonitorInfoW(user32.MonitorFromWindow(hwnd, 2), ctypes.byref(info)):
+            raise OSError('Cannot read monitor work area')
+        user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+        frame = wintypes.RECT()
+        style = user32.GetWindowLongW(hwnd, -16) | 0x00CF0000
+        user32.AdjustWindowRectExForDpi.argtypes = [
+            ctypes.POINTER(wintypes.RECT), wintypes.DWORD, wintypes.BOOL, wintypes.DWORD, wintypes.UINT,
+        ]
+        if not user32.AdjustWindowRectExForDpi(
+            ctypes.byref(frame), style, False, user32.GetWindowLongW(hwnd, -20), dpi,
+        ):
+            raise OSError('Cannot read native frame size')
+        return ((info.work.left, info.work.top, info.work.right, info.work.bottom),
+                frame.right - frame.left, frame.bottom - frame.top)
+    except (AttributeError, OSError):
+        return ((0, 0, root.winfo_screenwidth(), root.winfo_screenheight()),
+                round(16 * dpi / 96), round(64 * dpi / 96))
+
+
+def compute_default_client_geometry(
+    work_width, work_height, dpi, *, frame_width=0, frame_height=0,
+    min_width_dp=320, min_height_dp=580,
+):
+    """Compute default client [width, height] and [min_w, min_h] keeping ~0.4265 aspect ratio."""
+    scale = dpi / 96
+    min_w = round(min_width_dp * scale)
+    min_h = round(min_height_dp * scale)
+    avail_w = max(1, work_width - frame_width)
+    avail_h = max(1, work_height - frame_height)
+    desired_w = round(DEFAULT_CLIENT_SIZE[0] * dpi / DEFAULT_CLIENT_DPI)
+    desired_h = round(DEFAULT_CLIENT_SIZE[1] * dpi / DEFAULT_CLIENT_DPI)
+    height = min(desired_h, avail_h)
+    width = round(height * DEFAULT_ASPECT_RATIO) if height < desired_h else desired_w
+    min_clamped_w = min(min_w, avail_w)
+    min_clamped_h = min(min_h, avail_h)
+    width = max(min_clamped_w, min(width, avail_w))
+    height = max(min_clamped_h, min(height, avail_h))
+    return [width, height], [min_clamped_w, min_clamped_h]
+
+
+def default_window_geometry(root, dpi=None, *, min_width_dp=320, min_height_dp=580):
+    """Return ([width, height], [min_w, min_h], (x, y)) centered in the current monitor's work area."""
+    dpi = window_dpi(root) if dpi is None else dpi
+    (left, top, right, bottom), frame_w, frame_h = window_work_rect_and_frame(root, dpi)
+    size, minimum = compute_default_client_geometry(
+        right - left, bottom - top, dpi,
+        frame_width=frame_w, frame_height=frame_h,
+        min_width_dp=min_width_dp, min_height_dp=min_height_dp,
+    )
+    x = left + max(0, (right - left - size[0] - frame_w) // 2)
+    y = top + max(0, (bottom - top - size[1] - frame_h) // 2)
+    return size, minimum, (x, y)
 
 
 def point_belongs_to_window(hwnd, point, *, user32=None):

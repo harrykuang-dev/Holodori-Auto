@@ -30,7 +30,7 @@ class FluentTimingSlider(tk.Canvas):
 
     def __init__(self, master, *, variable, px, on_change):
         self.variable, self.px, self.on_change = variable, px, on_change
-        super().__init__(master, width=px(210), height=px(32), background=SURFACE,
+        super().__init__(master, width=px(150), height=px(32), background=SURFACE,
                          borderwidth=0, highlightthickness=0, takefocus=1,
                          cursor='hand2')
         self._thumb_images = {(enabled, focused): self._make_thumb(enabled, focused)
@@ -148,7 +148,6 @@ class FluentTheme(BaseFluentTheme):
             info_backdrop=BG,
             info_hover='#FDF2BE',
             info_pressed='#F9E696',
-            info_padding=3,
             has_subtle=False,
             combo_padding=(8, 5),
             compact_combo_padding=(8, 3),
@@ -157,7 +156,6 @@ class FluentTheme(BaseFluentTheme):
             check_outline='#8A8A8A',
             check_disabled_outline='#A0A0A0',
             check_tick_width=2.0,
-            radio_width=24,
             radio_padding=0,
             listbox_font=True,
             extra_buttons=(('Dialog', ACCENT, HOVER, PRESSED, INK, None, BG, (12, 10)),),

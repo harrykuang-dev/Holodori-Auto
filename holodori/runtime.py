@@ -110,11 +110,25 @@ def embedded_layout(app):
     if len(cards) < 2 or cards[0].winfo_width() <= 1:
         return {}
     first, second = cards[:2]
+    status_widget = getattr(app, 'status', None)
+    count_widget = next((widget for name in ('coins_label', 'count_label', 'counter', 'count')
+                         if (widget := getattr(app, name, None)) is not None), None)
+    status_card = {}
+    if status_widget is not None and count_widget is not None:
+        status_card = {
+            'visible': bool(status_widget.winfo_manager() and status_widget.winfo_width() > 1),
+            'in_first_card': status_widget.master is first,
+            'status_left': status_widget.winfo_rootx() - root.winfo_rootx(),
+            'count_left': count_widget.winfo_rootx() - root.winfo_rootx(),
+            'status_top': status_widget.winfo_rooty() - root.winfo_rooty(),
+            'count_top': count_widget.winfo_rooty() - root.winfo_rooty(),
+        }
     return dict(first_card={
         'left': first.winfo_rootx()-root.winfo_rootx(),
         'right': first.winfo_rootx()-root.winfo_rootx()+first.winfo_width(),
         'top': first.winfo_rooty()-root.winfo_rooty(),
     }, card_gap=second.winfo_rooty()-first.winfo_rooty()-first.winfo_height(),
+       status_card=status_card,
        action_buttons={name: {'height': widget.winfo_height(),
                               'requested_height': widget.winfo_reqheight(),
                               'width': widget.winfo_width()}
@@ -123,13 +137,13 @@ def embedded_layout(app):
 
 
 def chrome_widgets(app):
-    """Move introductory text to the host and hide repeated headings/versions."""
+    """Hide repeated headings and version labels while keeping in-card status visible."""
     widgets = []
     for name in ('title_label','subtitle','title'):
         heading = getattr(getattr(app,name,None),'master',None)
         if heading is not None:
             widgets.append(heading)
-    widgets.extend(widget for name in ('instructions','status','version_label')
+    widgets.extend(widget for name in ('instructions','version_label')
                    if (widget := getattr(app,name,None)) is not None)
     root = getattr(app,'root',None)
     if root is not None and hasattr(root,'winfo_children'):

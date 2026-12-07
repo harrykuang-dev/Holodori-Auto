@@ -21,6 +21,8 @@ class FluentTheme(BaseFluentTheme):
             disabled_border=CARD_BORDER,
             stop_icon_color=TEXT,
             field_height=64,
+            info_name='PageInfo',
+            info_backdrop=BG,
             info_hover='#FCEBEC',
             info_pressed='#F8DCDD',
             subtle_padding=(8, 4),
@@ -29,7 +31,6 @@ class FluentTheme(BaseFluentTheme):
             combo_arrow_size=(28, 14),
             compact_combo_padding=None,
             has_checkbox=True,
-            extra_buttons=(('PageInfo', BG, '#FCEBEC', '#F8DCDD', MUTED, None, BG, 0),),
         )
         s = self.style
         s.configure('Intro.TLabel', background=BG, foreground=MUTED)

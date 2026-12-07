@@ -77,7 +77,7 @@ class FluentTheme:
         prefix='Fluent',
         base_font=('Segoe UI', 10),
         title_font=('Segoe UI', 18, 'bold'),
-        count_font=('Segoe UI', 20, 'bold'),
+        count_font=('Segoe UI', 16, 'bold'),
         label_bg=BG,
         button_padding=(10, 5),
         button_content_padding=None,
@@ -90,6 +90,7 @@ class FluentTheme:
         info_hover='#F0EBF7',
         info_pressed='#E4DCEF',
         info_padding=0,
+        info_content_padding=2.5,
         has_subtle=True,
         subtle_padding=(8, 2),
         has_entry=False,
@@ -98,11 +99,12 @@ class FluentTheme:
         compact_combo_padding=(8, 1),
         combo_arrow_size=(28, 20),
         has_checkbox=False,
+        check_width=20,
         check_disabled_fill='#E5E5E5',
         check_outline=BORDER,
         check_disabled_outline=CARD_BORDER,
         check_tick_width=1.5,
-        radio_width=24,
+        radio_width=21,
         radio_padding=(0, 4),
         listbox_font=False,
         listbox_select=False,
@@ -140,6 +142,7 @@ class FluentTheme:
         s.configure('Title.TLabel', background=BG, font=title_font)
         s.configure('Card.TLabel', background=SURFACE)
         s.configure('CardMuted.TLabel', background=SURFACE, foreground=MUTED)
+        s.configure('CardStatus.TLabel', background=SURFACE, font=base_font)
         s.configure('Count.TLabel', background=SURFACE, font=count_font)
         s.configure('Profit.TLabel', background=SURFACE, font=('Segoe UI', 11))
 
@@ -157,7 +160,11 @@ class FluentTheme:
             self.button('Subtle', BG, '#EBEBEB', '#E0E0E0', MUTED)
             s.configure('Subtle.TButton', padding=(self.px(subtle_padding[0]), self.px(subtle_padding[1])))
         if info_name:
-            self.button(info_name, info_backdrop, info_hover, info_pressed, MUTED, backdrop=info_backdrop)
+            self.button(
+                info_name, info_backdrop, info_hover, info_pressed, MUTED,
+                backdrop=info_backdrop, content_padding=info_content_padding,
+                border_radius=5, border_inset=5, image_size=(48, 48),
+            )
             pad = self.px(info_padding) if isinstance(info_padding, int) and info_padding else info_padding
             s.configure(f'{info_name}.TButton', padding=pad)
         for spec in extra_buttons:
@@ -177,7 +184,8 @@ class FluentTheme:
                              combo_arrow_size=combo_arrow_size, listbox_font=listbox_font,
                              listbox_select=listbox_select)
         if has_checkbox:
-            self._install_checkbox(check_disabled_fill, check_outline, check_disabled_outline, check_tick_width)
+            self._install_checkbox(check_disabled_fill, check_outline, check_disabled_outline,
+                                   check_tick_width, width=check_width)
         self._install_radio(radio_width, radio_padding)
 
         s.configure('Vertical.TScrollbar', background='#D6D6D6', troughcolor=SURFACE,
@@ -237,19 +245,27 @@ class FluentTheme:
         self.style.layout(f'{name}.TFrame', [(elem_name, {'sticky': 'nswe'})])
         self.style.configure(f'{name}.TFrame', background=fill)
 
-    def button(self, name, fill, hover, pressed, foreground, border=None, *, backdrop=BG):
-        normal = self.rounded(fill, border or fill, 6, backdrop)
-        hot = self.rounded(hover, border or hover, 6, backdrop)
-        down = self.rounded(pressed, border or pressed, 6, backdrop)
-        disabled = self.rounded('#F0F0F0', self.disabled_border, 6, backdrop)
+    def button(self, name, fill, hover, pressed, foreground, border=None, *, backdrop=BG,
+               content_padding=None, border_radius=6, border_inset=None, image_size=None):
+        normal = self.rounded(fill, border or fill, border_radius, backdrop, image_size)
+        hot = self.rounded(hover, border or hover, border_radius, backdrop, image_size)
+        down = self.rounded(pressed, border or pressed, border_radius, backdrop, image_size)
+        disabled = self.rounded('#F0F0F0', self.disabled_border, border_radius, backdrop, image_size)
         focus_color = self.primary_focus if name == 'Primary' else self.focus_border
-        focused = self.rounded(fill, focus_color, 6, backdrop)
-        pad = None if self.button_content_padding is None else self.px(self.button_content_padding)
+        focused = self.rounded(fill, focus_color, border_radius, backdrop, image_size)
+        if content_padding is not None:
+            pad = max(1, self.px(content_padding))
+            elem_border = self.px(border_inset if border_inset is not None else 5)
+            elem_min = self.px(16)
+        else:
+            pad = None if self.button_content_padding is None else self.px(self.button_content_padding)
+            elem_border = self.px(6 if pad is None else 8)
+            elem_min = self.px(17)
         elem = self._create_element(
             f'{name}.button', normal, ('disabled', disabled), ('pressed', down),
             ('active', hot), ('focus', focused),
-            border=self.px(6 if pad is None else 8),
-            width=self.px(17), height=self.px(17), padding=pad,
+            border=elem_border,
+            width=elem_min, height=elem_min, padding=pad,
         )
         s = self.style
         s.layout(f'{name}.TButton', [(elem, {'sticky': 'nswe', 'children': [
@@ -342,7 +358,7 @@ class FluentTheme:
             self.root.option_add('*TCombobox*Listbox.selectBackground', self.accent)
             self.root.option_add('*TCombobox*Listbox.selectForeground', self.action_text)
 
-    def _install_checkbox(self, disabled_fill, outline_color, disabled_outline, tick_width):
+    def _install_checkbox(self, disabled_fill, outline_color, disabled_outline, tick_width, *, width=20):
         def indicator(selected=False, disabled=False):
             def paint(draw, dimensions, unit):
                 w = h = dimensions[1]
@@ -355,7 +371,7 @@ class FluentTheme:
                               fill='#A0A0A0' if disabled else self.action_text,
                               width=max(1, round(unit * tick_width)))
 
-            return self.raster((24, 18), paint)
+            return self.raster((width, 18), paint)
 
         s = self.style
         name = f'{self.prefix}.check'

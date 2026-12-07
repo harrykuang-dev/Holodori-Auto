@@ -17,7 +17,7 @@ from app_locale import GAME_LANGUAGES, text as tr
 from app_settings import (FishingCounter, parse_stop_hotkey, captured_hotkey, hotkeys_conflict,
                           load_shortcuts, save_shortcuts, validated_shortcuts)
 from holodori.tk_theme import center_dialog
-from holodori.windows import window_dpi, window_work_area
+from holodori.windows import default_window_geometry, window_dpi, window_work_area
 from fluent_theme import FluentTheme, BG, TEXT, MUTED, ACCENT, SURFACE
 
 APP_VERSION = '1.1.2'
@@ -31,7 +31,7 @@ def asset_path(name):
 
 class FishingApp:
     BG,TEXT,MUTED = BG,TEXT,MUTED
-    CYAN,GREEN,RED = '#1B6798','#187b38','#b42318'
+    CYAN,GREEN,RED = '#1B6798','#187B38','#B42318'
 
     def __init__(self,root,*,shortcuts=None,persist_shortcuts=True):
         self.root = root
@@ -45,7 +45,8 @@ class FishingApp:
         self.spacing = 1.
         root.tk.call('tk','scaling',self.dpi/72)
         self._configure_fonts()
-        self._set_window_size(round(517*self.dpi/120),round(1055*self.dpi/120))
+        (default_w,default_h),(min_w,min_h),_ = default_window_geometry(root,self.dpi)
+        self._set_window_size(default_w,default_h,minimum=(min_w,min_h))
         self.messages = queue.Queue()
         self.stop_event = threading.Event()
         self.worker = None
@@ -97,21 +98,26 @@ class FishingApp:
     def px(self,value): return round(value*self.scale)
     def py(self,value): return round(value*self.scale*self.spacing)
 
-    def _set_window_size(self,width,height):
+    def _set_window_size(self,width,height,*,minimum=None):
         work_width,work_height = window_work_area(self.root)
         available_width = max(1,work_width-self.px(40))
         available_height = max(1,work_height-self.px(40))
-        self.root.minsize(min(self.px(400),available_width),min(self.px(640),available_height))
-        content_height = min(height,available_height)
+        if minimum is None:
+            min_w,min_h = min(self.px(320),available_width),min(self.px(580),available_height)
+            content_width,content_height = min(width,available_width),min(height,available_height)
+        else:
+            min_w,min_h = minimum
+            content_width,content_height = width,height
+        self.root.minsize(min_w,min_h)
         if not hasattr(self,'main_frame'):
             self.spacing = .5 if content_height/self.scale<680 else 1.
-        self.root.geometry(f'{min(width,available_width)}x{content_height}')
+        self.root.geometry(f'{content_width}x{content_height}')
 
     def _configure_fonts(self):
         for name in ('TkDefaultFont','TkTextFont','TkMenuFont','TkHeadingFont'):
             font.nametofont(name).configure(family='Segoe UI',size=-round(10*self.dpi/72))
         font.nametofont('TkFixedFont').configure(family='Consolas',size=-round(10*self.dpi/72))
-        for name,points in (('FishingTitleFont',18),('FishingCountFont',20)):
+        for name,points in (('FishingTitleFont',18),('FishingCountFont',16)):
             if name not in font.names(self.root):
                 setattr(self,'_'+name,font.Font(self.root,name=name,family='Segoe UI',weight='bold'))
             font.nametofont(name).configure(size=-round(points*self.dpi/72))
@@ -132,7 +138,7 @@ class FishingApp:
             self._set_window_size(round(self.root.winfo_width()*self.scale/old_scale),round(self.root.winfo_height()*self.scale/old_scale))
         else:
             work_width,work_height = window_work_area(self.root)
-            self.root.minsize(min(self.px(400),work_width),min(self.px(640),work_height))
+            self.root.minsize(min(self.px(320),work_width),min(self.px(580),work_height))
 
     def _scale_layout(self,ratio):
         """Rescale explicit pixel spacing as the window moves between monitors."""
@@ -203,10 +209,10 @@ class FishingApp:
         summary = self.summary_card = ttk.Frame(main,style='Card.TFrame',padding=self.px(16))
         summary.grid(row=3,column=0,sticky='ew',pady=(0,self.py(12)))
         summary.columnconfigure(0,weight=1)
-        self.status = ttk.Label(main,style='Muted.TLabel',wraplength=self.px(402))
-        self.status.grid(row=2,column=0,sticky='ew',pady=(self.py(8),self.py(12)))
+        self.status = ttk.Label(summary,style='CardStatus.TLabel',foreground=self.CYAN,wraplength=self.px(520),justify='left')
+        self.status.grid(row=0,column=0,sticky='ew',pady=(0,self.px(4)))
         self.count_label = ttk.Label(summary,style='Count.TLabel',wraplength=self.px(520))
-        self.count_label.grid(row=0,column=0,sticky='ew')
+        self.count_label.grid(row=1,column=0,sticky='ew')
         form = self.settings_card = ttk.Frame(main,style='Card.TFrame',padding=self.px(16))
         form.grid(row=4,column=0,sticky='ew',pady=(0,self.py(12)))
         form.columnconfigure(1,weight=1)
@@ -251,8 +257,8 @@ class FishingApp:
         developer.grid(row=6,column=0,sticky='ew',pady=(0,self.py(12)))
         self.diagnostics_check = ttk.Checkbutton(developer,variable=self.diagnostics)
         self.diagnostics_check.pack(side='left')
-        self.help_button = ttk.Button(developer,width=2,style='Help.TButton',command=self.show_developer_help)
-        self.help_button.pack(side='left',padx=(self.px(6),0))
+        self.help_button = ttk.Button(developer,style='Help.TButton',command=self.show_developer_help)
+        self.help_button.pack(side='left',padx=(self.px(1),0))
         activity = self.log_card = ttk.Frame(main,style='Card.TFrame',padding=self.px(16))
         activity.grid(row=7,column=0,sticky='nsew')
         activity.columnconfigure(0,weight=1)
@@ -334,9 +340,9 @@ class FishingApp:
         key = (width,self.dpi)
         if key==self._wrap_width: return
         self._wrap_width = key
-        for label in (self.instructions,self.footer,self.status): label.configure(wraplength=width)
+        for label in (self.instructions,self.footer): label.configure(wraplength=width)
         self.subtitle.configure(wraplength=max(self.px(120),width-self.px(84)))
-        self.count_label.configure(wraplength=max(1,width-self.px(32)))
+        for label in (self.status,self.count_label): label.configure(wraplength=max(1,width-self.px(32)))
 
     def _center_dialog(self,dialog):
         center_dialog(self.root,dialog)
@@ -567,7 +573,7 @@ class FishingApp:
         self.log.configure(state='disabled')
 
     def _set_status(self,text,color=None):
-        self.status.configure(text=text,foreground=self.CYAN)
+        self.status.configure(text=text,foreground=color or self.CYAN)
 
     def start(self):
         self._snapshot_settings()
@@ -665,7 +671,7 @@ class FishingApp:
         if self.worker and self.worker.is_alive():
             self.stop_event.set()
             self.stop_button.configure(state='disabled')
-            self._set_status(tr(self.session_args.language,'stopping'),self.MUTED)
+            self._set_status(tr(self.session_args.language,'stopping'),self.CYAN)
 
     def _handle_message(self,item):
         if len(item)==3:
@@ -702,7 +708,7 @@ class FishingApp:
             if not self._closing: messagebox.showerror(tr(lang,'error_title'),value,parent=self.root)
         elif kind=='done':
             self._set_controls(False)
-            if not self.has_error: self._set_status(tr(lang,'stopped'),self.MUTED)
+            if not self.has_error: self._set_status(tr(lang,'stopped'),self.CYAN)
 
     def _poll(self):
         try:

@@ -16,9 +16,12 @@ from holodori.global_hotkey import GlobalHotkey
 from holodori.modules import BY_ID
 from holodori.physical_keys import canonical_hotkey, parse_stop_hotkey, shortcut_pressed
 from holodori.tk_theme import BG, FluentTheme, SURFACE, center_dialog
+from holodori.windows import default_window_geometry
 
 
 ACCENT = BY_ID['puka_puka'].accent
+STATUS_COLOR = BY_ID['puka_puka'].status_color
+ERROR_COLOR = '#B42318'
 PROJECT_URL = 'https://github.com/harrykuang-dev/Holodori-Auto'
 _KEY_STATE = None
 
@@ -36,7 +39,7 @@ COPY = {
         '對局期間會儲存棋盤辨識結果、標註每格機率的疊圖、近期畫面與耗時摘要，用於定位與排查異常；點擊「試算當前局面」時亦會將截圖與標註疊圖寫入磁碟。未開啟時不會寫入任何檔案，資料不會自動上傳。',
         '診斷資料位於：',
         '每次對局會建立以日期時間命名的資料夾與 diagnostics.zip。如遇異常，可透過下方項目地址提交 GitHub issue，附上問題描述與診斷包。開啟開發者模式會增加效能負擔。',
-        '項目地址：'),
+        '項目地址：', '發生錯誤'),
     'English': (
         'Match limit', 'Completed: {done} / {target} rounds', 'Start', 'Stop', 'Ready', 'Switching to the game…',
         'Playing', 'Stopping', 'Stopped', 'Match limit reached', 'Enter 1 to 9999 matches.',
@@ -50,7 +53,7 @@ COPY = {
         'Saves board recognition results, annotated confidence overlays, recent frames, and timing summaries during matches for troubleshooting. Clicking “Analyze Board” also saves screenshots and overlays to disk when enabled; when disabled, no files are written. Data is never uploaded automatically.',
         'Diagnostic files:',
         'Each match creates a timestamped folder and diagnostics.zip. If a problem occurs, attach it to a GitHub issue via the project link below with a description. Developer mode adds processing overhead.',
-        'Project:'),
+        'Project:', 'Error'),
     '日本語': (
         '対局数の上限', '完了：{done} / {target} 回', '開始', '停止', '待機中', 'ゲームに切り替え中…',
         '対局中', '停止中', '停止しました', '設定した対局数に到達', '1〜9999の対局数を入力してください。',
@@ -64,7 +67,7 @@ COPY = {
         '対局中の盤面認識結果、各マスの確信度オーバーレイ、直近フレーム、処理時間の概要を保存します。有効時は「現局面を解析」でも画像とオーバーレイを保存します（無効時はファイルを一切保存しません）。自動アップロードは行いません。',
         '診断データの保存先：',
         '実行ごとに日時付きフォルダーと diagnostics.zip を作成します。問題が発生した場合は、下記のプロジェクトから GitHub issue に状況と診断パックを添付してください。有効にすると処理負荷が増えます。',
-        'プロジェクト：'),
+        'プロジェクト：', 'エラー'),
     '한국어': (
         '대국 수 제한', '완료: {done} / {target} 라운드', '시작', '중지', '준비', '게임으로 전환 중…',
         '진행 중', '중지 중', '중지됨', '대국 수 제한에 도달', '1~9999 사이의 대국 수를 입력하세요.',
@@ -78,7 +81,7 @@ COPY = {
         '대국 중 판면 인식 결과, 칸별 신뢰도 오버레이, 최근 프레임 및 처리 시간 요약을 저장합니다. 활성화 시 ‘현재 국면 분석’에서도 스크린샷과 오버레이를 저장하며, 비활성화 시 파일을 전혀 저장하지 않습니다. 자료는 자동으로 업로드되지 않습니다.',
         '진단 자료 위치:',
         '실행마다 날짜와 시간이 포함된 폴더와 diagnostics.zip을 생성합니다. 문제가 생기면 아래 프로젝트 링크의 GitHub issue에 설명과 진단 파일을 첨부하세요. 활성화하면 처리 부하가 늘어납니다.',
-        '프로젝트:'),
+        '프로젝트:', '오류'),
     'Indonesian': (
         'Batas pertandingan', 'Selesai: {done} / {target} ronde', 'Mulai', 'Berhenti', 'Siap', 'Beralih ke game…',
         'Sedang bermain', 'Menghentikan', 'Berhenti', 'Batas pertandingan tercapai', 'Masukkan 1 hingga 9999 pertandingan.',
@@ -92,7 +95,7 @@ COPY = {
         'Menyimpan hasil pengenalan papan, overlay keyakinan beranotasi, frame terbaru, dan ringkasan waktu selama pertandingan untuk diagnosis masalah. Saat aktif, “Analisis Papan” juga menyimpan tangkapan layar dan overlay; saat nonaktif, tidak ada file yang disimpan. Data tidak diunggah otomatis.',
         'Lokasi data diagnostik:',
         'Setiap sesi membuat folder bertanggal dan diagnostics.zip. Jika terjadi masalah, lampirkan pada issue GitHub melalui tautan proyek di bawah beserta penjelasannya. Mode pengembang menambah beban pemrosesan.',
-        'Proyek:'),
+        'Proyek:', 'Kesalahan'),
     '简体中文': (
         '局数上限', '已完成：{done} / {target} 局', '开始', '停止', '等待开始', '正在切换到游戏…',
         '游玩中', '正在停止', '已停止', '已达局数上限', '请输入 1 至 9999 局。',
@@ -106,7 +109,7 @@ COPY = {
         '对局期间会保存棋盘识别结果、标注每格概率的叠图、近期画面与耗时摘要，用于定位与排查异常；点击「试算当前局面」时也会将截图与标注叠图写入磁盘。未开启时不会写入任何文件，资料不会自动上传。',
         '诊断资料位于：',
         '每次对局会建立以日期时间命名的文件夹与 diagnostics.zip。如遇异常，可通过下方项目地址提交 GitHub issue，附上问题描述与诊断包。开启开发者模式会增加性能负担。',
-        '项目地址：'),
+        '项目地址：', '发生错误'),
 }
 TEXT_FIELDS = (
     'limit', 'progress', 'start', 'stop', 'ready', 'starting',
@@ -114,7 +117,7 @@ TEXT_FIELDS = (
     'waiting_entry', 'waiting_board', 'waiting_result', 'move', 'close',
     'auto_refill', 'refilling', 'shortcut_unavailable', 'estimated_move', 'reply',
     'diagnostics', 'inspect_board', 'inspecting', 'diagnostics_saved',
-    'developer_help_title', 'diagnostic_body', 'diagnostic_folder', 'diagnostic_detail', 'project',
+    'developer_help_title', 'diagnostic_body', 'diagnostic_folder', 'diagnostic_detail', 'project', 'error',
 )
 
 
@@ -200,8 +203,9 @@ class PukaPukaApp:
         scale = root.winfo_fpixels('1i') / 96
         self.scale = scale
         self.px = lambda value: round(value * scale)
-        root.geometry(f'{self.px(500)}x{self.px(780)}')
-        root.minsize(self.px(400), self.px(580))
+        (width, height), (min_w, min_h), _ = default_window_geometry(root)
+        root.geometry(f'{width}x{height}')
+        root.minsize(min_w, min_h)
         root.configure(bg=BG)
         root.columnconfigure(0, weight=1)
         root.rowconfigure(0, weight=1)
@@ -228,15 +232,19 @@ class PukaPukaApp:
         self.main.grid(sticky='nsew')
         self.main.columnconfigure(0, weight=1)
         self.main.rowconfigure(4, weight=1)
-        self.status = tk.Label(root, fg=ACCENT)
 
         progress = ttk.Frame(self.main, style='Card.TFrame', padding=self.px(16))
         progress.grid(row=0, column=0, sticky='ew', pady=(0, self.px(12)))
         progress.columnconfigure(0, weight=1)
+        self.status = ttk.Label(progress, style='CardStatus.TLabel', foreground=STATUS_COLOR, justify='left')
+        self.status.grid(row=0, column=0, sticky='ew', pady=(0, self.px(4)))
         self.count_label = ttk.Label(progress, style='Count.TLabel', justify='left')
-        self.count_label.grid(row=0, column=0, sticky='ew')
-        progress.bind('<Configure>', lambda event: self.count_label.configure(
-            wraplength=max(1, event.width - self.px(32))))
+        self.count_label.grid(row=1, column=0, sticky='ew')
+        def _wrap_progress(event):
+            wrap = max(1, event.width - self.px(32))
+            self.status.configure(wraplength=wrap)
+            self.count_label.configure(wraplength=wrap)
+        progress.bind('<Configure>', _wrap_progress)
 
         settings = ttk.Frame(self.main, style='Card.TFrame', padding=self.px(16))
         settings.grid(row=1, column=0, sticky='ew', pady=(0, self.px(12)))
@@ -283,7 +291,7 @@ class PukaPukaApp:
             developer_row, image=self.theme.help_icon, style='PageInfo.TButton',
             command=self.show_developer_help, takefocus=True,
         )
-        self.developer_help.pack(side='left', padx=(self.px(6), 0))
+        self.developer_help.pack(side='left', padx=(self.px(1), 0))
 
         log_card = ttk.Frame(self.main, style='Card.TFrame', padding=self.px(12))
         log_card.grid(row=4, column=0, sticky='nsew')
@@ -371,7 +379,7 @@ class PukaPukaApp:
         self.refresh()
 
     def refresh(self):
-        self.status.configure(text=self.text[self.state])
+        self.status.configure(text=self.text[self.state], foreground=ERROR_COLOR if self.state == 'error' else STATUS_COLOR)
         goal = self.target if self.target is not None else self.rounds.get() or '–'
         self.count_label.configure(text=self.text['progress'].format(done=self.completed, target=goal))
         active = self.worker is not None
@@ -582,7 +590,7 @@ class PukaPukaApp:
                 elif event == 'completed':
                     self.completed = args[0]
                 elif event == 'error':
-                    self.state = 'stopped'
+                    self.state = 'error'
                 self.log_event(event, *args)
                 self.refresh()
         except Empty:

@@ -60,6 +60,7 @@ def exercise(*, executable: Path | None, timeout: float, screenshot: Path | None
     sys.path.insert(0, str(ROOT))
     from holodori.app import HolodoriApp, PROJECT_URL
     from holodori import __version__
+    from holodori.modules import BY_ID
     from holodori.runtime import LANGUAGES, dpi_awareness
 
     report = {"mode": "packaged" if executable else "source", "modules": [], "errors": []}
@@ -141,10 +142,14 @@ def exercise(*, executable: Path | None, timeout: float, screenshot: Path | None
                 assert app.last_status.get('embedded_chrome_hidden') is True, f'{module} repeated heading or version remains visible'
                 assert not app.last_status.get('instructions'), f'{module} subtitle instructions should be removed'
                 assert app.last_status.get('display_status'), f'{module} status text missing'
+                assert str(app.last_status.get('status_color', '')).upper() == BY_ID[module].status_color.upper(), (
+                    f"{module} status color mismatch: {app.last_status.get('status_color')!r} != {BY_ID[module].status_color!r}"
+                )
                 root.update_idletasks()
-                assert app.navigation.winfo_y() < app.intro.winfo_y() < app.shared_card.winfo_y() < app.body.winfo_y(), 'Shared layout order differs'
+                assert not hasattr(app, 'intro'), 'Host intro status frame should be removed'
+                assert not hasattr(app, 'status'), 'Host status label should be removed'
+                assert app.navigation.winfo_y() < app.shared_card.winfo_y() < app.body.winfo_y(), 'Shared layout order differs'
                 assert not hasattr(app, 'instructions'), 'Host subtitle label should be removed'
-                assert app.status.cget('text') == app.last_status['display_status']
                 assert app.version_label.cget('text') == 'v'+__version__
                 assert root.title() == 'Holodori-Auto', f'{module} changed the Tk window title'
                 window = win32gui.GetAncestor(root.winfo_id(), 2)
@@ -167,8 +172,15 @@ def exercise(*, executable: Path | None, timeout: float, screenshot: Path | None
                     actions = layout.get('action_buttons', {})
                     matching_actions = len(actions) == 2 and all(
                         button['height'] == app.px(40) for button in actions.values())
+                    status_card = layout.get('status_card', {})
+                    status_ok = (
+                        status_card.get('visible') is True
+                        and status_card.get('in_first_card') is True
+                        and abs(status_card.get('status_left', 0) - status_card.get('count_left', 99)) <= 1
+                        and status_card.get('status_top', 99) < status_card.get('count_top', 0)
+                    )
                     return (abs(first_left-shared_left) <= 1 and abs(first_right-shared_right) <= 1
-                            and gap == layout['card_gap'] and matching_actions)
+                            and gap == layout['card_gap'] and matching_actions and status_ok)
                 pump_until(aligned, module+' aligned margins and matching card gaps')
                 return dict(app.last_status['layout'])
 

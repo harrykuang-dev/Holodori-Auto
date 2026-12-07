@@ -115,3 +115,19 @@ class ForegroundTests(unittest.TestCase):
         )
         ui.PukaPukaApp.start_prewarm(smoke_app)
         self.assertFalse(smoke_app._warmup_started)
+
+    def test_error_state_uses_dark_red_and_recovers_to_status_color(self):
+        app = SimpleNamespace(
+            status=Mock(), count_label=Mock(), entry=Mock(), refill_checkbox=Mock(),
+            diagnostics_checkbox=Mock(), developer_help=Mock(), inspect_button=Mock(),
+            start_button=Mock(), stop_button=Mock(),
+            text=dict(zip(ui.TEXT_FIELDS, ui.COPY['繁體中文'])),
+            state='error', target=None, rounds=SimpleNamespace(get=lambda: '1'),
+            completed=0, worker=None, inspect_worker=None, help_dialog=None,
+            closing=False, smoke=True, stop_event=SimpleNamespace(is_set=lambda: False),
+        )
+        ui.PukaPukaApp.refresh(app)
+        app.status.configure.assert_called_with(text='發生錯誤', foreground=ui.ERROR_COLOR)
+        app.state = 'ready'
+        ui.PukaPukaApp.refresh(app)
+        app.status.configure.assert_called_with(text='等待開始', foreground=ui.STATUS_COLOR)

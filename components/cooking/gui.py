@@ -2,7 +2,7 @@
 
 from holodori.storage import write_json
 from holodori.tk_theme import center_dialog
-from holodori.windows import enable_dpi_awareness, window_dpi
+from holodori.windows import DEFAULT_CLIENT_DPI, DEFAULT_CLIENT_SIZE, default_window_geometry, enable_dpi_awareness, window_dpi
 import argparse
 import json
 import os
@@ -20,8 +20,6 @@ import shutil
 import webbrowser
 
 VERSION = '1.1.2'
-DEFAULT_CLIENT_SIZE = (517, 1055)
-DEFAULT_CLIENT_DPI = 120
 ROOT = Path(__file__).resolve().parent
 BOT = ROOT / 'outputs' / 'kitchen-bot'
 sys.path.insert(0,str(BOT))
@@ -84,11 +82,9 @@ class CookingApp:
         self.px = lambda n: max(1, round(n*self.scale))
         root.tk.call('tk', 'scaling', self.scale*96/72)
         root.configure(bg=BG)
-        size_scale=self.scale*96/DEFAULT_CLIENT_DPI
-        width=round(DEFAULT_CLIENT_SIZE[0]*size_scale)
-        height=min(round(DEFAULT_CLIENT_SIZE[1]*size_scale), root.winfo_screenheight()-80)
+        (width, height), (min_w, min_h), _ = default_window_geometry(root, round(self.scale * 96))
         root.geometry(f'{width}x{height}')
-        root.minsize(self.px(360), min(self.px(640), height))
+        root.minsize(min_w, min_h)
         root.protocol('WM_DELETE_WINDOW', self.close)
         self.theme=FluentTheme(root,self.scale)
         self._app_icons=[]
@@ -113,10 +109,16 @@ class CookingApp:
         ttk.Label(heading,image=self._game_logo,style='Intro.TLabel').grid(row=0,column=0,padx=(0,self.px(12)))
         self.title=ttk.Label(heading,style='Title.TLabel',wraplength=self.px(280));self.title.grid(row=0,column=1,sticky='ew')
         self.instructions=ttk.Label(main,style='Intro.TLabel',wraplength=self.px(402))
-        self.status=ttk.Label(main,style='Intro.TLabel',foreground='#F15B60');self.status.grid(row=2,column=0,sticky='w',pady=(self.px(8),self.px(12)))
         summary=ttk.Frame(main,style='Card.TFrame',padding=self.px(16));summary.grid(row=3,column=0,sticky='ew',pady=(0,self.px(12)))
-        self.count=ttk.Label(summary,style='Count.TLabel');self.count.pack(anchor='w')
-        self.count.bind('<Configure>',lambda e:self.count.configure(wraplength=max(self.px(180),summary.winfo_width()-self.px(32))))
+        summary.columnconfigure(0,weight=1)
+        self.status=ttk.Label(summary,style='CardStatus.TLabel',foreground='#F15B60',justify='left')
+        self.status.grid(row=0,column=0,sticky='ew',pady=(0,self.px(4)))
+        self.count=ttk.Label(summary,style='Count.TLabel',justify='left')
+        self.count.grid(row=1,column=0,sticky='ew')
+        def _wrap_summary(event):
+            wrap=max(self.px(160),event.width-self.px(32))
+            self.status.configure(wraplength=wrap);self.count.configure(wraplength=wrap)
+        summary.bind('<Configure>',_wrap_summary)
         form=ttk.Frame(main,style='Card.TFrame',padding=self.px(16));form.grid(row=4,column=0,sticky='ew',pady=(0,self.px(12)))
         form.columnconfigure(1,weight=1)
         self.language_label=ttk.Label(form);self.language_label.grid(row=0,column=0,sticky='w',padx=(0,self.px(16)),pady=self.px(6))
@@ -153,7 +155,7 @@ class CookingApp:
         self.record.pack(side='left')
         self.developer_help=ttk.Button(developer_row,image=self.theme.help_icon,style='PageInfo.TButton',
                                        command=self.show_developer_help,takefocus=True)
-        self.developer_help.pack(side='left',padx=(self.px(6),0))
+        self.developer_help.pack(side='left',padx=(self.px(1),0))
         log_card=ttk.Frame(main,style='Card.TFrame',padding=self.px(12));log_card.grid(row=8,column=0,sticky='nsew')
         self.log_title=ttk.Label(log_card)
         self.log=tk.Text(log_card,height=1,width=1,wrap='word',bg=SURFACE,fg=UI_TEXT,font=('Segoe UI',10),relief='flat',borderwidth=0,
@@ -254,7 +256,7 @@ class CookingApp:
 
     def render_status(self):
         color='#B42318' if self.run_state=='error' else '#F15B60'
-        self.status.configure(text=self.tr(self.run_state),foreground=color,wraplength=self.px(402))
+        self.status.configure(text=self.tr(self.run_state),foreground=color)
 
     def set_controls(self):
         available=not self.closing and self.help_dialog is None

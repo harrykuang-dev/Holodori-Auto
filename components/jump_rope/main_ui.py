@@ -11,7 +11,7 @@ import tkinter as tk
 from tkinter import font, messagebox, ttk
 from PIL import Image, ImageTk
 from holodori.tk_theme import center_dialog
-from holodori.windows import enable_dpi_awareness, window_dpi, window_work_area
+from holodori.windows import default_window_geometry, enable_dpi_awareness, window_dpi, window_work_area
 from fluent_theme import FluentTheme, FluentEntry, FluentTimingSlider, BG, TEXT, MUTED
 from app_locale import LANGUAGES, text
 from app_settings import captured_hotkey, parse_stop_hotkey
@@ -35,6 +35,7 @@ class JumpRopeApp:
     BG, TEXT, MUTED = BG, TEXT, MUTED
     BLUE = '#0067c0'
     STATUS_COLOR = '#8A6800'
+    ERROR_COLOR = '#B42318'
 
     def __init__(self, root, *, session_factory=BatchSession):
         self.root, self.session_factory = root, session_factory
@@ -52,10 +53,9 @@ class JumpRopeApp:
             font.nametofont(name).configure(family='Segoe UI', size=10)
         font.nametofont('TkFixedFont').configure(family='Consolas', size=10)
         root.configure(bg=self.BG)
-        width, height = window_work_area(root)
-        # Client pixels at 120 DPI; scale independently of Tk's font units.
-        root.geometry(f'{min(round(517*self.dpi/120),width-self.px(40))}x{min(round(1055*self.dpi/120),height-self.px(40))}')
-        root.minsize(min(self.px(360),width-self.px(40)), min(self.px(680),height-self.px(40)))
+        (width, height), (min_w, min_h), _ = default_window_geometry(root, self.dpi)
+        root.geometry(f'{width}x{height}')
+        root.minsize(min_w, min_h)
         root.protocol('WM_DELETE_WINDOW', self.close)
         try:
             root.iconbitmap(default=str(Path(__file__).resolve().parent/'assets'/'jump-rope.ico'))
@@ -130,14 +130,15 @@ class JumpRopeApp:
             wraplength=self.px(330),justify='left')
         self.title_label.grid(row=0,column=1,sticky='ew')
         self.instructions = ttk.Label(main, style='Muted.TLabel', wraplength=self.px(570), justify='left')
-        label('status',2,'Muted.TLabel',(self.px(8),self.px(12)))
         self.summary = ttk.Frame(main,style='Card.TFrame',padding=self.px(16))
         self.summary.grid(row=3,column=0,sticky='ew',pady=(0,self.px(12)))
         self.summary.columnconfigure(0,weight=1)
+        self.status = ttk.Label(self.summary,style='CardStatus.TLabel',foreground=self.STATUS_COLOR,justify='left')
+        self.status.grid(row=0,column=0,sticky='ew',pady=(0,self.px(4)))
         self.counter = ttk.Label(self.summary,style='Count.TLabel',justify='left')
-        self.counter.grid(row=0,column=0,sticky='ew')
+        self.counter.grid(row=1,column=0,sticky='ew')
         self.inputs_label = ttk.Label(self.summary,style='CardMuted.TLabel')
-        self.inputs_label.grid(row=1,column=0,sticky='ew',pady=(self.px(4),0))
+        self.inputs_label.grid(row=2,column=0,sticky='ew',pady=(self.px(4),0))
         form = self.form = ttk.Frame(main,style='Card.TFrame',padding=self.px(16))
         form.grid(row=4,column=0,sticky='ew',pady=(0,self.px(12)))
         form.columnconfigure(1,weight=1)
@@ -222,7 +223,7 @@ class JumpRopeApp:
         self.diagnostics_check.grid(row=0,column=0,sticky='w')
         self.help_button = ttk.Button(options,style='Info.TButton',
             image=(self.theme.help_icon,'disabled',self.theme.help_disabled_icon),command=self.show_help)
-        self.help_button.grid(row=0,column=1,padx=(self.px(6),0))
+        self.help_button.grid(row=0,column=1,padx=(self.px(1),0))
         logs = self.logs = ttk.Frame(main,style='Card.TFrame',padding=self.px(12))
         logs.grid(row=8,column=0,sticky='nsew',pady=(self.px(12),0))
         self.log = tk.Text(logs,wrap='word',state='disabled',font='TkFixedFont',height=5,
@@ -290,20 +291,19 @@ class JumpRopeApp:
         if self._layout_size == size:
             return
         self._layout_size = size
-        outer,padding,gap = (16,12,8) if compact else (24,16,12)
+        outer,gap = (16,8) if compact else (24,12)
+        card_pad = (self.px(16),self.px(12)) if compact else self.px(16)
         self.main_frame.configure(padding=self.px(outer))
         if compact != self._compact:
             self._compact = compact
             self.main_frame.rowconfigure(8,minsize=self.px(60 if compact else 80))
             self.logs.configure(padding=self.px(8 if compact else 12))
             for card in (self.summary,self.form):
-                card.configure(padding=self.px(padding))
+                card.configure(padding=card_pad)
                 card.grid_configure(pady=(0,self.px(gap)))
-            self.theme.style.configure('Count.TLabel',font=('Segoe UI',18 if compact else 20,'bold'))
+            self.theme.style.configure('Count.TLabel',font=('Segoe UI',16,'bold'))
             self.theme.style.configure('Title.TLabel',font=('Segoe UI',16 if compact else 18,'bold'))
             self.controls.grid_configure(pady=(0,self.px(gap)))
-            if self.status.winfo_manager():
-                self.status.grid_configure(pady=(self.px(4 if compact else 8),self.px(gap)))
             self.logs.grid_configure(pady=(self.px(8 if compact else 12),0))
             self.version_label.grid_configure(pady=(self.px(0 if compact else 8),0))
             for label in self.form_labels:
@@ -321,8 +321,9 @@ class JumpRopeApp:
                 self.theme.style.configure(name+'.TButton',padding=(self.px(12),self.px(10)))
         available = max(self.px(240),width-2*self.px(outer))
         self.title_label.configure(wraplength=available-self.logo_image.width()-self.px(12))
-        for widget in (self.instructions,self.status,self.counter,self.inputs_label):
-            widget.configure(wraplength=max(self.px(200),available-2*self.px(padding)))
+        self.instructions.configure(wraplength=available)
+        for widget in (self.status,self.counter,self.inputs_label):
+            widget.configure(wraplength=max(self.px(180),available-self.px(32)))
 
     def apply_language(self,_event=None):
         self.root.title(f'Hololive Dreams — {self.tr("title")}')
@@ -339,7 +340,10 @@ class JumpRopeApp:
             widget.configure(text=value)
         self._timing_changed()
         if not self.worker or not self.worker.is_alive():
-            self.status.configure(text=self.tr('ready'),foreground=self.STATUS_COLOR)
+            if self.has_error:
+                self.status.configure(foreground=self.ERROR_COLOR)
+            else:
+                self.status.configure(text=self.tr('ready'),foreground=self.STATUS_COLOR)
         self.refresh_counts()
         self._layout_size = None
         self.schedule_resize()
@@ -510,7 +514,7 @@ class JumpRopeApp:
                 elif kind == 'error':
                     self.has_error = True
                     self.append_log(f'{self.tr("error")}: {value}')
-                    self.status.configure(text=f'{self.tr("error")}: {value}',foreground=self.STATUS_COLOR)
+                    self.status.configure(text=f'{self.tr("error")}: {value}',foreground=self.ERROR_COLOR)
                 elif kind == 'done':
                     self.set_controls(False)
                     if not self.has_error:

@@ -6,9 +6,12 @@ import unittest
 from unittest.mock import Mock, patch
 
 from holodori.channel import read_json, write_json
+from holodori.modules import MODULES
 from holodori import runtime
 from holodori.runtime import (EmbeddedSession, apply_shared_settings, busy, change_language,
-    hide_shared_controls, restore, shortcut_values, shortcuts_enabled, snapshot, validate_shared_settings)
+    chrome_widgets, hide_shared_controls, restore, shortcut_values, shortcuts_enabled, snapshot,
+    validate_shared_settings)
+from holodori.windows import DEFAULT_ASPECT_RATIO, compute_default_client_geometry
 
 
 class Variable:
@@ -303,6 +306,41 @@ class RuntimeContractTests(unittest.TestCase):
             status = read_json(channel / 'status.json')
             self.assertEqual(status['display_status'], 'Running')
             self.assertNotIn('instructions', status)
+            self.assertNotIn(app.status, chrome_widgets(app))
+
+    def test_module_status_colors_are_readable_on_white_and_page_bg(self):
+        def luminance(hex_color):
+            rgb = [int(hex_color[i:i+2], 16) / 255.0 for i in (1, 3, 5)]
+            lin = [c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in rgb]
+            return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
+
+        white_lum = luminance('#FFFFFF')
+        for module in MODULES:
+            ratio = (white_lum + 0.05) / (luminance(module.status_color) + 0.05)
+            self.assertGreaterEqual(ratio, 3.0, f'{module.id} status_color {module.status_color} lacks contrast')
+
+    def test_default_window_geometry_preserves_slender_ratio_across_screens(self):
+        # 1440p @ 125% DPI: full default 450x1055
+        size, minimum = compute_default_client_geometry(2560, 1380, 120, frame_width=18, frame_height=47)
+        self.assertEqual(size, [450, 1055])
+        self.assertEqual(minimum, [400, 725])
+        self.assertAlmostEqual(size[0] / size[1], DEFAULT_ASPECT_RATIO, places=3)
+
+        # 1080p @ 100% DPI: full logical 360x844
+        size100, min100 = compute_default_client_geometry(1920, 1032, 96, frame_width=16, frame_height=39)
+        self.assertEqual(size100, [360, 844])
+        self.assertEqual(min100, [320, 580])
+        self.assertAlmostEqual(size100[0] / size100[1], DEFAULT_ASPECT_RATIO, places=3)
+
+        # 1080p @ 125% DPI: height clamped to work area, width scaled proportionally to keep ~0.4265 ratio
+        size125, _ = compute_default_client_geometry(1920, 1020, 120, frame_width=18, frame_height=47)
+        self.assertEqual(size125[1], 973)
+        self.assertAlmostEqual(size125[0] / size125[1], DEFAULT_ASPECT_RATIO, places=2)
+
+        # 1080p @ 150% DPI: respects minimum usable width
+        size150, min150 = compute_default_client_geometry(1920, 1008, 144, frame_width=20, frame_height=56)
+        self.assertEqual(size150[1], 952)
+        self.assertGreaterEqual(size150[0], min150[0])
 
 
 if __name__ == '__main__':

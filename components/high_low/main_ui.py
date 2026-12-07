@@ -2,7 +2,7 @@
 
 from holodori.storage import write_json
 from holodori.tk_theme import center_dialog
-from holodori.windows import enable_dpi_awareness, window_dpi
+from holodori.windows import default_window_geometry, enable_dpi_awareness, window_dpi
 import ctypes
 enable_dpi_awareness()
 try:
@@ -98,16 +98,9 @@ class HololiveBotUI:
         for name in ('TkDefaultFont', 'TkTextFont', 'TkMenuFont', 'TkHeadingFont'):
             font.nametofont(name).configure(family='Segoe UI', size=10)
         root.configure(bg=self.BG)
-        (left, top, right, bottom), frame_width, frame_height = window_work_area(root, dpi)
-        available_width = max(1, right-left-frame_width)
-        available_height = max(1, bottom-top-frame_height)
-        width = min(round(517*dpi/120), available_width)
-        height = min(round(1055*dpi/120), available_height)
-        x = left+max(0, (right-left-width-frame_width)//2)
-        y = top+max(0, (bottom-top-height-frame_height)//2)
+        (width, height), (min_w, min_h), (x, y) = default_window_geometry(root, dpi)
         root.geometry(f'{width}x{height}{x:+d}{y:+d}')
-        root.minsize(min(self.px(360), available_width),
-                     min(self.px(320), available_height))
+        root.minsize(min_w, min_h)
         root.resizable(True, True)
         root.protocol('WM_DELETE_WINDOW', self.close)
         try:
@@ -194,17 +187,17 @@ class HololiveBotUI:
         self.title_label=ttk.Label(heading,style='Title.TLabel',justify='left')
         self.title_label.grid(row=0,column=1,sticky='ew')
         self.instructions=ttk.Label(main,style='Muted.TLabel',justify='left')
-        self.status=ttk.Label(main,style='Muted.TLabel',foreground=ACCENT)
-        self.status.grid(row=2,column=0,sticky='w',pady=(self.px(8),self.px(12)))
         self.summary=ttk.Frame(main,style='Card.TFrame',padding=self.px(16))
         self.summary.grid(row=3,column=0,sticky='ew',pady=(0,self.px(12)))
         self.summary.columnconfigure(0,weight=1)
+        self.status=ttk.Label(self.summary,style='CardStatus.TLabel',foreground=ACCENT,justify='left')
+        self.status.grid(row=0,column=0,sticky='ew',pady=(0,self.px(4)))
         self.coins_label=ttk.Label(self.summary,style='Count.TLabel')
-        self.coins_label.grid(row=0,column=0,sticky='ew')
+        self.coins_label.grid(row=1,column=0,sticky='ew')
         self.profit_label=ttk.Label(self.summary,style='Profit.TLabel',justify='left')
-        self.profit_label.grid(row=1,column=0,sticky='ew',pady=(self.px(8),0))
+        self.profit_label.grid(row=2,column=0,sticky='ew',pady=(self.px(8),0))
         self.counts_label=ttk.Label(self.summary,style='CardMuted.TLabel')
-        self.counts_label.grid(row=2,column=0,sticky='ew',pady=(self.px(4),0))
+        self.counts_label.grid(row=3,column=0,sticky='ew',pady=(self.px(4),0))
         self.form=form=ttk.Frame(main,style='Card.TFrame',padding=self.px(16))
         form.grid(row=4,column=0,sticky='ew',pady=(0,self.px(12)))
         form.columnconfigure(1,weight=1)
@@ -218,7 +211,7 @@ class HololiveBotUI:
                 widget.pack(side='left')
                 self.strategy_help=ttk.Button(parent,text='?',image=self.theme.help_icon,
                     style='Info.TButton',command=self.show_strategy_help,takefocus=True)
-                self.strategy_help.pack(side='left',padx=(self.px(6),0))
+                self.strategy_help.pack(side='left',padx=(self.px(1),0))
                 self.help_tooltip=Tooltip(self.strategy_help,lambda:self.tr('strategy_help'),self.px)
                 self.form_rows.append(parent)
             else:
@@ -352,18 +345,19 @@ class HololiveBotUI:
         compact=event.height < self.px(720)
         if compact != self.compact:
             self.compact=compact
-            outer,gap,padding=(16,8,8) if compact else (24,12,16)
+            outer,gap=(16,8) if compact else (24,12)
+            card_pad=(self.px(16),self.px(12)) if compact else self.px(16)
             self.main.configure(padding=self.px(outer))
-            for card in (self.summary,self.form): card.configure(padding=self.px(padding))
+            for card in (self.summary,self.form): card.configure(padding=card_pad)
             for widget in self.form_rows: widget.grid_configure(pady=self.px(3 if compact else 6))
             for field in self.field_frames.values():
                 field.configure(padding=(self.px(8),self.px(3 if compact else 5)))
             self.language_choice.configure(style='Compact.TCombobox' if compact else 'TCombobox')
-            for widget in (self.status,self.summary,self.form,self.controls):
+            for widget in (self.summary,self.form,self.controls):
                 if widget.winfo_manager():
                     widget.grid_configure(pady=(0,self.px(gap)))
             self.theme.style.configure('Title.TLabel',font=('Segoe UI',16 if compact else 18,'bold'))
-            self.theme.style.configure('Count.TLabel',font=('Segoe UI',16 if compact else 20,'bold'))
+            self.theme.style.configure('Count.TLabel',font=('Segoe UI',16,'bold'))
             for name in ('Primary','Secondary'):
                 self.theme.style.configure(name+'.TButton',padding=(self.px(10),self.px(3 if compact else 5)))
         width=max(self.px(200),event.width-self.px(32 if compact else 48))
@@ -371,8 +365,8 @@ class HololiveBotUI:
         self._wrap_width=(width,compact)
         self.title_label.configure(wraplength=max(self.px(130),width-self.px(96)))
         self.instructions.configure(wraplength=width)
-        for label in (self.coins_label,self.profit_label,self.counts_label):
-            label.configure(wraplength=width-self.px(16 if compact else 32))
+        for label in (self.status,self.coins_label,self.profit_label,self.counts_label):
+            label.configure(wraplength=max(self.px(160),width-self.px(32)))
 
     def layout_strategies(self,event):
         first,second=self.strategy_buttons
@@ -430,7 +424,7 @@ class HololiveBotUI:
             (self.start_button,'start'),(self.stop_button,'stop'),(self.reset_button,'reset')):
             widget.configure(text=self.tr(key))
         self.refresh_stats()
-        self.status.configure(text=self.tr(self.state_key))
+        self.status.configure(text=self.tr(self.state_key),foreground='#B42318' if self.has_error else ACCENT)
         self.render_history()
 
     def change_language(self,_event=None):
@@ -606,7 +600,7 @@ class HololiveBotUI:
                     self.refresh_stats()
                 elif kind=='state' and not self.stopping:
                     self.state_key=values['state']
-                    self.status.configure(text=self.tr(self.state_key))
+                    self.status.configure(text=self.tr(self.state_key),foreground=ACCENT)
                 elif kind=='credit': self.record('credit',amount=values['amount'])
                 elif kind=='failed': self.record('failed')
                 elif kind=='daily_reset':
@@ -615,7 +609,7 @@ class HololiveBotUI:
                 elif kind=='error':
                     self.has_error=True
                     self.state_key='error'
-                    self.status.configure(text=self.tr('error'),foreground='#b42318')
+                    self.status.configure(text=self.tr('error'),foreground='#B42318')
                     key,params=error_message(values['detail'])
                     self.record(key,**params)
                 elif kind=='done':

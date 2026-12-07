@@ -6,9 +6,9 @@ from types import SimpleNamespace
 import unittest
 from unittest import mock
 
-from holodori.app import HolodoriApp
+from holodori.app import ERROR_COLOR, HolodoriApp
 from holodori.channel import write_json
-from holodori.modules import MODULES
+from holodori.modules import BY_ID, MODULES
 
 
 class FakeProcess:
@@ -79,8 +79,9 @@ class LifecycleTests(unittest.TestCase):
         self.app._startup_error = None
         self.app.language = mock.Mock(get=mock.Mock(return_value="English"))
         self.app.language_choice = mock.Mock()
-        self.app.note = self.app.progress = self.app.placeholder = self.app.reload = mock.Mock()
-        self.app.status = mock.Mock()
+        self.app.note, self.app.progress, self.app.placeholder, self.app.reload = (
+            mock.Mock(), mock.Mock(), mock.Mock(), mock.Mock()
+        )
         self.app.buttons = {module.id: mock.Mock() for module in MODULES}
         self.app.container = None
         self.app.body = mock.Mock()
@@ -201,6 +202,25 @@ class LifecycleTests(unittest.TestCase):
         self.app.launch = mock.Mock()
         self.app.retry()
         self.app.launch.assert_called_once_with("high_low")
+
+    def test_launch_and_fail_use_canonical_status_and_error_colors(self):
+        for module in MODULES:
+            with self.subTest(module=module.id):
+                self.app.process = self.app.job = None
+                self.app._session_draining = False
+                self.app.progress.reset_mock()
+                with mock.patch("holodori.app.tk.Frame") as frame, mock.patch(
+                    "holodori.app.subprocess.Popen", return_value=FakeProcess()
+                ), mock.patch("holodori.app.subprocess.CREATE_NO_WINDOW", 0, create=True):
+                    frame.return_value.winfo_id.return_value = 100
+                    self.app.launch(module.id)
+                try:
+                    self.app.progress.configure.assert_called_with(text="Loading…", fg=BY_ID[module.id].status_color)
+                finally:
+                    self.app.stream.close()
+        self.app.progress.reset_mock()
+        self.app.fail("boom")
+        self.app.progress.configure.assert_called_with(text="Unable to load", fg=ERROR_COLOR)
 
 
 if __name__ == "__main__":

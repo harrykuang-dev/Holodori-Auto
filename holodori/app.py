@@ -17,8 +17,9 @@ from holodori.modules import MODULES, BY_ID, ROOT
 from holodori.runtime import dpi_awareness
 from holodori.settings import load_settings, save_settings, captured_hotkey, hotkeys_conflict
 from holodori.tk_theme import FluentTheme
+from holodori.windows import default_window_geometry, window_dpi
 
-BG, TEXT, MUTED = '#F5F5F5', '#242424', '#616161'
+BG, TEXT, MUTED, ERROR_COLOR = '#F5F5F5', '#242424', '#616161', '#B42318'
 PROJECT_URL = 'https://github.com/harrykuang-dev/Holodori-Auto'
 SELECTED_BACKGROUNDS = {
     'high_low': '#EDE5F6', 'fishing': '#E5F2FC',
@@ -119,12 +120,14 @@ class HolodoriApp:
         self.capture_target = None
         self.capture_ready = False
         self.capture_request = None
-        self.scale = root.winfo_fpixels('1i') / 96
+        dpi = window_dpi(root)
+        self.scale = dpi / 96
         self.px = lambda n: round(n*self.scale)
         root.title('Holodori-Auto')
         root.configure(bg=BG)
-        root.geometry(f'{min(self.px(500), root.winfo_screenwidth()-60)}x{min(self.px(930), root.winfo_screenheight()-80)}')
-        root.minsize(self.px(400), min(self.px(740), root.winfo_screenheight()-80))
+        (default_w, default_h), (min_w, min_h), (pos_x, pos_y) = default_window_geometry(root, dpi)
+        root.geometry(f'{default_w}x{default_h}{pos_x:+d}{pos_y:+d}')
+        root.minsize(min_w, min_h)
         root.protocol('WM_DELETE_WINDOW', self.close)
         root.tk.call('tk', 'scaling', self.scale*96/72)
         self.theme = family_theme(root, self.px)
@@ -183,13 +186,7 @@ class HolodoriApp:
                 button.configure(image=icon, compound='top')
             self.buttons[module.id] = button
         self.navigation.bind('<Configure>', self.wrap_tab_labels)
-        self.navigation.pack_configure(before=self.shared_card, pady=(self.px(12),self.px(6)))
-        self.intro = tk.Frame(root, bg=BG)
-        self.intro.pack(before=self.shared_card, fill='x', padx=self.px(20), pady=(0,self.px(8)))
-        self.status = tk.Label(self.intro, bg=BG, fg='#6D43AA', font=('Segoe UI',10),
-                               justify='left', anchor='w')
-        self.status.pack(fill='x')
-        self.intro.bind('<Configure>', lambda event: self.status.configure(wraplength=event.width))
+        self.navigation.pack_configure(before=self.shared_card, pady=(self.px(12),self.px(8)))
         self.body = tk.Frame(root, bg=BG)
         self.body.pack(fill='both', expand=True)
         self.container = None
@@ -409,8 +406,7 @@ class HolodoriApp:
         self.root.update_idletasks()
         self.placeholder.lift()
         self.reload.pack_forget()
-        self.progress.configure(text=LABELS[self.language.get()][4])
-        self.status.configure(text=LABELS[self.language.get()][4], fg=BY_ID[module_id].accent)
+        self.progress.configure(text=LABELS[self.language.get()][4], fg=BY_ID[module_id].status_color)
         self.language_choice.configure(style=f'{module_id}.TCombobox')
         self.note.configure(text='')
         for module in MODULES:
@@ -450,7 +446,7 @@ class HolodoriApp:
         self.ready = False
         self.last_error = error
         self.placeholder.lift()
-        self.progress.configure(text=LABELS[self.language.get()][8])
+        self.progress.configure(text=LABELS[self.language.get()][8], fg=ERROR_COLOR)
         self.reload.pack(pady=self.px(12))
         self.note.configure(text=LABELS[self.language.get()][8])
         if getattr(self, '_startup_hidden', False):
@@ -476,9 +472,6 @@ class HolodoriApp:
     def _read_status(self):
         status = read_json(self.channel / 'status.json', {})
         self.last_status = status
-        if hasattr(self,'status'):
-            self.status.configure(text=status.get('display_status',''),
-                                  fg=status.get('status_color') or '#6D43AA')
         gap = status.get('layout', {}).get('card_gap')
         if isinstance(gap, int) and gap >= 0 and hasattr(self, 'shared_card'):
             if getattr(self, '_card_gap', None) != gap:
