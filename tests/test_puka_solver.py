@@ -2,14 +2,21 @@
 
 from importlib import import_module
 from itertools import chain, repeat
+import json
+import os
 from pathlib import Path
 import sys
+import tempfile
+import time
 import unittest
 from unittest.mock import patch
+
+import numpy as np
 
 
 COMPONENT = Path(__file__).resolve().parents[1] / "components" / "puka_puka"
 with patch.object(sys, "path", [str(COMPONENT), *sys.path]):
+    opening_book = import_module("opening_book")
     solver = import_module("solver")
 
 
@@ -120,3 +127,106 @@ class NativeRaftSolverTests(unittest.TestCase):
         with patch.object(native.time, "monotonic", side_effect=chain((0., 0., 0.), repeat(16.))):
             result = native.search(position, (), deadline=15)
         self.assertEqual(result, expected)
+
+    def test_bundled_offline_book_covers_all_fixed_4x4_and_3x4_openings(self):
+        book = opening_book.get_book()
+        self.assertIsNotNone(book)
+        self.assertGreater(book.size, 100_000)
+
+        # Proven 4x4 openings #1, #2, #3 must return BOOK_WIN_SOURCE (outcome == 1) and mirror cleanly.
+        proven_4x4 = (
+            solver.Position((1, 0, -1, 0,  0, 0, 0, 0,  0, 0, 0, 0,  4, 0, 3, 2), (2,), (3, 4)),
+            solver.Position((1, 0, 0, 0,  0, 2, 0, 0,  0, 0, 0, -2,  0, 0, -1, -4), (3, 4), (3,)),
+            solver.Position((0, 0, -4, 0,  1, -4, 0, 0,  2, 0, -1, 0,  -3, 0, 0, -2), (3,), ()),
+        )
+        for pos in proven_4x4:
+            outcome, plies, choices, source = solver.recommend(pos, seconds=15, online=False)
+            self.assertEqual((outcome, source), (1, solver.BOOK_WIN_SOURCE))
+            self.assertGreater(plies, 0)
+            self.assertEqual(len(choices), 1)
+            self.assertIn(choices[0], set(solver.moves(pos)))
+            # Vertical mirror lookup produces the exact mirrored winning move.
+            m_pos = opening_book.mirror_position(pos)
+            m_out, _m_plies, m_choices, m_src = book.lookup(m_pos)
+            self.assertEqual((m_out, m_src), (1, solver.BOOK_WIN_SOURCE))
+            self.assertEqual(m_choices[0], opening_book.mirror_move(choices[0], 4))
+
+        # Symmetric 4x4 #4 and standard 3x4 #01 hit the offline opening book instantly.
+        sym_4x4 = solver.Position((2, 0, 0, -4,  1, 0, 0, -3,  3, 0, 0, -1,  4, 0, 0, -2), (), ())
+        out4, d4, ch4, src4 = solver.recommend(sym_4x4, seconds=15, online=False)
+        self.assertEqual(src4, solver.BOOK_OPENING_SOURCE)
+        self.assertGreaterEqual(d4, 15)
+        self.assertIn(ch4[0], set(solver.moves(sym_4x4)))
+
+        std_3x4 = solver.Position((2, 0, 0, -3,  1, 4, -4, -1,  3, 0, 0, -2), (), ())
+        out3, d3, ch3, src3 = solver.recommend(std_3x4, seconds=4, online=False)
+        self.assertEqual(src3, solver.BOOK_OPENING_SOURCE)
+        self.assertIn(ch3[0], set(solver.moves(std_3x4)))
+
+    def test_offline_book_avoids_threefold_repetition_draw(self):
+        pos = solver.Position((1, 0, 0, 0,  0, 2, 0, 0,  0, 0, 0, -2,  0, 0, -1, -4), (3, 4), (3,))
+        hit = opening_book.lookup(pos)
+        self.assertIsNotNone(hit)
+        child = pos.next(hit[2][0])
+        # If playing the book move would trigger 3-fold repetition against history, lookup declines it.
+        self.assertIsNone(opening_book.lookup(pos, history=(child, child)))
+
+    def test_native_search_handles_offbook_3x4_offline_without_network(self):
+        # Simple 3x4 forced win not in opening book.
+        pos = solver.Position((0, 0, 0, 0,  0, 1, -1, 0,  0, 0, 0, 0))
+        with patch.object(solver, "probe") as probe, patch.object(solver, "urlopen") as urlopen:
+            outcome, depth, choices, source = solver.recommend(pos, seconds=2.0, online=False)
+        probe.assert_not_called()
+        urlopen.assert_not_called()
+        self.assertEqual((outcome, depth, choices), (1, 1, [solver.Move(5, 6)]))
+        self.assertEqual(source, solver.NATIVE_SEARCH_SOURCE)
+
+    def test_native_search_abort_flag_terminates_immediately(self):
+        native = import_module("native_search")
+        pos = solver.Position((2, 0, 0, -4,  1, 0, 0, -3,  3, 0, 0, -1,  4, 0, 0, -2), (), ())
+        abort = np.ones(1, dtype=np.int8)
+        t0 = time.monotonic()
+        outcome, depth, moves_out = native.search(pos, (), deadline=t0 + 10.0, abort_flag=abort)
+        self.assertLess(time.monotonic() - t0, 1.0)
+        self.assertIsNone(outcome)
+        self.assertIsNone(depth)
+        self.assertEqual(moves_out, [])
+
+    def test_probe_caches_responses_persistently_on_disk(self):
+        pos = solver.from_table_code("S/---/-cl/LC-/---/EGeg")
+        code = solver.table_code(pos)
+        payload = {
+            "pos": code,
+            "moves": [
+                {"to": solver.table_code(pos.next(mv)), "result": "win", "dtm": 7}
+                for mv in solver.moves(pos)
+            ],
+        }
+
+        class FakeResponse:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                return json.dumps(payload).encode("utf-8")
+
+        with tempfile.TemporaryDirectory(prefix="holodori-tb-cache-") as tmp:
+            cache_file = Path(tmp) / "tablebase_cache.json"
+            solver.probe.cache_clear()
+            with (patch.object(solver, "_tablebase_cache_path", return_value=cache_file),
+                  patch.object(solver, "_tablebase_disk_cache", None),
+                  patch.object(solver, "urlopen", return_value=FakeResponse()) as mock_open):
+                first = solver.probe(pos)
+                self.assertEqual(mock_open.call_count, 1)
+                self.assertTrue(cache_file.is_file())
+                # Clearing memory cache + disk dict must still hit the persisted JSON without network!
+                solver.probe.cache_clear()
+                solver._tablebase_disk_cache = None
+                second = solver.probe(pos)
+                self.assertEqual(mock_open.call_count, 1)
+                self.assertEqual(first, second)
+            solver.probe.cache_clear()
+            solver._tablebase_disk_cache = None

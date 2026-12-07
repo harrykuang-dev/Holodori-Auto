@@ -282,6 +282,23 @@ class RaftBoardModelTests(unittest.TestCase):
             self.assertTrue((out_dir / "report.html").is_file())
             self.assertTrue((out_dir / "overlays" / "sample.jpg").is_file())
 
+    def test_overlay_ascii_label_and_reply_event_deduplication(self):
+        self.assertEqual(diagnostics.ascii_label("部署鲸鱼 → B2"), "Drop Whale -> B2")
+        self.assertEqual(diagnostics.ascii_label("尚未確認 D2 的棋帽"), "unconfirmed_hat(D2)")
+        self.assertEqual(diagnostics.ascii_label("等待對方完成落子"), "waiting_opponent_move")
+        self.assertNotIn("?", diagnostics.ascii_label("部署绿龟 → C3 | 等待提示移開後排棋帽"))
+
+        with tempfile.TemporaryDirectory(prefix="holodori-puka-dedup-") as tmp:
+            rec = diagnostics.RaftDiagnosticsRecorder(base=Path(tmp), label="dedup")
+            for i in range(5):
+                rec.event("reply_matched", rows=4, move="A1 → B1", latency_ms=5.0 + i, min_prob=0.989)
+            # High-confidence rapid duplicates are collapsed to 1 log line, while all 5 latencies stay recorded.
+            self.assertEqual(rec.event_count, 1)
+            self.assertEqual(len(rec.latencies_ms), 5)
+            # Low-confidence event is never dropped.
+            rec.event("reply_matched", rows=4, move="A1 → B1", latency_ms=6.0, min_prob=0.72)
+            self.assertEqual(rec.event_count, 2)
+
 
 if __name__ == "__main__":
     unittest.main()

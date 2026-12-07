@@ -40,6 +40,8 @@ def verify(executable: Path) -> dict:
         raise ValueError('The High & Low OCR model is missing')
     if not (internal/'components/puka_puka/raft-board.onnx').is_file():
         raise ValueError('The Raft Chess ONNX board model is missing')
+    if not (internal/'components/puka_puka/raft-book.bin').is_file():
+        raise ValueError('The Raft Chess offline opening book is missing')
     for name in ('dxcam.dxcam', 'dxcam.core.dxgi_duplicator', 'dxcam.util.io'):
         if name not in modules.toc:
             raise ValueError('DXGI capture module missing: '+name)

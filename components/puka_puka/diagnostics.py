@@ -7,6 +7,7 @@ from datetime import datetime
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import threading
 import time
@@ -28,6 +29,56 @@ MAX_SNAPSHOTS_PER_SESSION = 40
 RING_BUFFER_SIZE = 6
 LOW_CONF_THRESHOLD = 0.92
 LOW_MARGIN_THRESHOLD = 0.70
+
+_ASCII_ERROR_MAP = (
+    ("等待對方完成落子", "waiting_opponent_move"),
+    ("等待对方完成落子", "waiting_opponent_move"),
+    ("等待我方回合", "waiting_blue_turn"),
+    ("等待提示移開後排棋帽", "warning_banner_obscuring_back_row"),
+    ("尚未確認藍方回合與單人棋盤。", "board_not_ready"),
+    ("棋盤上應有雙方各一枚隊長", "missing_king"),
+    ("尚未確認棋盤的浮台排數", "unknown_board_rows"),
+    ("尚未確認這個棋盤的浮台位置", "unknown_board_layout"),
+    ("棋盤排數已變化", "board_rows_changed"),
+    ("無法使用棋盤辨識模型", "board_model_unavailable"),
+    ("未收到有效的棋盤畫面", "invalid_frame_shape"),
+    ("暫時無法從棋帽確認唯一的合法局面", "ambiguous_legal_reply"),
+    ("預期狀態為空", "reserve_mismatch"),
+    ("求解期间棋盘已变化", "board_changed_during_solve"),
+    ("正在重新讀取棋盤", "rereading_board"),
+    ("尚未確認重新讀取的棋盤", "unconfirmed_reread_board"),
+    ("尚未確認候補棋子", "unconfirmed_reserves"),
+    ("等待新的棋盤畫面", "waiting_fresh_frame"),
+)
+_ASCII_TOKEN_MAP = (
+    ("→", "->"),
+    ("×", "x"),
+    ("部署", "Drop "),
+    ("队长", "King"),
+    ("隊長", "King"),
+    ("鲸鱼", "Whale"),
+    ("鯨魚", "Whale"),
+    ("海豚", "Dolphin"),
+    ("绿龟", "Turtle"),
+    ("綠龜", "Turtle"),
+    ("金龟", "Gold"),
+    ("金龜", "Gold"),
+)
+_UNCONFIRMED_HAT_RE = re.compile(r"尚未確認\s*([A-D][1-4])\s*的棋帽")
+
+
+def ascii_label(text: str) -> str:
+    """Translate move labels and VisionError strings to crisp ASCII for OpenCV Hershey fonts."""
+    if not text:
+        return ""
+    out = _UNCONFIRMED_HAT_RE.sub(r"unconfirmed_hat(\1)", str(text))
+    for src, dst in _ASCII_ERROR_MAP:
+        if src in out:
+            out = out.replace(src, dst)
+    for src, dst in _ASCII_TOKEN_MAP:
+        if src in out:
+            out = out.replace(src, dst)
+    return out.encode("ascii", errors="replace").decode("ascii")
 
 
 def diagnostics_root() -> Path:
@@ -94,20 +145,20 @@ def render_board_overlay(
     if inspection.get("full_inventory") is not None:
         status_parts.append(f"inv={'OK' if inspection['full_inventory'] else 'BAD'}")
     if move_label:
-        status_parts.append(f"move={move_label}")
-    cv2.putText(canvas, " | ".join(status_parts), (16, 26),
+        status_parts.append(f"move={ascii_label(move_label)}")
+    safe_line1 = ascii_label(" | ".join(status_parts))
+    cv2.putText(canvas, safe_line1, (16, 26),
                 cv2.FONT_HERSHEY_SIMPLEX, 0.62, (240, 246, 252), 2, cv2.LINE_AA)
 
     blue_h = ",".join(SHORT_NAMES[p] for p in hands[0]) or "-"
     orange_h = ",".join(SHORT_NAMES[p] for p in hands[1]) or "-"
     line2 = f"Hands: Blue=[{blue_h}]  Orange=[{orange_h}]"
     if inspection.get("error"):
-        line2 += f"  |  ERR: {inspection['error']}"
+        line2 += f"  |  ERR: {ascii_label(inspection['error'])}"
     elif candidates:
         cand_txt = "  ".join(f"#{i+1} ll={c['ll']:.2f}(c={c['contradictions']})" for i, c in enumerate(candidates[:3]))
         line2 += f"  |  Candidates: {cand_txt}"
-    # Keep ASCII safe for OpenCV Hershey font
-    safe_line2 = line2.encode("ascii", errors="replace").decode("ascii")
+    safe_line2 = ascii_label(line2)
     cv2.putText(canvas, safe_line2, (16, 54),
                 cv2.FONT_HERSHEY_SIMPLEX, 0.56, (180, 215, 255), 1, cv2.LINE_AA)
 
@@ -195,6 +246,8 @@ class RaftDiagnosticsRecorder:
         self._ring: deque[tuple[float, bytes]] = deque(maxlen=RING_BUFFER_SIZE)
         self._last_ring_ts = 0.0
         self._last_snapshot_by_reason: dict[str, float] = {}
+        self._last_reply_key: tuple | None = None
+        self._last_reply_ts = -1e9
         self.snapshot_count = 0
         self.event_count = 0
         self.latencies_ms: list[float] = []
@@ -222,14 +275,33 @@ class RaftDiagnosticsRecorder:
                 self._last_ring_ts = now
 
     def event(self, kind: str, **payload) -> None:
+        now = time.monotonic()
+        if isinstance(payload.get("latency_ms"), (int, float)):
+            self.latencies_ms.append(float(payload["latency_ms"]))
+        if kind == "reply_matched":
+            # Deduplicate identical high-confidence polls within the same stable_for burst
+            # while still recording every latency sample and every banner/low-conf transition.
+            min_prob = payload.get("min_prob")
+            key = (payload.get("rows"), payload.get("move"))
+            with self._lock:
+                is_dup = (
+                    key == self._last_reply_key
+                    and (now - self._last_reply_ts) < 0.40
+                    and (min_prob is None or min_prob >= LOW_CONF_THRESHOLD)
+                )
+                self._last_reply_key = key
+                self._last_reply_ts = now
+            if is_dup:
+                return
+        else:
+            with self._lock:
+                self._last_reply_key = None
         record = {
-            "t": round(time.monotonic() - self.started_at, 3),
+            "t": round(now - self.started_at, 3),
             "ts": datetime.now().isoformat(timespec="milliseconds"),
             "kind": kind,
             **payload,
         }
-        if isinstance(payload.get("latency_ms"), (int, float)):
-            self.latencies_ms.append(float(payload["latency_ms"]))
         line = json.dumps(
             scrub_user_paths(record, root=self.directory, match_windows_users=True),
             ensure_ascii=False,

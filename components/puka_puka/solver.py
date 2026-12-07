@@ -5,6 +5,8 @@ from dataclasses import dataclass
 from functools import cache, lru_cache
 from http.client import HTTPException
 import json
+import os
+from pathlib import Path
 from threading import Lock
 import time
 from urllib.parse import urlencode
@@ -25,25 +27,92 @@ MATE = 100_000
 MATERIAL = (0, 0, 190, 230, 100, 340)
 KING_ADVANCE = (0, 12, 55, 230)
 NATIVE_SEARCH_SOURCE = "原生搜尋"
+BOOK_WIN_SOURCE = "離線必勝庫"
+BOOK_OPENING_SOURCE = "離線開局庫"
 
 _native_search = None
+_native_reset = None
 _native_lock = Lock()
+_opening_book_lookup = None
+_tablebase_cache_lock = Lock()
+_tablebase_disk_cache = None
+
+
+def _tablebase_cache_path() -> Path:
+    base = Path(os.environ.get("LOCALAPPDATA", str(Path.cwd())))
+    return base / "Holodori-Auto" / "puka_puka" / "tablebase_cache.json"
+
+
+def _load_tablebase_disk_cache() -> dict:
+    global _tablebase_disk_cache
+    with _tablebase_cache_lock:
+        if _tablebase_disk_cache is None:
+            path = _tablebase_cache_path()
+            if path.is_file():
+                try:
+                    data = json.loads(path.read_text(encoding="utf-8"))
+                    _tablebase_disk_cache = data if isinstance(data, dict) else {}
+                except Exception:
+                    _tablebase_disk_cache = {}
+            else:
+                _tablebase_disk_cache = {}
+        return _tablebase_disk_cache
+
+
+def _save_tablebase_disk_cache(cache_data: dict) -> None:
+    path = _tablebase_cache_path()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(cache_data, separators=(",", ":")), encoding="utf-8")
+        tmp.replace(path)
+    except OSError:
+        pass
+
+
+def lookup_offline_book(pos, history=()):
+    """Query the bundled offline opening and proven winning-strategy book."""
+    global _opening_book_lookup
+    if _opening_book_lookup is None:
+        try:
+            from opening_book import lookup as _book_lookup
+        except Exception:
+            _opening_book_lookup = False
+        else:
+            _opening_book_lookup = _book_lookup
+    if not _opening_book_lookup:
+        return None
+    return _opening_book_lookup(pos, history)
 
 
 def warmup_native_search() -> bool:
-    """Compile the optional 4×4 engine before a timed recommendation."""
-    global _native_search
+    """Compile the native 3×4/4×4 engine and warm up the offline book."""
+    global _native_search, _native_reset
     with _native_lock:
         if _native_search is None:
             try:
-                from native_search import search, warmup
+                from native_search import reset_transposition_table, search, warmup
 
                 warmup()
             except Exception:
                 _native_search = False
+                _native_reset = None
             else:
                 _native_search = search
+                _native_reset = reset_transposition_table
+        try:
+            from opening_book import get_book
+
+            get_book()
+        except Exception:
+            pass
         return bool(_native_search)
+
+
+def reset_native_search_cache() -> None:
+    """Logically clear the native transposition table between matches."""
+    if _native_reset is not None:
+        _native_reset()
 
 
 def square(index):
@@ -329,31 +398,54 @@ def probe(pos):
     code = table_code(pos)
     if not full_inventory(pos):
         raise ValueError("完整开局棋谱库需要双方合计八枚棋子")
-    with urlopen(f"{TABLEBASE}?{urlencode({'pos': code})}", timeout=2.5) as response:
-        reply = json.load(response)
-    if reply.get("pos") != code:
-        raise ValueError("棋谱库未返回请求的局面")
+    disk_cache = _load_tablebase_disk_cache()
+    with _tablebase_cache_lock:
+        cached_moves = disk_cache.get(code)
+    if cached_moves is None:
+        with urlopen(f"{TABLEBASE}?{urlencode({'pos': code})}", timeout=2.5) as response:
+            reply = json.load(response)
+        if reply.get("pos") != code:
+            raise ValueError("棋谱库未返回请求的局面")
+        cached_moves = reply["moves"]
+        with _tablebase_cache_lock:
+            disk_cache[code] = cached_moves
+            _save_tablebase_disk_cache(disk_cache)
     result = {"win": 1, "draw": 0, "loss": -1}
     data = {from_table_code(item["to"]): (result[item["result"]], item["dtm"] or 0)
-            for item in reply["moves"]}
+            for item in cached_moves}
     legal = {m: pos.next(m) for m in moves(pos)}
     if set(data) != set(legal.values()):
         raise ValueError("棋谱库和本地规则给出的后继局面不一致")
     return {m: data[child] for m, child in legal.items()}
 
 
-def _recommend_challenge(pos, history, seconds, started):
+def _call_native_search(pos, history, *, deadline, soft_seconds=0.0, abort_flag=None):
+    search = _native_search
+    if not search or time.monotonic() >= deadline:
+        return None
+    try:
+        try:
+            outcome, depth, choices = search(
+                pos, history, deadline=deadline, soft_seconds=soft_seconds, abort_flag=abort_flag,
+            )
+        except TypeError:
+            outcome, depth, choices = search(pos, history, deadline=deadline)
+    except ValueError:
+        return None
+    if choices or outcome in (-1, 1):
+        return outcome, depth, choices, NATIVE_SEARCH_SOURCE
+    return None
+
+
+def _recommend_challenge(pos, history, seconds, started, *, abort_flag=None):
     deadline = started + seconds
     history = tuple(history)
-    search = _native_search
-    if search and time.monotonic() < deadline:
-        try:
-            outcome, depth, choices = search(pos, history, deadline=deadline)
-        except ValueError:
-            pass
-        else:
-            if choices or outcome in (-1, 1):
-                return outcome, depth, choices, NATIVE_SEARCH_SOURCE
+    soft_seconds = min(2.5, seconds * 0.25) if seconds >= 4.0 else 0.0
+    native_result = _call_native_search(
+        pos, history, deadline=deadline, soft_seconds=soft_seconds, abort_flag=abort_flag,
+    )
+    if native_result is not None:
+        return native_result
 
     proof_deadline = started + min(.5, seconds / 4)
     if time.monotonic() < proof_deadline:
@@ -370,10 +462,34 @@ def _recommend_challenge(pos, history, seconds, started):
     return outcome, depth, choices, "本地估算" if outcome is None else "本地证明"
 
 
-def recommend(pos, history=(), seconds=2.0, online=False):
+def recommend(pos, history=(), seconds=2.0, online=False, *, abort_flag=None):
     started = time.monotonic()
+    history = tuple(history)
+    term = terminal(pos)
+    if term is not None:
+        return term, 0, [], "本地证明"
+
+    # 1. Instant (<0.01ms) offline opening & proven winning-strategy book lookup (both 3×4 and 4×4).
+    book_hit = lookup_offline_book(pos, history)
+    if book_hit is not None:
+        b_outcome, _b_depth, _b_moves, _b_src = book_hit
+        if b_outcome == 1 or not online or pos.rows == 4:
+            return book_hit
+
+    # 2. 4×4 challenge board: fast native search with dynamic time management.
     if pos.rows == 4:
-        return _recommend_challenge(pos, history, seconds, started)
+        return _recommend_challenge(pos, history, seconds, started, abort_flag=abort_flag)
+
+    # 3. 3×4 offline mode (default & live automation): zero network, native 3×4 Numba search!
+    if not online:
+        deadline = started + seconds
+        soft_seconds = min(0.8, seconds * 0.3) if seconds >= 2.0 else 0.0
+        native_result = _call_native_search(
+            pos, history, deadline=deadline, soft_seconds=soft_seconds, abort_flag=abort_flag,
+        )
+        if native_result is not None:
+            return native_result
+
     proof_budget = min(.5, seconds / 4)
     outcome, depth, proven = solve(pos, history, proof_budget)
     remaining = max(0., seconds - (time.monotonic() - started))
@@ -386,6 +502,12 @@ def recommend(pos, history=(), seconds=2.0, online=False):
                 return (*rank_tablebase(pos, history, scores), "动物将棋棋谱库")
         except (OSError, HTTPException, ValueError, KeyError, TypeError, AttributeError):
             pass
+    if remaining > 0:
+        native_result = _call_native_search(
+            pos, history, deadline=started + seconds, soft_seconds=min(0.8, remaining * 0.4), abort_flag=abort_flag,
+        )
+        if native_result is not None:
+            return native_result
     outcome, depth, choices = search_moves(pos, history, remaining)
     return outcome, depth, choices, "本地估算" if outcome is None else "本地证明"
 

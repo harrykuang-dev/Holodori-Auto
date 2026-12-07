@@ -386,7 +386,7 @@ class PukaTrackingTests(unittest.TestCase):
             with (self.subTest(rows=position.rows),
                   patch.object(pilot, 'recommend', return_value=(1, 1, [move], 'proof')) as search):
                 self.assertEqual(pilot.choose(position, [], Mock()), move)
-                search.assert_called_once_with(position, [], seconds=budget, online=True)
+                search.assert_called_once_with(position, [], seconds=budget, online=False)
 
     def test_post_click_reserve_mismatch_rereads_and_continues_the_match(self):
         solver = import_module('solver')
@@ -692,3 +692,63 @@ class PukaTrackingTests(unittest.TestCase):
             with self.assertRaises(NextSelection):
                 pilot.play_match(game, 'initial', prior, Mock())
         recovered.assert_not_called()
+
+    def test_waiting_for_opponent_clears_mismatch_timer_during_promotion(self):
+        solver = import_module('solver')
+        prior = solver.Position((1, 0, 4, 0,  0, 0, 0, -1,  0, 0, 0, 0))
+        submitted = solver.Move(2, 3)  # Turtle promotes to Gold
+        after = prior.next(submitted)
+        reply = after.next(solver.Move(7, 6))
+        next_move = solver.Move(3, 6)
+        game = SimpleNamespace(seconds=0., clicks=[])
+        clock = SimpleNamespace(monotonic=lambda: game.seconds,
+                                sleep=lambda s: setattr(game, 'seconds', game.seconds + s))
+        game.click = lambda x, y: game.clicks.append((x, y))
+
+        def capture():
+            if len(game.clicks) == 2:
+                return 'result_ok'
+            # Brief 1-frame mismatch at 0.2s, then 5.0s of clean "after" (promotion animation), then opponent reply!
+            if game.seconds < 0.3:
+                return 'transient_mismatch'
+            if game.seconds < 5.3:
+                return 'after_move'
+            return 'opponent_reply'
+
+        def fake_next(frame, _pos, _move, **_kw):
+            if frame == 'transient_mismatch':
+                raise vision.ReplyTrackingMismatch('sparkle')
+            if frame == 'after_move':
+                raise pilot.WaitingForOpponent('等待對方完成落子')
+            return reply
+
+        game.capture = capture
+        notify = Mock()
+        with (patch.object(pilot, 'time', clock),
+              patch.object(pilot, 'classify_screen', side_effect=lambda s: 'result_ok' if s == 'result_ok' else 'board'),
+              patch.object(pilot, 'next_player_position', side_effect=fake_next),
+              patch.object(pilot, 'observe_position', create=True) as recovered,
+              patch.object(pilot, 'select_move'),
+              patch.object(pilot, 'choose', side_effect=[submitted, next_move])):
+            self.assertEqual(pilot.play_match(game, 'initial', prior, notify), 'result_ok')
+        recovered.assert_not_called()
+        self.assertNotIn(call('waiting_board'), notify.call_args_list)
+
+    def test_turn_prefetcher_reuses_exact_match_and_discards_mismatch(self):
+        solver = import_module('solver')
+        pos_a = solver.Position((0, 0, 0, 0,  0, 1, -1, 0,  0, 0, 0, 0))
+        pos_b = solver.Position((0, 0, 0, 0,  1, 0, -1, 0,  0, 0, 0, 0))
+        mv = solver.Move(5, 6)
+        prefetcher = pilot._TurnPrefetcher()
+        with (patch.object(pilot, 'lookup_offline_book', return_value=None),
+              patch.object(pilot, 'recommend', return_value=(1, 1, [mv], 'test')) as rec):
+            self.assertTrue(prefetcher.maybe_start(pos_a, ()))
+            # Duplicate start for same position is a no-op
+            self.assertFalse(prefetcher.maybe_start(pos_a, ()))
+            got = prefetcher.consume(pos_a, ())
+            self.assertEqual(got, (1, 1, [mv], 'test'))
+            self.assertEqual(rec.call_count, 1)
+
+            # Mismatched confirmed position discards prefetched result cleanly
+            self.assertTrue(prefetcher.maybe_start(pos_a, ()))
+            self.assertIsNone(prefetcher.consume(pos_b, ()))

@@ -1,12 +1,16 @@
 """Read a solo match, choose moves, and verify each click against the next frame."""
 from __future__ import annotations
 
+import threading
 import time
 from collections import deque
 from functools import partial
 
+import numpy as np
+
 from board_model import fuse_probabilities
-from solver import BLUE, KING, NAMES, Position, moves, recommend, square, terminal
+from solver import (BLUE, KING, NAMES, Position, lookup_offline_book, moves, recommend,
+                    reset_native_search_cache, square, terminal)
 from stages import CHALLENGE_ENTRIES, CLICK, MENU_STATES, REFILL_STATES, RESULT_STATES, classify_screen
 from vision import (ReplyTrackingMismatch, VisionError, hand_inventory, hand_read, highlighted, is_ready,
                     match_position, observe_position, point, read_position, selected_layout_visible,
@@ -16,6 +20,8 @@ from vision import (ReplyTrackingMismatch, VisionError, hand_inventory, hand_rea
 POST_MATCH_OVERLAYS = {"reward", "event_next"}
 FUSED_MIN_SAMPLES = 4
 FUSED_MIN_SPAN = 0.30
+REPLY_STABLE_SECONDS = 0.50
+PRECLICK_STABLE_SECONDS = 0.15
 
 
 class StopPlay(RuntimeError):
@@ -27,6 +33,11 @@ class PreClickCheckFailed(StopPlay):
 
 
 class NoFreshBoardSample(VisionError):
+    pass
+
+
+class WaitingForOpponent(VisionError):
+    """Board still matches our own post-move state while opponent animation/turn plays out."""
     pass
 
 
@@ -136,7 +147,7 @@ def next_player_position(frame, pos, move, *, recorder=None):
     else:
         observed = match_position(frame, candidates, previous=after, hands=hands)
     if observed == after:
-        raise VisionError("等待對方完成落子")
+        raise WaitingForOpponent("等待對方完成落子")
     if recorder is not None and report is not None:
         recorder.event(
             "reply_matched",
@@ -182,7 +193,7 @@ def select_move(game, pos, move, read_current, *, recorder=None):
     for attempt in range(2):
         # Retry a source click only after confirming the same unselected board.
         try:
-            frame, _ = wait_for(game, unchanged, 4, stable_for=.3, recorder=recorder,
+            frame, _ = wait_for(game, unchanged, 4, stable_for=PRECLICK_STABLE_SECONDS, recorder=recorder,
                                 diag_label=f"preclick_{attempt}", diag_rows=getattr(pos, "rows", None))
         except StopPlay as error:
             if attempt == 0:
@@ -209,14 +220,115 @@ def select_move(game, pos, move, read_current, *, recorder=None):
     raise StopPlay(f"无法确认 {move.label()} 的选中标记和合法落点")
 
 
-def choose(pos, history, notify, *, recorder=None):
+class _TurnPrefetcher:
+    """Speculatively solve an off-book candidate position during the turn-transition banner.
+
+    Safety guarantee:
+    - Never skips post-banner confirmation or pre-click verification.
+    - Result is consumed ONLY if the post-banner confirmed (Position, history) matches bit-for-bit.
+    - If a different position appears or waiting stops, the background search aborts via abort_flag.
+    """
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._pos = None
+        self._history = None
+        self._abort = None
+        self._done = None
+        self._thread = None
+        self._result = None
+
+    def maybe_start(self, pos: Position, history: tuple) -> bool:
+        if not isinstance(pos, Position) or terminal(pos) is not None:
+            return False
+        with self._lock:
+            if self._pos == pos and self._history == history:
+                return False
+        # Skip spawning a thread when the offline book already answers in <0.01ms.
+        if lookup_offline_book(pos, history) is not None:
+            return False
+        if not any(moves(pos)):
+            return False
+        self.cancel()
+        abort = np.zeros(1, dtype=np.int8)
+        done = threading.Event()
+        budget = 15.0 if pos.rows == 4 else 4.0
+
+        def _worker():
+            res = None
+            try:
+                res = recommend(pos, history, seconds=budget, online=False, abort_flag=abort)
+            except Exception:
+                res = None
+            finally:
+                with self._lock:
+                    if self._abort is abort and abort[0] == 0 and res is not None and res[2]:
+                        self._result = res
+                done.set()
+
+        thread = threading.Thread(target=_worker, name="puka-prefetch", daemon=True)
+        with self._lock:
+            self._pos = pos
+            self._history = history
+            self._abort = abort
+            self._done = done
+            self._thread = thread
+            self._result = None
+        thread.start()
+        return True
+
+    def consume(self, confirmed_pos: Position, history: tuple):
+        with self._lock:
+            matches = (self._pos == confirmed_pos and self._history == history and self._done is not None)
+            done = self._done
+            abort = self._abort
+        if not matches:
+            self.cancel()
+            return None
+        done.wait()
+        with self._lock:
+            res = self._result if (self._abort is abort and abort[0] == 0) else None
+            self._pos = None
+            self._history = None
+            self._abort = None
+            self._done = None
+            self._thread = None
+            self._result = None
+        return res
+
+    def cancel(self) -> None:
+        with self._lock:
+            abort = self._abort
+            thread = self._thread
+            self._pos = None
+            self._history = None
+            self._abort = None
+            self._done = None
+            self._thread = None
+            self._result = None
+        if abort is not None:
+            abort[0] = 1
+        if thread is not None and thread.is_alive():
+            thread.join(timeout=0.15)
+
+
+def choose(pos, history, notify, *, recorder=None, prefetched=None):
     seconds = 15.0 if pos.rows == 4 else 4.0
-    result, depth, choices, source = recommend(pos, history, seconds=seconds, online=True)
+    used_prefetch = prefetched is not None
+    if used_prefetch:
+        result, depth, choices, source = prefetched
+    else:
+        result, depth, choices, source = recommend(pos, history, seconds=seconds, online=False)
     move = choices[0]
     if recorder is not None:
-        recorder.event("move_chosen", rows=pos.rows, move=move.label(), result=result, depth=depth, source=source)
+        recorder.event("move_chosen", rows=pos.rows, move=move.label(), result=result,
+                       depth=depth, source=source, prefetched=used_prefetch)
     notify("move", move.label(), result, depth)
     return move
+
+
+_DEFAULT_CHOOSE = choose
+_DEFAULT_RECOMMEND = recommend
 
 
 def wait_for(game, read, seconds, *, stable_for=0, recorder=None, diag_label="wait", diag_rows=None):
@@ -345,12 +457,20 @@ def settle(game, state, notify, *, recorder=None):
 
 def play_match(game, frame, pos, notify, *, recorder=None):
     history = []
+    reset_native_search_cache()
     read_current = partial(read_position, rows=pos.rows)
     endings = RESULT_STATES | CHALLENGE_ENTRIES | POST_MATCH_OVERLAYS | {"tutorial"}
+    prefetched_result = None
     while True:
         if terminal(pos) is not None or not any(moves(pos)):
             return wait_menu(game, endings, 32, stable_for=.7, recorder=recorder)
-        move = choose(pos, history, notify, recorder=recorder) if recorder is not None else choose(pos, history, notify)
+        if prefetched_result is not None and choose is _DEFAULT_CHOOSE:
+            move = (choose(pos, history, notify, recorder=recorder, prefetched=prefetched_result)
+                    if recorder is not None
+                    else choose(pos, history, notify, prefetched=prefetched_result))
+        else:
+            move = choose(pos, history, notify, recorder=recorder) if recorder is not None else choose(pos, history, notify)
+        prefetched_result = None
         try:
             select_move(game, pos, move, read_current, recorder=recorder) if recorder is not None else select_move(game, pos, move, read_current)
         except PreClickCheckFailed:
@@ -384,8 +504,10 @@ def play_match(game, frame, pos, notify, *, recorder=None):
         game.click(*point(move.target, selected=True, rows=pos.rows))
         after = pos.next(move)
         history.extend((pos, after))
+        history_snapshot = tuple(history)
         mismatch_since = None
         reply_window = None
+        prefetcher = _TurnPrefetcher() if (choose is _DEFAULT_CHOOSE and recommend is _DEFAULT_RECOMMEND) else None
 
         def read_reply(new_frame, previous=pos, submitted=move):
             if recorder is not None:
@@ -398,13 +520,19 @@ def play_match(game, frame, pos, notify, *, recorder=None):
             if scene != "board":
                 mismatch_since = reply_window = None
             if scene in endings:
+                if prefetcher is not None:
+                    prefetcher.cancel()
                 return scene
             # Do not accept the old board or end-of-turn animation as the opponent's response.
             if after.turn not in after.board:
                 return None
             if reply_window is None:
                 try:
-                    return read_reply(new_frame)
+                    matched = read_reply(new_frame)
+                except WaitingForOpponent:
+                    # Board cleanly reflects our own move (e.g. during promotion animation); not a tracking mismatch.
+                    mismatch_since = None
+                    raise
                 except VisionError as error:
                     if scene != "board":
                         raise
@@ -413,12 +541,18 @@ def play_match(game, frame, pos, notify, *, recorder=None):
                         mismatch_since = now
                     if mismatch_since is None or now - mismatch_since < 4:
                         raise
+                    if prefetcher is not None:
+                        prefetcher.cancel()
                     if recorder is not None:
                         recorder.save_snapshot("reply_tracking_fallback", new_frame, rows=pos.rows,
                                                extra={"error": str(error), "move": move.label()},
                                                move_label=move.label(), cooldown=2.0)
                     reply_window = BoardWindow(pos.rows)
                     notify("waiting_board")
+                else:
+                    if prefetcher is not None:
+                        prefetcher.maybe_start(matched, history_snapshot)
+                    return matched
             recovered = reply_window(new_frame, timestamp=getattr(game, "frame_timestamp", None))
             if recovered.board in (pos.board, after.board):
                 reply_window.confirmed = None
@@ -426,12 +560,24 @@ def play_match(game, frame, pos, notify, *, recorder=None):
             return recovered
 
         # The result splash can flash before the stage's tutorial overlay opens.
-        frame, reply = wait_for(game, read_next, 32, stable_for=.7, recorder=recorder,
-                                diag_label="reply", diag_rows=pos.rows)
+        try:
+            frame, reply = wait_for(game, read_next, 32, stable_for=REPLY_STABLE_SECONDS, recorder=recorder,
+                                    diag_label="reply", diag_rows=pos.rows)
+        except BaseException:
+            if prefetcher is not None:
+                prefetcher.cancel()
+            raise
         if isinstance(reply, str):
+            if prefetcher is not None:
+                prefetcher.cancel()
             if recorder is not None:
                 recorder.event("match_ended", state=reply)
             return reply
+        if prefetcher is not None:
+            if reply_window is None:
+                prefetched_result = prefetcher.consume(reply, history_snapshot)
+            else:
+                prefetcher.cancel()
         pos = reply
         if reply_window is None:
             read_current = read_reply
