@@ -56,6 +56,12 @@ class PukaScreenTests(unittest.TestCase):
         self.frame[134:173, 736:888] = (241, 73, 42)
         self.frame[150:168, 752:872] = (44, 227, 249)
         self.assertEqual(stages.classify_screen(self.frame), 'level_menu')
+        # Cleared center card is replayable ONLY when the next card on the right is already unlocked (bright),
+        # never when the right card is locked/dimmed waiting to auto-unlock and slide right on first clear.
+        self.assertTrue(stages.replay_card_ready(self.frame))
+        self.frame[247:334, 1326-160:1326-112] = (191, 164, 150)
+        self.frame[721:755, 1326-105:1326+104] = (160, 140, 110)
+        self.assertFalse(stages.replay_card_ready(self.frame))
 
     def test_event_next_uses_shared_settlement_controls(self):
         self.frame[29:72, 46:106] = 245
@@ -91,6 +97,11 @@ class PukaScreenTests(unittest.TestCase):
         self.assertEqual(stages.classify_screen(self.frame), 'result')
         check = np.array([(1320, 826), (1326, 832), (1340, 818)], dtype=np.int32)
         cv2.polylines(self.frame, [check], False, (245, 245, 245), 3)
+        self.assertEqual(stages.classify_screen(self.frame), 'result_ok')
+        # Also verify slightly lower-left-tail checkmarks (e.g. English "✓ OK!" at lower/scaled window sizes).
+        self.frame[808:852, 1230:1470] = (235, 174, 53)
+        low_arm_check = np.array([(1327, 832), (1333, 837), (1345, 822)], dtype=np.int32)
+        cv2.polylines(self.frame, [low_arm_check], False, (245, 245, 245), 2)
         self.assertEqual(stages.classify_screen(self.frame), 'result_ok')
         for fill in (0, 255, (70, 131, 225)):
             self.frame[297:639, 793:1502] = fill
@@ -263,6 +274,12 @@ class PukaEntryTests(unittest.TestCase):
 
         game.capture = capture
         self.assertEqual(pilot.prepare(game, Mock()), ('board', 'ready position'))
+        game.click.assert_called_once_with(812, 737)
+
+    def test_prepare_replays_cleared_stage_only_when_next_card_is_already_unlocked(self):
+        game = self.game('level_menu', 'board')
+        with patch.object(pilot, 'replay_card_ready', return_value=True):
+            self.assertEqual(pilot.prepare(game, Mock()), ('board', 'ready position'))
         game.click.assert_called_once_with(812, 737)
 
     def test_refill_is_off_by_default(self):

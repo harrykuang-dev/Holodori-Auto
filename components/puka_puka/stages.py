@@ -88,6 +88,14 @@ def level_menu(frame):
     return cards >= 2
 
 
+def replay_card_ready(frame):
+    """True when a cleared center card is playable and the next card on the right is already unlocked."""
+    x, _ = CLICK["stage_start"]
+    return (isinstance(frame, np.ndarray)
+            and level_menu(frame) and active_card(frame, x) and cleared_card(frame, x)
+            and active_card(frame, 1326))
+
+
 def team_screen(frame):
     if not (white(frame[38:69, 1220:1254], .66) and white(frame[38:69, 1456:1472], .66)
             and all(white(frame[y:y+23, 1270:1480], .76) for y in (260, 402, 550))):
@@ -144,7 +152,7 @@ def event_next(frame):
         return False
     # Next has a filled arrow; the lobby's check mark is a thinner component.
     # The search area leaves room for the arrow to shift with the label length.
-    glyphs = (frame[810:848, 1250:1385].min(axis=2) > 215).astype(np.uint8)
+    glyphs = (frame[810:848, 1235:1400].min(axis=2) > 215).astype(np.uint8)
     _, _, components, _ = cv2.connectedComponentsWithStats(glyphs)
     return any(18 <= w <= 31 and 14 <= h <= 26 and .42 <= area/(w*h) <= .72
                for _, _, w, h, area in components[1:])
@@ -155,13 +163,13 @@ def result_confirmation(frame):
     glyphs = (frame[808:852, 1230:1470].min(axis=2) > 220).astype(np.uint8)
     _, labels, components, _ = cv2.connectedComponentsWithStats(glyphs)
     for label, (x, y, w, h, area) in enumerate(components[1:], 1):
-        if not (18 <= w <= 31 and 13 <= h <= 25 and .18 <= area/(w*h) <= .44):
+        if not (16 <= w <= 32 and 12 <= h <= 26 and .16 <= area/(w*h) <= .46):
             continue
         shape = cv2.resize((labels[y:y+h, x:x+w] == label).astype(np.float32),
                            (4, 3), interpolation=cv2.INTER_AREA)
-        if (shape[0, 0] < .15 and shape[0, 3] > .35
-                and shape[1, 0] > .24 and shape[1, 2] > .32
-                and shape[2, 1] > .40 and shape[2, 3] < .15):
+        if (shape[0, 0] < .15 and shape[0, 1] < .15 and shape[0, 3] > .35
+                and (shape[1, 0] > .24 or shape[1, 0] + shape[2, 0] > .35)
+                and shape[1, 2] > .32 and shape[2, 1] > .40 and shape[2, 3] < .15):
             return True
     return False
 

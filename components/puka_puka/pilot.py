@@ -11,7 +11,8 @@ import numpy as np
 from board_model import fuse_probabilities
 from solver import (BLUE, KING, NAMES, Position, lookup_offline_book, moves, recommend,
                     reset_native_search_cache, square, terminal)
-from stages import CHALLENGE_ENTRIES, CLICK, MENU_STATES, REFILL_STATES, RESULT_STATES, classify_screen
+from stages import (CHALLENGE_ENTRIES, CLICK, MENU_STATES, REFILL_STATES, RESULT_STATES,
+                    classify_screen, replay_card_ready)
 from vision import (ReplyTrackingMismatch, VisionError, hand_inventory, hand_read, highlighted, is_ready,
                     match_position, observe_position, point, read_position, selected_layout_visible,
                     selected_piece, source_arrow)
@@ -23,6 +24,7 @@ FUSED_MIN_SPAN = 0.30
 REPLY_STABLE_SECONDS = 0.50
 PRECLICK_STABLE_SECONDS = 0.15
 SELECTION_SETTLE_SECONDS = 0.12
+REPLAY_STAGE_STABLE_SECONDS = 2.0
 UNSUBMITTED_GRACE_SECONDS = 0.80
 UNSUBMITTED_CONFIRM_SECONDS = 0.90
 MAX_SUBMIT_RETRIES = 2
@@ -426,8 +428,29 @@ def prepare(game, notify, *, auto_refill=False, recorder=None):
             return scene
         return None
 
+    def wait_entry(valid_states, timeout=50, *, stable_for=.55):
+        replay_since = None
+
+        def read(frame):
+            nonlocal replay_since
+            scene = classify_screen(frame)
+            if scene in valid_states:
+                replay_since = None
+                return scene
+            if "stage_start" in valid_states and replay_card_ready(frame):
+                now = time.monotonic()
+                if replay_since is None:
+                    replay_since = now
+                elif now - replay_since >= REPLAY_STAGE_STABLE_SECONDS:
+                    return "stage_start"
+                raise VisionError("等待確認是否重玩已通關關卡。")
+            replay_since = None
+            raise VisionError("未能確認下一個遊戲畫面。")
+
+        return wait_for(game, read, timeout, stable_for=stable_for, recorder=recorder, diag_label="menu")[1]
+
     while True:
-        state = wait_menu(game, allowed | REFILL_STATES, 50, stable_for=.55, recorder=recorder)
+        state = wait_entry(allowed | REFILL_STATES, 50, stable_for=.55)
         if state in REFILL_STATES or state == "challenge_low_energy":
             if not auto_refill:
                 raise StopPlay('能量不足。可手動補充，或開啟「自動補充能量」後再開始。')
@@ -452,7 +475,7 @@ def prepare(game, notify, *, auto_refill=False, recorder=None):
             refilled = True
             if retry_entry:
                 allowed.add(retry_entry)
-            state = wait_menu(game, allowed, stable_for=.55, recorder=recorder)
+            state = wait_entry(allowed, 30, stable_for=.55)
         if state in RESULT_STATES:
             return state
         if state == "board":
