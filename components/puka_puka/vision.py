@@ -157,7 +157,7 @@ def raft_rim(frame, quad):
     rim = (b > 183) & (b - r > 100) & (b - g > 70)
     b, g, r = bgr(frame[y - 20:y - 8, x - 52:x + 52])
     deck = ((b > 163) & (g > 133) & (r > 116)
-            | (b > 180) & (g > 105) & (r < 90)
+            | (b > 180) & (g > 105) & (r <= 116)
             | _cyan_highlight_mask(b, g, r)
             | (r > 185) & (g > 65) & (g < 160) & (b < 100))
     return rim.mean() > .22 and deck.mean() > .40
@@ -381,7 +381,7 @@ def source_arrow(frame, origin, *, rows=3):
         upper = interior[cy + 2:cy + h // 3, cx:cx + w].sum()
         lower = interior[cy + h * 2 // 3:cy + h, cx:cx + w].sum()
         outline = area[max(0, cy - 6):cy, cx:cx + w]
-        if upper > lower and outline.size and (outline.min(axis=2) > 224).mean() > .22:
+        if upper > lower and outline.size and (outline.min(axis=2) > 224).mean() > .16:
             return True
     return False
 

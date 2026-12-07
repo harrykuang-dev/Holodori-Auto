@@ -785,6 +785,17 @@ class PukaTrackingTests(unittest.TestCase):
         self.assertEqual(vision.unselected_outer_decks(frame, 3), 0)
         self.assertTrue(vision.selected_layout_visible(frame, 3))
 
+        # 4x4 highlighted raft borders pulse through sky-blue BGR=(240, 173, 100) (R in [90, 116]);
+        # raft_rim() and selected_layout_visible(frame, 4) must not drop out during that pulse phase.
+        frame4 = np.full((vision.HEIGHT, vision.WIDTH, 3), (210, 145, 50), dtype=np.uint8)
+        for q in vision.board_quads(4, True):
+            _, _, right, left = q
+            x, y = ((a + b) // 2 for a, b in zip(left, right))
+            frame4[y + 5:y + 16, x - 52:x + 52] = (240, 105, 51)
+            frame4[y - 20:y - 8, x - 52:x + 52] = (240, 173, 100)
+        self.assertEqual(vision.unselected_outer_decks(frame4, 4), 0)
+        self.assertTrue(vision.selected_layout_visible(frame4, 4))
+
     def test_selected_point_uses_geometric_center_with_maximum_margin(self):
         for rows in (3, 4):
             for sq in range(rows * 4):
