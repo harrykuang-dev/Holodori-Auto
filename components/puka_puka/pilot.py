@@ -22,6 +22,11 @@ FUSED_MIN_SAMPLES = 4
 FUSED_MIN_SPAN = 0.30
 REPLY_STABLE_SECONDS = 0.50
 PRECLICK_STABLE_SECONDS = 0.15
+SELECTION_SETTLE_SECONDS = 0.12
+UNSUBMITTED_GRACE_SECONDS = 0.80
+UNSUBMITTED_CONFIRM_SECONDS = 0.90
+MAX_SUBMIT_RETRIES = 2
+_MOVE_NOT_SUBMITTED = object()
 
 
 class StopPlay(RuntimeError):
@@ -180,6 +185,26 @@ def selection_ready(frame, pos, move):
             and highlighted(frame, move.target, rows=pos.rows))
 
 
+def selection_active(frame, pos, move):
+    """True while the selected vertical board layout stays active (tolerates cyan highlight pulse)."""
+    piece = abs(pos.board[move.source]) if move.source >= 0 else -move.source
+    return (not is_ready(frame) and selected_piece(frame, piece)
+            and selected_layout_visible(frame, pos.rows))
+
+
+def _matches_unchanged_position(frame, pos: Position) -> bool:
+    """True if frame cleanly shows the exact pre-move Position (same board and reserves)."""
+    if not is_ready(frame):
+        return False
+    try:
+        hands = hand_inventory(frame)
+        if hands != (pos.blue, pos.orange):
+            return False
+        return match_position(frame, [pos], previous=pos, hands=hands) == pos
+    except VisionError:
+        return False
+
+
 def select_move(game, pos, move, read_current, *, recorder=None):
     def unchanged(frame):
         if isinstance(read_current, BoardWindow):
@@ -202,6 +227,7 @@ def select_move(game, pos, move, read_current, *, recorder=None):
         game.click(*source_point(frame, pos, move))
         deadline = time.monotonic() + 4
         last_selected = None
+        ready_since = None
         while time.monotonic() < deadline:
             try:
                 selected = game.capture()
@@ -209,11 +235,17 @@ def select_move(game, pos, move, read_current, *, recorder=None):
                 if recorder is not None:
                     recorder.observe_frame(selected, getattr(game, "frame_timestamp", None))
             except VisionError:
-                pass
+                ready_since = None
             else:
-                if selection_ready(selected, pos, move):
-                    return
-            time.sleep(.10)
+                if ready_since is None:
+                    if selection_ready(selected, pos, move):
+                        ready_since = time.monotonic()
+                elif selection_ready(selected, pos, move) or selection_active(selected, pos, move):
+                    if time.monotonic() - ready_since >= SELECTION_SETTLE_SECONDS:
+                        return
+                else:
+                    ready_since = None
+            time.sleep(.08)
     if recorder is not None:
         recorder.save_snapshot("selection_failed", last_selected, rows=pos.rows,
                                extra={"move": move.label()}, move_label=move.label(), cooldown=0.0)
@@ -461,6 +493,7 @@ def play_match(game, frame, pos, notify, *, recorder=None):
     read_current = partial(read_position, rows=pos.rows)
     endings = RESULT_STATES | CHALLENGE_ENTRIES | POST_MATCH_OVERLAYS | {"tutorial"}
     prefetched_result = None
+    submit_retries = 0
     while True:
         if terminal(pos) is not None or not any(moves(pos)):
             return wait_menu(game, endings, 32, stable_for=.7, recorder=recorder)
@@ -491,6 +524,7 @@ def play_match(game, frame, pos, notify, *, recorder=None):
                 return recovered
             if recovered != pos:
                 history.clear()
+                submit_retries = 0
             pos = recovered
             if recorder is not None:
                 recorder.event("preclick_recovery_done", rows=pos.rows, board=list(pos.board))
@@ -502,10 +536,14 @@ def play_match(game, frame, pos, notify, *, recorder=None):
             else:
                 select_move(game, pos, move, BoardWindow(pos.rows, confirmed=pos))
         game.click(*point(move.target, selected=True, rows=pos.rows))
+        submitted_at = time.monotonic()
         after = pos.next(move)
         history.extend((pos, after))
         history_snapshot = tuple(history)
         mismatch_since = None
+        unchanged_pos_since = None
+        stuck_selected_since = None
+        stuck_reclicks = 0
         reply_window = None
         prefetcher = _TurnPrefetcher() if (choose is _DEFAULT_CHOOSE and recommend is _DEFAULT_RECOMMEND) else None
 
@@ -515,16 +553,42 @@ def play_match(game, frame, pos, notify, *, recorder=None):
             return next_player_position(new_frame, previous, submitted)
 
         def read_next(new_frame):
-            nonlocal mismatch_since, reply_window
+            nonlocal mismatch_since, unchanged_pos_since, stuck_selected_since, stuck_reclicks, submitted_at, reply_window
             scene = classify_screen(new_frame)
             if scene != "board":
                 mismatch_since = reply_window = None
+                unchanged_pos_since = None
             if scene in endings:
                 if prefetcher is not None:
                     prefetcher.cancel()
                 return scene
+            # If the target click was dropped and the game remained in selection mode, re-click target cleanly.
+            if scene != "board" and isinstance(new_frame, np.ndarray) and selection_ready(new_frame, pos, move):
+                now = time.monotonic()
+                if stuck_selected_since is None:
+                    stuck_selected_since = now
+                elif now - stuck_selected_since >= 0.70 and stuck_reclicks < MAX_SUBMIT_RETRIES:
+                    stuck_reclicks += 1
+                    stuck_selected_since = None
+                    submitted_at = now
+                    if recorder is not None:
+                        recorder.event("target_reclick_while_selected", rows=pos.rows,
+                                       move=move.label(), attempt=stuck_reclicks)
+                    game.click(*point(move.target, selected=True, rows=pos.rows))
+                raise VisionError("等待目標點擊生效")
+            stuck_selected_since = None
             # Do not accept the old board or end-of-turn animation as the opponent's response.
             if after.turn not in after.board:
+                now = time.monotonic()
+                if (scene == "board"
+                        and now - submitted_at >= UNSUBMITTED_GRACE_SECONDS
+                        and _matches_unchanged_position(new_frame, pos)):
+                    if unchanged_pos_since is None:
+                        unchanged_pos_since = now
+                    elif now - unchanged_pos_since >= UNSUBMITTED_CONFIRM_SECONDS:
+                        return _MOVE_NOT_SUBMITTED
+                else:
+                    unchanged_pos_since = None
                 return None
             if reply_window is None:
                 try:
@@ -532,13 +596,25 @@ def play_match(game, frame, pos, notify, *, recorder=None):
                 except WaitingForOpponent:
                     # Board cleanly reflects our own move (e.g. during promotion animation); not a tracking mismatch.
                     mismatch_since = None
+                    unchanged_pos_since = None
                     raise
                 except VisionError as error:
                     if scene != "board":
+                        unchanged_pos_since = None
                         raise
                     now = time.monotonic()
                     if mismatch_since is None and isinstance(error, ReplyTrackingMismatch):
                         mismatch_since = now
+                    # Detect missed/cancelled target click: board and reserves stayed strictly at pre-move `pos`.
+                    if (isinstance(error, ReplyTrackingMismatch)
+                            and now - submitted_at >= UNSUBMITTED_GRACE_SECONDS
+                            and _matches_unchanged_position(new_frame, pos)):
+                        if unchanged_pos_since is None:
+                            unchanged_pos_since = now
+                        elif now - unchanged_pos_since >= UNSUBMITTED_CONFIRM_SECONDS:
+                            return _MOVE_NOT_SUBMITTED
+                        raise
+                    unchanged_pos_since = None
                     if mismatch_since is None or now - mismatch_since < 4:
                         raise
                     if prefetcher is not None:
@@ -550,10 +626,13 @@ def play_match(game, frame, pos, notify, *, recorder=None):
                     reply_window = BoardWindow(pos.rows)
                     notify("waiting_board")
                 else:
+                    unchanged_pos_since = None
                     if prefetcher is not None:
                         prefetcher.maybe_start(matched, history_snapshot)
                     return matched
             recovered = reply_window(new_frame, timestamp=getattr(game, "frame_timestamp", None))
+            if recovered == pos:
+                return _MOVE_NOT_SUBMITTED
             if recovered.board in (pos.board, after.board):
                 reply_window.confirmed = None
                 raise VisionError("等待對方完成落子")
@@ -567,6 +646,20 @@ def play_match(game, frame, pos, notify, *, recorder=None):
             if prefetcher is not None:
                 prefetcher.cancel()
             raise
+        if reply is _MOVE_NOT_SUBMITTED:
+            if prefetcher is not None:
+                prefetcher.cancel()
+            del history[-2:]
+            submit_retries += 1
+            if recorder is not None:
+                recorder.save_snapshot("move_not_submitted_retry", frame, rows=pos.rows,
+                                       extra={"move": move.label(), "attempt": submit_retries},
+                                       move_label=move.label(), cooldown=0.0)
+            if submit_retries > MAX_SUBMIT_RETRIES:
+                raise StopPlay(f"無法確認 {move.label()} 已成功落子")
+            read_current = partial(read_position, rows=pos.rows)
+            continue
+        submit_retries = 0
         if isinstance(reply, str):
             if prefetcher is not None:
                 prefetcher.cancel()

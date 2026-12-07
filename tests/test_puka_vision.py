@@ -614,7 +614,7 @@ class PukaTrackingTests(unittest.TestCase):
         ticks = count(step=.2)
         clock = SimpleNamespace(monotonic=lambda: next(ticks), sleep=lambda _: None)
         game = SimpleNamespace(capture=Mock(side_effect=['initial', 'different',
-                                                        'initial', 'initial', 'selected']))
+                                                        'initial', 'initial', 'selected', 'selected']))
 
         def click(*_):
             self.assertEqual(game.capture.call_count, 4)
@@ -752,3 +752,112 @@ class PukaTrackingTests(unittest.TestCase):
             # Mismatched confirmed position discards prefetched result cleanly
             self.assertTrue(prefetcher.maybe_start(pos_a, ()))
             self.assertIsNone(prefetcher.consume(pos_b, ()))
+
+    def test_highlighted_rejects_ocean_and_accepts_cyan_highlight(self):
+        frame = np.zeros((vision.HEIGHT, vision.WIDTH, 3), dtype=np.uint8)
+        # Fill entire frame with typical blue-green ocean water BGR=(232, 153, 55)
+        frame[:, :] = (232, 153, 55)
+        for rows in (3, 4):
+            for sq in range(rows * 4):
+                self.assertFalse(vision.highlighted(frame, sq, rows=rows))
+        # Paint D2 selected quad interior with true cyan highlight BGR=(238, 206, 75)
+        q_d2 = np.array(vision.board_quads(3, True)[7], dtype=np.int32)
+        cv2.fillConvexPoly(frame, q_d2, (238, 206, 75))
+        self.assertTrue(vision.highlighted(frame, 7, rows=3))
+
+    def test_selected_layout_visible_blocks_unzoomed_outer_decks_on_3x4(self):
+        frame = np.zeros((vision.HEIGHT, vision.WIDTH, 3), dtype=np.uint8)
+        # Draw white unselected decks on all 6 outer A/D squares (camera has NOT zoomed out yet!)
+        u_quads = vision.board_quads(3, False)
+        for r in range(3):
+            for c in (0, 3):
+                cv2.fillConvexPoly(frame, np.array(u_quads[r * 4 + c], dtype=np.int32), (240, 240, 240))
+        self.assertGreaterEqual(vision.unselected_outer_decks(frame, 3), 4)
+        self.assertFalse(vision.selected_layout_visible(frame, 3))
+
+        # After camera zooms out, unselected outer strips are dark ocean water and selected rafts sit at SELECTED_LEFT.
+        frame[:, :] = (210, 145, 50)
+        for q in vision.board_quads(3, True):
+            _, _, right, left = q
+            x, y = ((a + b) // 2 for a, b in zip(left, right))
+            frame[y + 5:y + 16, x - 52:x + 52] = (230, 110, 40)   # blue raft rim
+            frame[y - 20:y - 8, x - 52:x + 52] = (238, 206, 95)   # bright cyan highlight deck
+        self.assertEqual(vision.unselected_outer_decks(frame, 3), 0)
+        self.assertTrue(vision.selected_layout_visible(frame, 3))
+
+    def test_selected_point_uses_geometric_center_with_maximum_margin(self):
+        for rows in (3, 4):
+            for sq in range(rows * 4):
+                tl, tr, br, bl = vision.board_quads(rows, True)[sq]
+                px, py = vision.point(sq, selected=True, rows=rows)
+                self.assertEqual(px, round((tl[0] + tr[0] + br[0] + bl[0]) / 4))
+                self.assertEqual(py, round((tl[1] + tr[1] + br[1] + bl[1]) / 4))
+
+    def test_missed_target_click_detects_unchanged_pos_and_retries_cleanly(self):
+        solver = import_module('solver')
+        prior = solver.Position((0, 1, 0, 0,  0, 0, 4, 0,  0, -3, -1, 0), (2, 4), (2, 3))
+        drop = solver.Move(-solver.WHALE, 7)  # Drop Whale -> D2 (the exact recorded failure!)
+        after = prior.next(drop)
+        reply = after.next(solver.Move(10, 11))
+        next_move = solver.Move(7, 11)
+        game = SimpleNamespace(seconds=0., target_clicks=0, clicks=[])
+        clock = SimpleNamespace(monotonic=lambda: game.seconds,
+                                sleep=lambda s: setattr(game, 'seconds', game.seconds + s))
+
+        def click(x, y):
+            game.clicks.append((x, y))
+            game.target_clicks += 1
+
+        def capture():
+            # Attempt 1 target click "misses" -> board stays strictly at `prior`!
+            if game.target_clicks == 1:
+                return 'still_prior'
+            # Attempt 2 target click succeeds -> opponent replies cleanly!
+            if game.target_clicks == 2:
+                return 'opponent_reply'
+            return 'result_ok'
+
+        def fake_next(frame, _pos, _move, **_kw):
+            if frame == 'still_prior':
+                raise vision.ReserveMismatch('預期狀態為空')
+            return reply
+
+        game.click = click
+        game.capture = capture
+        notify = Mock()
+        with (patch.object(pilot, 'time', clock),
+              patch.object(pilot, 'classify_screen', side_effect=lambda s: 'result_ok' if s == 'result_ok' else 'board'),
+              patch.object(pilot, 'is_ready', side_effect=lambda s: s in ('still_prior', 'opponent_reply')),
+              patch.object(pilot, 'hand_inventory', return_value=(prior.blue, prior.orange)),
+              patch.object(pilot, 'match_position', return_value=prior),
+              patch.object(pilot, 'next_player_position', side_effect=fake_next),
+              patch.object(pilot, 'read_position', return_value=prior),
+              patch.object(pilot, 'select_move') as sel_mock,
+              patch.object(pilot, 'choose', side_effect=[drop, drop, next_move])):
+            self.assertEqual(pilot.play_match(game, 'initial', prior, notify), 'result_ok')
+        # First drop retried automatically (total 3 target clicks: missed drop, retried drop, next_move)
+        self.assertEqual(game.target_clicks, 3)
+        self.assertEqual(sel_mock.call_count, 3)
+
+    def test_select_move_waits_for_selection_settle_and_tolerates_highlight_pulse(self):
+        solver = import_module('solver')
+        pos = solver.Position((0, 1, 0, 0,  0, 0, 4, 0,  0, -3, -1, 0), (2, 4), (2, 3))
+        move = solver.Move(-solver.WHALE, 7)
+        # Sequence after source click:
+        #   zooming -> ready (first hit) -> flicker (camera still easing, resets timer!) ->
+        #   ready -> active_pulse_white (cyan pulse dips white, still settled) -> active_pulse_white (returns!)
+        frames = iter(['pre', 'pre', 'pre', 'zooming', 'ready', 'flicker', 'ready', 'pulse_white', 'pulse_white'])
+        game = SimpleNamespace(seconds=0., clicks=[])
+        clock = SimpleNamespace(monotonic=lambda: game.seconds,
+                                sleep=lambda s: setattr(game, 'seconds', game.seconds + s))
+        game.capture = lambda: next(frames)
+        game.click = lambda x, y: game.clicks.append((x, y))
+        with (patch.object(pilot, 'time', clock),
+              patch.object(pilot, 'source_point', return_value=(155, 815)),
+              patch.object(pilot, 'selection_ready', side_effect=lambda f, *_: f == 'ready'),
+              patch.object(pilot, 'selection_active', side_effect=lambda f, *_: f in ('ready', 'pulse_white'))):
+            pilot.select_move(game, pos, move, lambda _f: pos)
+        self.assertEqual(game.clicks, [(155, 815)])
+        # Must have consumed through the final pulse_white frame after reset + >=0.12s settle.
+        with self.assertRaises(StopIteration):
+            next(frames)

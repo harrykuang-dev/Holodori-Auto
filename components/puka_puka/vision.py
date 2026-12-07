@@ -117,6 +117,10 @@ def tile(frame, index, selected=False, *, rows=3):
 
 def point(index, selected=False, *, rows=3):
     tl, tr, br, bl = board_quads(rows, selected)[index]
+    if selected:
+        # True geometric center maximizes margin to all four raft edges (50-70px) after camera zoom-out.
+        return (round((tl[0] + tr[0] + br[0] + bl[0]) / 4),
+                round((tl[1] + tr[1] + br[1] + bl[1]) / 4))
     return (round((tl[0] + tr[0] + 2 * br[0] + 2 * bl[0]) / 6),
             round((tl[1] + tr[1] + 2 * br[1] + 2 * bl[1]) / 6))
 
@@ -141,6 +145,11 @@ def bgr(area):
     return np.moveaxis(area.astype(np.int16), -1, 0)
 
 
+def _cyan_highlight_mask(blue, green, red):
+    """Bright uniform cyan target-tile highlight; rejects darker/bluer ocean water."""
+    return (blue > 200) & (green > 175) & (blue - green > 8) & (blue - green < 55) & (green - red > 45)
+
+
 def raft_rim(frame, quad):
     _, _, right, left = quad
     x, y = ((a + b) // 2 for a, b in zip(left, right))
@@ -149,6 +158,7 @@ def raft_rim(frame, quad):
     b, g, r = bgr(frame[y - 20:y - 8, x - 52:x + 52])
     deck = ((b > 163) & (g > 133) & (r > 116)
             | (b > 180) & (g > 105) & (r < 90)
+            | _cyan_highlight_mask(b, g, r)
             | (r > 185) & (g > 65) & (g < 160) & (b < 100))
     return rim.mean() > .22 and deck.mean() > .40
 
@@ -167,11 +177,44 @@ def board_rows(frame):
     return 3 if three else 4
 
 
+def unselected_outer_decks(frame, rows):
+    """Count outer A/D raft decks still sitting in the unselected camera position (0 once zoomed out)."""
+    u_quads = board_quads(rows, False)
+    s_quads = board_quads(rows, True)
+    hits = 0
+    for r in range(rows):
+        u_tl, _, _, u_bl = u_quads[r * 4]
+        s_tl, _, _, s_bl = s_quads[r * 4]
+        x0 = max(u_tl[0], u_bl[0]) + 10
+        x1 = min(s_tl[0], s_bl[0]) - 18
+        ym = (u_tl[1] + u_bl[1]) // 2
+        if x1 > x0 + 15:
+            b, g, r_ch = bgr(frame[ym - 20:ym + 20, x0:x1])
+            deck = ((b > 175) & (g > 175) & (r_ch > 165)) | ((r_ch > 180) & (b < 110))
+            if deck.mean() > .35:
+                hits += 1
+        _, u_tr, u_br, _ = u_quads[r * 4 + 3]
+        _, s_tr, s_br, _ = s_quads[r * 4 + 3]
+        x0 = max(s_tr[0], s_br[0]) + 18
+        x1 = min(u_tr[0], u_br[0]) - 10
+        ym = (u_tr[1] + u_br[1]) // 2
+        if x1 > x0 + 15:
+            b, g, r_ch = bgr(frame[ym - 20:ym + 20, x0:x1])
+            deck = ((b > 175) & (g > 175) & (r_ch > 165)) | ((r_ch > 180) & (b < 110))
+            if deck.mean() > .35:
+                hits += 1
+    return hits
+
+
 def selected_layout_visible(frame, rows):
-    if rows == 3:
-        return True
+    # Ensure the camera has actually zoomed out from the unselected outer A/D raft positions.
+    if unselected_outer_decks(frame, rows) > 1:
+        return False
     rims = [raft_rim(frame, quad) for quad in board_quads(rows, True)]
-    return all(sum(rims[i:i + 4]) >= 2 for i in range(0, len(rims), 4))
+    row_counts = [sum(rims[i:i + 4]) for i in range(0, len(rims), 4)]
+    if rows == 4:
+        return all(count >= 2 for count in row_counts)
+    return sum(count >= 2 for count in row_counts) >= 2 and sum(row_counts) >= 6
 
 
 def back_row_obscured(frame):
@@ -320,7 +363,7 @@ def match_position(frame, candidates, *, previous, hands, report=None):
 
 def highlighted(frame, target, *, rows=3):
     blue, green, red = bgr(tile(frame, target, True, rows=rows)[19:82, 18:83])
-    return ((blue > 185) & (green > 145) & (blue - green > 10) & (green - red > 45)).mean() > .21
+    return _cyan_highlight_mask(blue, green, red).mean() > .21
 
 
 def source_arrow(frame, origin, *, rows=3):
