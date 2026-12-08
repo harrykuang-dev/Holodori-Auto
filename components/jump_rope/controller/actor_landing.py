@@ -1,4 +1,3 @@
-"""Recognize bounded downward landing squash after a confirmed real jump."""
 import numpy as np
 from .phase import FullFramePlayer
 
@@ -16,8 +15,6 @@ class LandingPlayer(FullFramePlayer):
                 delta=y-self.ground
                 if (same_x and in_range and self.config['minimum_rejump_ms']<=elapsed<=750
                     and 0<delta<=2.5*self.config['ground_tolerance']):
-                    # A descending/squashed body can be LOWER than its standing
-                    # reference while feet are grounded. Never clamp upward air.
                     marker=(x0,y0-delta*h,x1,y1-delta*h)
                     self.landing_squash=True
         return super()._player(marker,shape,now)

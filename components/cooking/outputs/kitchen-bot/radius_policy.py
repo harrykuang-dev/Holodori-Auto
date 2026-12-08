@@ -1,4 +1,3 @@
-"""Exposed-radius experiment; all distances use the 1536px canonical view."""
 import math
 
 PROFILE = 'required_65'
@@ -23,7 +22,6 @@ def exposed_radius(candidate, minimum, *, human, active, counters, recipe, inven
           and candidate.get('surface_label') == label
           and candidate.get('surface_confidence', 0) >= .90):
         minimum = min(minimum, 12)
-    # Only candidates actually using the new smaller radius need this guard.
     if minimum < original and minimum <= candidate['radius'] < original:
         return minimum, {'profile': PROFILE, 'original_minimum': original,
                          'minimum': minimum, 'canonical_width': 1536,

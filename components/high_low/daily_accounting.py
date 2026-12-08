@@ -1,4 +1,3 @@
-"""Display-only accounting; gross rewards remain the strategy's input."""
 import json
 from datetime import datetime, timedelta
 from holodori.storage import write_json
@@ -8,7 +7,6 @@ DAY_START_HOUR = 4
 
 
 def record_day(now=None):
-    """The computer's local record day starts at 04:00."""
     now = datetime.now() if now is None else now
     return (now - timedelta(hours=DAY_START_HOUR)).date().isoformat()
 
@@ -27,8 +25,6 @@ def read_record(path, today=None, now=None):
     if not isinstance(data, dict):
         raise ValueError('Invalid saved daily record')
     saved_day = data.get('date')
-    # Midnight-based records saved between midnight and 04:00 belong to the
-    # preceding record day. Preserve their amounts and accounting completeness.
     if (data.get('day_start_hour') != DAY_START_HOUR and now.hour < DAY_START_HOUR
             and saved_day == now.date().isoformat()):
         saved_day = record_day(now)

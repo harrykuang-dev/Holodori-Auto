@@ -1,4 +1,3 @@
-"""State/timestamp/confirmation tests for staged fallback; never game input."""
 import sys
 from pathlib import Path
 from types import SimpleNamespace

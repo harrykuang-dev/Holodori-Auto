@@ -1,4 +1,3 @@
-"""Native desktop interface for the jump-rope program."""
 from __future__ import annotations
 import ctypes
 import logging
@@ -10,8 +9,8 @@ from pathlib import Path
 import tkinter as tk
 from tkinter import messagebox, ttk
 from PIL import Image, ImageTk
-from holodori.tk_theme import center_dialog
-from holodori.windows import default_window_geometry, enable_dpi_awareness, window_dpi, window_work_area
+from holodori.tk_theme import CARD_GAP, CARD_PADDING, PAGE_MARGIN, build_developer_help_dialog
+from holodori.windows import default_window_geometry, enable_dpi_awareness, window_dpi
 from fluent_theme import FluentTheme, FluentEntry, FluentTimingSlider, BG, TEXT, MUTED
 from app_locale import LANGUAGES, text
 from app_settings import captured_hotkey, parse_stop_hotkey
@@ -127,8 +126,9 @@ class JumpRopeApp:
             wraplength=self.px(330),justify='left')
         self.title_label.grid(row=0,column=1,sticky='ew')
         self.instructions = ttk.Label(main, style='Muted.TLabel', wraplength=self.px(570), justify='left')
-        self.summary = ttk.Frame(main,style='Card.TFrame',padding=self.px(16))
-        self.summary.grid(row=3,column=0,sticky='ew',pady=(0,self.px(12)))
+        card_pad = (self.px(CARD_PADDING[0]),self.px(CARD_PADDING[1]))
+        self.summary = ttk.Frame(main,style='Card.TFrame',padding=card_pad)
+        self.summary.grid(row=3,column=0,sticky='ew',pady=(0,self.px(CARD_GAP)))
         self.summary.columnconfigure(0,weight=1)
         self.status = ttk.Label(self.summary,style='CardStatus.TLabel',foreground=self.STATUS_COLOR,justify='left')
         self.status.grid(row=0,column=0,sticky='ew',pady=(0,self.px(4)))
@@ -136,8 +136,8 @@ class JumpRopeApp:
         self.counter.grid(row=1,column=0,sticky='ew')
         self.inputs_label = ttk.Label(self.summary,style='CardMuted.TLabel')
         self.inputs_label.grid(row=2,column=0,sticky='ew',pady=(self.px(4),0))
-        form = self.form = ttk.Frame(main,style='Card.TFrame',padding=self.px(16))
-        form.grid(row=4,column=0,sticky='ew',pady=(0,self.px(12)))
+        form = self.form = ttk.Frame(main,style='Card.TFrame',padding=card_pad)
+        form.grid(row=4,column=0,sticky='ew',pady=(0,self.px(CARD_GAP)))
         form.columnconfigure(1,weight=1)
         self.form_labels = []
         for row,name in ((0,'language_label'),(1,'rounds_label'),(2,'score_label'),(3,'timing_label'),
@@ -157,7 +157,6 @@ class JumpRopeApp:
             field = FluentEntry(frame,textvariable=variable,width=12,
                               state='readonly' if readonly else 'normal')
             field.grid(row=0,column=0,sticky='ew')
-            # Match the native combobox height, including fractional DPI rounding.
             frame.configure(height=self.language_choice.winfo_reqheight())
             frame.grid_propagate(False)
             frame.rowconfigure(0,weight=1)
@@ -206,7 +205,7 @@ class JumpRopeApp:
         self.shortcut_entry.bind('<FocusOut>',self.end_capture)
         self.shortcut_entry.bind('<KeyPress>',self.capture_key)
         controls = self.controls = ttk.Frame(main)
-        controls.grid(row=5,column=0,sticky='ew',pady=(0,self.px(12)))
+        controls.grid(row=5,column=0,sticky='ew',pady=(0,self.px(CARD_GAP)))
         controls.columnconfigure((0,1),weight=1,uniform='actions')
         self.start_button = ttk.Button(controls,style='Primary.TButton',command=self.start,
             image=(self.theme.play_icons['normal'],'disabled',self.theme.play_icons['disabled']),compound='left')
@@ -222,7 +221,7 @@ class JumpRopeApp:
             image=(self.theme.help_icon,'disabled',self.theme.help_disabled_icon),command=self.show_help)
         self.help_button.grid(row=0,column=1,padx=(self.px(1),0))
         logs = self.logs = ttk.Frame(main,style='Card.TFrame',padding=self.px(12))
-        logs.grid(row=8,column=0,sticky='nsew',pady=(self.px(12),0))
+        logs.grid(row=8,column=0,sticky='nsew',pady=(self.px(CARD_GAP),0))
         self.log = tk.Text(logs,wrap='word',state='disabled',height=5,
             bg='white',fg=self.TEXT,relief='flat',bd=0,**self.theme.log_options())
         scroll = ttk.Scrollbar(logs,command=self.log.yview)
@@ -240,7 +239,6 @@ class JumpRopeApp:
         return 'break'
 
     def _scroll_page(self,event):
-        # The activity log retains its own scrolling; never hijack its wheel.
         if event.widget is self.log or event.widget.winfo_toplevel()!=self.root:
             return
         if self.page_canvas.yview()!=(0.,1.):
@@ -288,8 +286,8 @@ class JumpRopeApp:
         if self._layout_size == size:
             return
         self._layout_size = size
-        outer,gap = (16,8) if compact else (24,12)
-        card_pad = (self.px(16),self.px(12)) if compact else self.px(16)
+        outer = PAGE_MARGIN if compact else 24
+        card_pad = (self.px(CARD_PADDING[0]),self.px(CARD_PADDING[1]))
         self.main_frame.configure(padding=self.px(outer))
         if compact != self._compact:
             self._compact = compact
@@ -297,10 +295,10 @@ class JumpRopeApp:
             self.logs.configure(padding=self.px(12))
             for card in (self.summary,self.form):
                 card.configure(padding=card_pad)
-                card.grid_configure(pady=(0,self.px(gap)))
+                card.grid_configure(pady=(0,self.px(CARD_GAP)))
             self.theme.style.configure('Title.TLabel',font=self.theme.font('title_compact' if compact else 'title'))
-            self.controls.grid_configure(pady=(0,self.px(gap)))
-            self.logs.grid_configure(pady=(self.px(8 if compact else 12),0))
+            self.controls.grid_configure(pady=(0,self.px(CARD_GAP)))
+            self.logs.grid_configure(pady=(self.px(CARD_GAP),0))
             self.version_label.grid_configure(pady=(self.px(0 if compact else 8),0))
             for label in self.form_labels:
                 label.grid_configure(pady=self.px(3 if compact else 6))
@@ -525,54 +523,30 @@ class JumpRopeApp:
         if getattr(self,'help_dialog',None) is not None and self.help_dialog.winfo_exists():
             self.help_dialog.lift()
             return
-        dialog = tk.Toplevel(self.root)
-        dialog.withdraw()
-        dialog.configure(bg=self.BG)
-        dialog.resizable(False,False)
-        dialog.title(self.tr('help_title'))
-        dialog.transient(self.root)
-        panel = ttk.Frame(dialog,padding=self.px(20))
-        panel.pack(fill='both',expand=True)
-        self.help_dialog = dialog
-        wrap = min(self.px(420),window_work_area(self.root)[0]-self.px(80))
-        def paragraph(parent,value,pady=0,bold=False):
-            widget = ttk.Label(parent,text=value,style='Card.TLabel' if bold else 'CardMuted.TLabel',
-                               wraplength=wrap,justify='left')
-            if bold:
-                widget.configure(font=self.theme.font('section'))
-            widget.pack(anchor='w',pady=pady)
-        def link(parent,value, command,pady=0):
-            widget = ttk.Label(parent,text=value,style='Card.TLabel',wraplength=wrap,justify='left',
-                foreground=self.BLUE,cursor='hand2',font=self.theme.font('link'),takefocus=True)
-            widget.pack(anchor='w',pady=pady)
-            widget.bind('<Button-1>',lambda _:command())
-            widget.bind('<Return>',lambda _:command())
-        diagnostics = ttk.Frame(panel,style='Card.TFrame',padding=self.px(16))
-        diagnostics.pack(fill='x',pady=(0,self.px(12)))
-        paragraph(diagnostics,self.tr('diagnostics'),(0,self.px(8)),bold=True)
-        paragraph(diagnostics,self.tr('help')+'\n\n'+self.tr('help_location'))
-        link(diagnostics,str(self.diagnostics_directory()),self.open_diagnostics,(self.px(4),0))
-        paragraph(diagnostics,self.tr('help_usage'),(self.px(12),0))
-        project = ttk.Frame(panel,style='Card.TFrame',padding=self.px(16))
-        project.pack(fill='x',pady=(0,self.px(12)))
-        paragraph(project,self.tr('help_project'),(0,self.px(8)),bold=True)
-        link(project,PROJECT_URL,lambda:webbrowser.open(PROJECT_URL))
-        close = ttk.Button(panel,text=self.tr('close'),style='Dialog.TButton',command=self.close_help)
-        close.pack(anchor='e')
-        dialog.protocol('WM_DELETE_WINDOW',self.close_help)
-        dialog.bind('<Escape>',lambda _:self.close_help())
-        self.center_dialog(dialog)
-        dialog.grab_set()
-        close.focus_set()
+        self.help_dialog = build_developer_help_dialog(
+            self.root, self.px, self.theme,
+            title=self.tr('help_title'),
+            heading=self.tr('diagnostics'),
+            body=self.tr('help') + '\n\n' + self.tr('help_location'),
+            folder_text=self.diagnostics_directory(),
+            on_open_folder=self.open_diagnostics,
+            detail=self.tr('help_usage'),
+            project_heading=self.tr('help_project'),
+            project_url=PROJECT_URL,
+            on_open_project=lambda: webbrowser.open(PROJECT_URL),
+            close_text=self.tr('close'),
+            on_close=self.close_help,
+            link_color=self.BLUE,
+            close_style='Dialog.TButton',
+            wrap_dp=420,
+            modal=True,
+        )
 
     def close_help(self):
         if self.help_dialog is not None:
             if self.help_dialog.winfo_exists():
                 self.help_dialog.destroy()
             self.help_dialog = None
-
-    def center_dialog(self,dialog):
-        center_dialog(self.root,dialog)
 
     def diagnostics_directory(self):
         return self.session.directory if self.session and self.session.directory else diagnostic_base()

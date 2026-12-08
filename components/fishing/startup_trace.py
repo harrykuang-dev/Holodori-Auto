@@ -1,4 +1,3 @@
-"""Bounded, opt-in startup journal inside the diagnostic session only."""
 from datetime import datetime
 import os
 from pathlib import Path
@@ -14,7 +13,6 @@ def startup_log(message, directory=None):
     try:
         with _lock:
             base = Path(directory)
-            # Shutdown already archived the session: do not recreate loose files.
             if base.exists() and any(base.glob('diagnostics-*.zip')):
                 return
             base.mkdir(parents=True, exist_ok=True)
@@ -25,11 +23,10 @@ def startup_log(message, directory=None):
                 with path.open('ab') as stream:
                     stream.write(payload)
     except OSError:
-        pass  # Diagnostics must never prevent starting or stopping.
+        pass
 
 
 def remove_legacy_startup_logs():
-    """Remove only the two journals written by the earlier development build."""
     base = Path(os.environ.get('LOCALAPPDATA', Path.home()/'AppData'/'Local'))/'HololiveFishingAuto'
     for name in ('startup.log', 'startup.log.1'):
         try:

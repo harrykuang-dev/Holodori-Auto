@@ -1,4 +1,3 @@
-"""Render isolated local cooking models into labeled RGBA training views."""
 from pathlib import Path
 import json, re, argparse
 import numpy as np

@@ -1,4 +1,3 @@
-"""Shared preference persistence and Windows physical shortcut regression tests."""
 import json
 import os
 from pathlib import Path

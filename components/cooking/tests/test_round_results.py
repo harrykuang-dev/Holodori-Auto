@@ -1,4 +1,3 @@
-"""Recorded score digits, stable result capture, and permanent round evidence."""
 import json
 import os
 from pathlib import Path
@@ -48,7 +47,6 @@ class Results(unittest.TestCase):
             for field in reader.REGIONS:
                 x1,y1,x2,y2=reader.REGIONS[field]
                 image[y1:y2,x1:x2]=examples[f'{i}-{field}']
-            # Unrelated historical best score area must not be read.
             image[460:510,1090:1290]=255
             for quality in (None,70,92):
                 current=image if quality is None else cv2.imdecode(cv2.imencode('.jpg',image,[cv2.IMWRITE_JPEG_QUALITY,quality])[1],cv2.IMREAD_COLOR)

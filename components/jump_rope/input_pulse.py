@@ -1,10 +1,9 @@
-"""One input owner; context and the 25 ms deadline belong to the held pulse."""
 import threading
 import time
 
 
 class InputRejected(Exception):
-    """Policy cancellation guaranteed to occur BEFORE any native DOWN."""
+    pass
 
 
 class Pulse:
@@ -29,12 +28,9 @@ class Pulse:
                 return False
             self._context = context
             try:
-                # Use native DOWN return time, before metadata bookkeeping.
                 down_ns = self._down(context)
                 self._deadline = down_ns + 25_000_000
             except InputRejected as rejection:
-                # No input has been delivered. Do not emit a phantom UP or
-                # poison the owner after an ordinary freshness cancellation.
                 self._context = self._deadline = None
                 self.last_rejection = str(rejection)
                 self._notify()
@@ -107,7 +103,6 @@ class Pulse:
         try:
             with self._condition:
                 try:
-                    # One cleanup attempt if the timer's native UP failed.
                     self._release('close')
                 finally:
                     self._closed = True

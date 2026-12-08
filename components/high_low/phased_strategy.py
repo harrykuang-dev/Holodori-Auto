@@ -1,4 +1,3 @@
-"""Three phases driven by confirmed wins, never by ongoing reward OCR."""
 from challenge_reward import PRIZES
 
 
@@ -42,14 +41,12 @@ class PhasedStrategy:
         self.pending_guess = True
 
     def confirm_success(self):
-        # Repeated success frames and repeated clicks consume one pending guess.
         if self.pending_guess:
             self.successes += 1
             self.pending_guess = False
 
     def begin_settlement(self, cashout_requested):
         if not self.settling:
-            # At the game limit, the final win leads straight to RESULT.
             if not cashout_requested:
                 self.confirm_success()
             self.settling = True
@@ -64,6 +61,4 @@ class PhasedStrategy:
         return 'challenge'
 
     def stage_after_credit(self, earned):
-        # A confirmed successful settlement advances the phase independently
-        # of the numeric target. The settlement reader verifies the amount.
         return min(3, self.stage + 1)

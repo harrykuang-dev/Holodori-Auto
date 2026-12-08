@@ -1,4 +1,3 @@
-"""Read a solo match, choose moves, and verify each click against the next frame."""
 from __future__ import annotations
 
 import threading
@@ -44,7 +43,6 @@ class NoFreshBoardSample(VisionError):
 
 
 class WaitingForOpponent(VisionError):
-    """Board still matches our own post-move state while opponent animation/turn plays out."""
     pass
 
 
@@ -111,7 +109,6 @@ class BoardWindow:
             raise
         self.samples.append(sample)
 
-        # Fast probabilistic log-probability fusion when full model probabilities are present.
         if all(item.probs is not None for item in self.samples):
             if len(self.samples) < FUSED_MIN_SAMPLES:
                 raise VisionError("正在重新讀取棋盤")
@@ -123,7 +120,6 @@ class BoardWindow:
                 raise VisionError("正在重新讀取棋盤")
             raise VisionError("尚未確認重新讀取的棋盤")
 
-        # Discrete vote fallback (preserves unit-test contracts when probs is None).
         if len(self.samples) < self.samples.maxlen:
             raise VisionError("正在重新讀取棋盤")
         board = tuple(self.square(index) for index in range(self.rows * 4))
@@ -146,7 +142,6 @@ def next_player_position(frame, pos, move, *, recorder=None):
     hands = hand_inventory(frame)
     replies = (after.next(reply) for reply in moves(after))
     candidates = [reply for reply in replies if terminal(reply) is None]
-    # The game can show the blue legend before the opponent's move is visible.
     candidates.append(after)
     report = {} if recorder is not None else None
     if report is not None:
@@ -188,14 +183,12 @@ def selection_ready(frame, pos, move):
 
 
 def selection_active(frame, pos, move):
-    """True while the selected vertical board layout stays active (tolerates cyan highlight pulse)."""
     piece = abs(pos.board[move.source]) if move.source >= 0 else -move.source
     return (not is_ready(frame) and selected_piece(frame, piece)
             and selected_layout_visible(frame, pos.rows))
 
 
 def _matches_unchanged_position(frame, pos: Position) -> bool:
-    """True if frame cleanly shows the exact pre-move Position (same board and reserves)."""
     if not is_ready(frame):
         return False
     try:
@@ -218,7 +211,6 @@ def select_move(game, pos, move, read_current, *, recorder=None):
         return pos
 
     for attempt in range(2):
-        # Retry a source click only after confirming the same unselected board.
         try:
             frame, _ = wait_for(game, unchanged, 4, stable_for=PRECLICK_STABLE_SECONDS, recorder=recorder,
                                 diag_label=f"preclick_{attempt}", diag_rows=getattr(pos, "rows", None))
@@ -255,13 +247,6 @@ def select_move(game, pos, move, read_current, *, recorder=None):
 
 
 class _TurnPrefetcher:
-    """Speculatively solve an off-book candidate position during the turn-transition banner.
-
-    Safety guarantee:
-    - Never skips post-banner confirmation or pre-click verification.
-    - Result is consumed ONLY if the post-banner confirmed (Position, history) matches bit-for-bit.
-    - If a different position appears or waiting stops, the background search aborts via abort_flag.
-    """
 
     def __init__(self):
         self._lock = threading.Lock()
@@ -278,7 +263,6 @@ class _TurnPrefetcher:
         with self._lock:
             if self._pos == pos and self._history == history:
                 return False
-        # Skip spawning a thread when the offline book already answers in <0.01ms.
         if lookup_offline_book(pos, history) is not None:
             return False
         if not any(moves(pos)):
@@ -457,7 +441,6 @@ def prepare(game, notify, *, auto_refill=False, recorder=None):
             if refilled:
                 raise StopPlay('補充後仍然需要能量，已停止本次入場。')
             if state == "challenge_low_energy":
-                # The pink card opens the refill dialog when the cost is red.
                 retry_entry = "challenge_continue"
                 allowed.discard(state)
                 game.click(*CLICK[retry_entry])
@@ -500,7 +483,6 @@ def prepare(game, notify, *, auto_refill=False, recorder=None):
 
 def settle(game, state, notify, *, recorder=None):
     notify("waiting_result")
-    # The stage carousel can appear briefly before the reward overlay opens.
     pending = RESULT_STATES | POST_MATCH_OVERLAYS | {"tutorial"}
     while state not in MENU_STATES:
         game.click(*CLICK[state])
@@ -585,7 +567,6 @@ def play_match(game, frame, pos, notify, *, recorder=None):
                 if prefetcher is not None:
                     prefetcher.cancel()
                 return scene
-            # If the target click was dropped and the game remained in selection mode, re-click target cleanly.
             if scene != "board" and isinstance(new_frame, np.ndarray) and selection_ready(new_frame, pos, move):
                 now = time.monotonic()
                 if stuck_selected_since is None:
@@ -600,7 +581,6 @@ def play_match(game, frame, pos, notify, *, recorder=None):
                     game.click(*point(move.target, selected=True, rows=pos.rows))
                 raise VisionError("等待目標點擊生效")
             stuck_selected_since = None
-            # Do not accept the old board or end-of-turn animation as the opponent's response.
             if after.turn not in after.board:
                 now = time.monotonic()
                 if (scene == "board"
@@ -617,7 +597,6 @@ def play_match(game, frame, pos, notify, *, recorder=None):
                 try:
                     matched = read_reply(new_frame)
                 except WaitingForOpponent:
-                    # Board cleanly reflects our own move (e.g. during promotion animation); not a tracking mismatch.
                     mismatch_since = None
                     unchanged_pos_since = None
                     raise
@@ -628,7 +607,6 @@ def play_match(game, frame, pos, notify, *, recorder=None):
                     now = time.monotonic()
                     if mismatch_since is None and isinstance(error, ReplyTrackingMismatch):
                         mismatch_since = now
-                    # Detect missed/cancelled target click: board and reserves stayed strictly at pre-move `pos`.
                     if (isinstance(error, ReplyTrackingMismatch)
                             and now - submitted_at >= UNSUBMITTED_GRACE_SECONDS
                             and _matches_unchanged_position(new_frame, pos)):
@@ -661,7 +639,6 @@ def play_match(game, frame, pos, notify, *, recorder=None):
                 raise VisionError("等待對方完成落子")
             return recovered
 
-        # The result splash can flash before the stage's tutorial overlay opens.
         try:
             frame, reply = wait_for(game, read_next, 32, stable_for=REPLY_STABLE_SECONDS, recorder=recorder,
                                     diag_label="reply", diag_rows=pos.rows)
@@ -709,7 +686,6 @@ def play_match(game, frame, pos, notify, *, recorder=None):
             try:
                 return wait_menu(game, endings, 2.5, stable_for=.55, recorder=recorder)
             except StopPlay:
-                # The game may still allow a move after a non-consecutive repetition.
                 pass
 
 

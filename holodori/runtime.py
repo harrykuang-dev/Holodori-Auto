@@ -1,8 +1,6 @@
-"""Run one unchanged upstream UI in its own interpreter and Tk container."""
 from __future__ import annotations
 
 import argparse
-import ctypes
 import importlib
 import os
 import re
@@ -14,6 +12,7 @@ import traceback
 from holodori.channel import read_json, write_json
 from holodori.modules import BY_ID
 from holodori.settings import LANGUAGES, canonical_hotkey, hotkeys_conflict
+from holodori.tk_theme import PAGE_MARGIN
 from holodori.windows import enable_dpi_awareness
 
 
@@ -51,7 +50,6 @@ def language_enabled(app):
 
 
 def hide_shared_controls(app):
-    """Replace original language/shortcut rows with the shared host controls."""
     widgets = tuple(widget for name in ('language_label', 'language_choice')
                     if (widget := getattr(app, name, None)) is not None)
     widgets += shortcut_widgets(app)
@@ -70,20 +68,17 @@ def hide_shared_controls(app):
 
 
 def normalize_embedded_layout(app):
-    """Let the host own page margins while upstream keeps its card spacing."""
     main = getattr(app, 'main', None) or getattr(app, 'main_frame', None)
     if main is None or not hasattr(app, 'px'):
         return
     scrollbar = next((widget for name in ('page_scroll', 'window_scroll', 'page_scrollbar')
                       if (widget := getattr(app, name, None)) is not None), None)
     gutter = scrollbar.winfo_reqwidth() if scrollbar is not None and scrollbar.winfo_manager() else 0
-    margin = app.px(20)
+    margin = app.px(PAGE_MARGIN)
     padding = (margin, 0, max(0, margin-gutter), 0)
     current = tuple(str(value) for value in main.cget('padding'))
     if current != tuple(map(str, padding)):
         main.configure(padding=padding)
-    # Fishing compresses vertical padding based on the embedded client height.
-    # Reserve the same action row in every mode, independently of that spacing.
     start, stop = (getattr(app, name, None) for name in ('start_button', 'stop_button'))
     if start is not None and stop is not None and start.master is stop.master:
         controls = start.master
@@ -137,7 +132,6 @@ def embedded_layout(app):
 
 
 def chrome_widgets(app):
-    """Hide repeated headings and version labels while keeping in-card status visible."""
     widgets = []
     for name in ('title_label','subtitle','title'):
         heading = getattr(getattr(app,name,None),'master',None)
@@ -182,7 +176,6 @@ def resume_shortcuts(app):
 
 
 def apply_shared_settings(app, language, start_key, stop_key):
-    """Validate all fields before changing native listeners or Tk variables."""
     validate_shared_settings(language, start_key, stop_key)
     start_key, stop_key = canonical_hotkey(start_key), canonical_hotkey(stop_key)
     app.apply_embedded_settings(language, start_key, stop_key)
@@ -201,7 +194,6 @@ def dpi_awareness():
 
 
 def preserve_host_title(root):
-    """Embedded Tk shares the host's native window; only the host names it."""
     original_title = root.wm_title
 
     def embedded_title(string=None):
@@ -213,7 +205,6 @@ def preserve_host_title(root):
 
 
 def capture_window_size(root):
-    """Record upstream defaults without resizing the native embedded container."""
     result = {}
     geometry, minsize = root.geometry, root.minsize
 
@@ -247,8 +238,6 @@ def activate_source(module_id):
 
 def cooking_worker():
     module = activate_source('cooking')
-    # The standalone frozen layout puts models at _MEIPASS/models. Integration
-    # keeps them with the unchanged cooking source and shares the import root.
     sys.path.insert(0, str(module.path / 'outputs' / 'kitchen-bot'))
     backend = importlib.import_module('inference_backend')
     backend.MODEL_DIRECTORY = module.path / 'models' / 'inference'
@@ -256,7 +245,6 @@ def cooking_worker():
 
 
 def check_high_low():
-    """Exercise the packaged OCR and poker optimizer without game capture."""
     import json
     parser = argparse.ArgumentParser()
     parser.add_argument('--check-high-low-only', action='store_true')
@@ -291,7 +279,6 @@ def check_high_low():
 
 
 def check_jump_model():
-    """Exercise the original detector with synthetic pixels and no game adapter."""
     import json
     parser = argparse.ArgumentParser()
     parser.add_argument('--check-jump-model-only', action='store_true')
@@ -325,7 +312,6 @@ def check_jump_model():
 
 
 def check_raft_search():
-    """Run the packaged Raft Chess solver without capturing or clicking the game."""
     parser = argparse.ArgumentParser()
     parser.add_argument('--check-raft-search-only', action='store_true')
     parser.add_argument('--report', type=Path, required=True)
@@ -355,7 +341,6 @@ def check_raft_search():
 
 
 def check_raft_vision():
-    """Verify the bundled Raft Chess ONNX grid-context model on synthetic boards."""
     parser = argparse.ArgumentParser()
     parser.add_argument('--check-raft-vision-only', action='store_true')
     parser.add_argument('--report', type=Path, required=True)
@@ -400,7 +385,6 @@ def check_raft_vision():
 
 
 def defer_hotkey_start(upstream):
-    """Keep constructor defaults unregistered until shared settings are applied."""
     original = upstream.GlobalHotkey
     pending = []
 
@@ -558,7 +542,6 @@ class EmbeddedSession:
                 restore(self.app, self.spec, command['fields'])
                 self.publish('ready')
             elif action == 'dialog' and self.smoke:
-                # Test original help dialogs, without starting any automation.
                 self.app.open_help()
                 self.root.after(150, self.close_dialogs)
         if not self.closing:
@@ -638,6 +621,4 @@ def embedded_main():
             raise SystemExit(1)
     except Exception:
         write_json(args.channel / 'status.json', {'state': 'error', 'error': traceback.format_exc()})
-        # The host owns error presentation. An uncaught frozen exception would
-        # open a second modal window and prevent the failed process from exiting.
         raise SystemExit(1)

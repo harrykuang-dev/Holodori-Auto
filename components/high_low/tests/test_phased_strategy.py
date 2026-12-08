@@ -24,9 +24,9 @@ class StrategyTests(unittest.TestCase):
             for _ in range(wins):
                 self.assertEqual(policy.decide(), 'challenge')
                 policy.guess_clicked()
-                policy.guess_clicked()  # Repeat click / tie, not another win.
+                policy.guess_clicked()
                 policy.confirm_success()
-                policy.confirm_success()  # Repeat success frame.
+                policy.confirm_success()
             self.assertEqual(policy.decide(), 'cashout')
             self.assertEqual(policy.expected_cash, payout)
 
@@ -70,7 +70,7 @@ class StrategyTests(unittest.TestCase):
         self.assertIsNone(reader.observe(800, .3))
         self.assertEqual(reader.observe(800, .6), 800)
         reader.reset_prompt()
-        self.assertIsNone(reader.observe(6400, 1))  # Impossible jump.
+        self.assertIsNone(reader.observe(6400, 1))
         self.assertIsNone(reader.observe(1600, 1.3))
         self.assertEqual(reader.observe(1600, 1.6), 1600)
         reader.reset_round()
@@ -98,7 +98,7 @@ class StrategyTests(unittest.TestCase):
                 bot.save_daily_data(12800, 3, 1)
                 self.assertEqual(bot.load_daily_data(), (12800, 3))
                 self.assertEqual(bot.load_daily_stage(), 1)
-                bot.save_daily_data(12800, 4)  # Failure or legacy write.
+                bot.save_daily_data(12800, 4)
                 self.assertEqual(bot.load_daily_stage(), 1)
                 self.assertFalse(path.with_suffix('.tmp').exists())
                 data = json.loads(path.read_text())
@@ -199,7 +199,6 @@ class StrategyTests(unittest.TestCase):
         writes, clicks = self.run_frames(frames)
         self.assertEqual(writes, [(0, 1, None, 0, True), (12800, 1, 1, 1, True),
                                   (18400, 1, 2, 2, True), (31200, 1, 3, 3, True)])
-        # The two success frames may retry a cashout, but only in stage two.
         self.assertEqual([state for state, reward, tpl in clicks if tpl == 'tpl_cross.png'],
                          ['SUCCESS', 'SUCCESS'])
 

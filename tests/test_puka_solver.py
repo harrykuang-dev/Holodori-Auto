@@ -1,5 +1,3 @@
-"""Check Raft Chess move selection when a proof is unavailable."""
-
 from importlib import import_module
 from itertools import chain, repeat
 import json
@@ -43,7 +41,6 @@ class RaftSolverTests(unittest.TestCase):
                 self.assertTrue(set(choices) <= set(solver.moves(self.position)))
 
     def test_when_every_move_loses_search_still_has_a_legal_choice(self):
-        # Orange's leader has reached its goal and Blue cannot capture it.
         position = solver.Position((-solver.KING, 0, 0, 0,
                                     0, 0, 0, 0,
                                     0, 0, solver.KING, 0))
@@ -133,7 +130,6 @@ class NativeRaftSolverTests(unittest.TestCase):
         self.assertIsNotNone(book)
         self.assertGreater(book.size, 100_000)
 
-        # Proven 4x4 openings #1, #2, #3 must return BOOK_WIN_SOURCE (outcome == 1) and mirror cleanly.
         proven_4x4 = (
             solver.Position((1, 0, -1, 0,  0, 0, 0, 0,  0, 0, 0, 0,  4, 0, 3, 2), (2,), (3, 4)),
             solver.Position((1, 0, 0, 0,  0, 2, 0, 0,  0, 0, 0, -2,  0, 0, -1, -4), (3, 4), (3,)),
@@ -145,13 +141,11 @@ class NativeRaftSolverTests(unittest.TestCase):
             self.assertGreater(plies, 0)
             self.assertEqual(len(choices), 1)
             self.assertIn(choices[0], set(solver.moves(pos)))
-            # Vertical mirror lookup produces the exact mirrored winning move.
             m_pos = opening_book.mirror_position(pos)
             m_out, _m_plies, m_choices, m_src = book.lookup(m_pos)
             self.assertEqual((m_out, m_src), (1, solver.BOOK_WIN_SOURCE))
             self.assertEqual(m_choices[0], opening_book.mirror_move(choices[0], 4))
 
-        # Symmetric 4x4 #4 and standard 3x4 #01 hit the offline opening book instantly.
         sym_4x4 = solver.Position((2, 0, 0, -4,  1, 0, 0, -3,  3, 0, 0, -1,  4, 0, 0, -2), (), ())
         out4, d4, ch4, src4 = solver.recommend(sym_4x4, seconds=15, online=False)
         self.assertEqual(src4, solver.BOOK_OPENING_SOURCE)
@@ -168,11 +162,9 @@ class NativeRaftSolverTests(unittest.TestCase):
         hit = opening_book.lookup(pos)
         self.assertIsNotNone(hit)
         child = pos.next(hit[2][0])
-        # If playing the book move would trigger 3-fold repetition against history, lookup declines it.
         self.assertIsNone(opening_book.lookup(pos, history=(child, child)))
 
     def test_native_search_handles_offbook_3x4_offline_without_network(self):
-        # Simple 3x4 forced win not in opening book.
         pos = solver.Position((0, 0, 0, 0,  0, 1, -1, 0,  0, 0, 0, 0))
         with patch.object(solver, "probe") as probe, patch.object(solver, "urlopen") as urlopen:
             outcome, depth, choices, source = solver.recommend(pos, seconds=2.0, online=False)
@@ -222,7 +214,6 @@ class NativeRaftSolverTests(unittest.TestCase):
                 first = solver.probe(pos)
                 self.assertEqual(mock_open.call_count, 1)
                 self.assertTrue(cache_file.is_file())
-                # Clearing memory cache + disk dict must still hit the persisted JSON without network!
                 solver.probe.cache_clear()
                 solver._tablebase_disk_cache = None
                 second = solver.probe(pos)

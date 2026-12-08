@@ -1,4 +1,3 @@
-"""Synthetic lettering variation plus real page fixtures; no live game input."""
 import os
 import cv2
 import numpy as np

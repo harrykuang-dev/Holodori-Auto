@@ -1,4 +1,3 @@
-"""Bounded, session-wide foreground recovery; never clicks the game."""
 import ctypes
 from ctypes import wintypes
 from datetime import datetime
@@ -46,7 +45,6 @@ def window_snapshot(hwnd):
                 length = wintypes.DWORD(32768)
                 buffer = ctypes.create_unicode_buffer(length.value)
                 if kernel.QueryFullProcessImageNameW(handle, 0, buffer, ctypes.byref(length)):
-                    # Process basename only; do not collect unrelated full paths.
                     result['process'] = PureWindowsPath(buffer.value).name
             finally:
                 kernel.CloseHandle(handle)
@@ -75,15 +73,12 @@ class FocusRecovery:
             try:
                 self.sink(entry)
             except Exception:
-                # Keep the in-memory record for the final diagnostic. Do not replace
-                # the underlying focus/stop reason with an auxiliary log error.
                 LOG.exception('無法寫入焦點診斷；記錄保留至結束時打包')
 
     def ensure(self, hwnd, *, stopped, release=lambda: None):
         foreground = win32gui.GetForegroundWindow()
         if foreground == hwnd and not win32gui.IsIconic(hwnd):
             return not stopped()
-        # No pending DOWN or held mouse input survives a recovery attempt.
         release()
         if stopped():
             return False
@@ -105,9 +100,6 @@ class FocusRecovery:
                 ctypes.windll.user32.AllowSetForegroundWindow(-1)
                 if stopped():
                     return False
-                # An owned, paired Alt pulse permits Windows foreground
-                # activation. Never attach input queues or release a held
-                # physical Alt key belonging to the operator.
                 if not win32api.GetAsyncKeyState(win32con.VK_MENU) & 0x8000:
                     alt_owned = True
                     win32api.keybd_event(win32con.VK_LMENU, 0x38, 0, 0)

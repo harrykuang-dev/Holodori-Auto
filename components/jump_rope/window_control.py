@@ -1,4 +1,3 @@
-"""Window access, menu input and cancellable controller lifecycle."""
 from __future__ import annotations
 import ctypes,logging,threading,time
 from dataclasses import dataclass
@@ -116,8 +115,6 @@ class WindowController:
                     foreground=window_snapshot(win32gui.GetForegroundWindow()))
             if win32gui.IsIconic(hwnd):
                 LOG.info('正在還原遊戲視窗')
-                # Never synchronously message a minimized Unity window or join its
-                # input queue to Tk's queue. The UI must remain free to cancel.
                 ctypes.windll.user32.ShowWindowAsync(ctypes.c_void_p(hwnd), win32con.SW_RESTORE)
             self._allow_foreground_switch()
             deadline = self._clock()+3.0
@@ -132,8 +129,6 @@ class WindowController:
                         try:
                             win32gui.SetForegroundWindow(hwnd)
                         except Exception:
-                            # Windows may temporarily deny focus during restoration.
-                            # Retry for a bounded interval without blocking the UI.
                             pass
                     _,_,width,height = win32gui.GetClientRect(hwnd)
                     ready = win32gui.GetForegroundWindow() == hwnd and width > 0 and height > 0
@@ -152,7 +147,6 @@ class WindowController:
             raise RuntimeError('無法還原遊戲或切到前景；請手動還原遊戲視窗後重試。')
 
     def tap_startup(self, action: str, frame, screen: StartupScreen, *, source_rect=None) -> bool:
-            """One pre-round menu click; this path is disabled after round entry."""
             if (self.config.observe_only or not self.config.auto_start
                     or self.round_started_at is not None or self._stopped()
                     or not self._hwnd or win32gui.GetForegroundWindow() != self._hwnd
@@ -175,8 +169,6 @@ class WindowController:
             self.focus_recovery.note('menu_input_down',action=action,client_point=client)
             self.menu_actions.append((action, self._clock()))
             try:
-                # Menu UI polling is independent of the short, visual-timed jump tap.
-                # Hold across several Unity frames so a newly opened page receives it.
                 self._sleep(0.12)
             finally:
                 mouse_button(False)
@@ -185,8 +177,6 @@ class WindowController:
             return True
 
     def _result_tail_allowed(self) -> bool:
-            # A stop during the non-input recording tail must also cancel the
-            # batch runner's permission to open the next round.
             if self._stopped():
                 self.stop_reason = 'stopped'
                 return False

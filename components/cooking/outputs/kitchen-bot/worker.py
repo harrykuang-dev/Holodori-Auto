@@ -1,4 +1,3 @@
-"""JSON-line image analysis and decision worker. Desktop input belongs to sky."""
 from image_io import read_image
 import sys,json,cv2
 from perception import Perception

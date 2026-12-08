@@ -1,4 +1,3 @@
-"""Published annotation integrity; no training, model inference or game access."""
 import hashlib,json
 from pathlib import Path
 import cv2

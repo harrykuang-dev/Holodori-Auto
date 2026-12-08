@@ -1,4 +1,3 @@
-"""Foreground requests use only window APIs; all native calls are mocked."""
 from pathlib import Path
 import sys
 import unittest

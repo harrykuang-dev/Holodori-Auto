@@ -1,4 +1,3 @@
-"""Full-frame event prediction and nonblocking 25ms jump input."""
 from holodori.windows import client_geometry, client_to_screen, mouse_button, move_cursor
 from collections import deque
 from dataclasses import asdict
@@ -54,9 +53,6 @@ class JumpRopeBot(WindowController):
                 except (OSError,win32gui.error) as error:raise InputRejected('window_unavailable_before_down') from error
                 if live_rect!=source_rect:raise InputRejected('window_moved_before_down')
             if context['frame_id']!=self.frame_id:raise InputRejected('expired_or_superseded_frame')
-            # The default has no fixed frame-age cutoff. Explicit bounded
-            # decisions still expire; latest-frame and focus checks always run.
-            # Native return is not the game's observable delivery timestamp.
             called=time.perf_counter_ns()
             if context['expires_ns'] is not None and called>context['expires_ns']:raise InputRejected('expired_or_superseded_frame')
             context['native_down_begin_ns']=called

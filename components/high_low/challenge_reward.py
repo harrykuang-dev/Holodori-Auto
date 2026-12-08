@@ -1,5 +1,3 @@
-"""Validate and stabilize challenge OCR before any strategy sees a number."""
-
 PRIZES = (200, 400, 700, 800, 1500, 3000, 7000, 10000)
 
 

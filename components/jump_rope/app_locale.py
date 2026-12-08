@@ -1,4 +1,3 @@
-"""Interface translations; selecting a language never changes game settings."""
 LANGUAGES = {'繁體中文': 'zh-TW', '简体中文': 'zh-CN', 'English': 'en', '日本語': 'ja', '한국어': 'ko', 'Indonesian': 'id'}
 
 TEXT = {'en': {'title': 'Auto Jump Rope',
@@ -301,7 +300,6 @@ TEXT = {'en': {'title': 'Auto Jump Rope',
         'help_project': 'Proyek:'}}
 
 
-# Per-round score cap; matching keys in all interface languages.
 TEXT['en'].update({'score_limit': 'Stop score', 'unlimited': 'Unlimited', 'score_wait': 'Reached {score}; waiting for this round to end', 'invalid': 'Use 1–999 rounds, a custom stop score of 1–999, and valid shortcut keys.'})
 TEXT['zh-TW'].update({'score_limit': '停止分數', 'unlimited': '不限', 'score_wait': '已達 {score} 分，等待本局結算', 'invalid': '局數與自訂停止分數須為 1–999，快捷鍵須有效。'})
 TEXT['zh-CN'].update({'score_limit': '停止分数', 'unlimited': '不限', 'score_wait': '已达 {score} 分，等待本局结算', 'invalid': '局数和自定义停止分数须为 1–999，快捷键须有效。'})

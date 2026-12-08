@@ -1,5 +1,3 @@
-"""DirectML adapter selection for Cooking."""
-
 import os
 from holodori.gpu_adapters import adapter_inventory
 

@@ -1,4 +1,3 @@
-"""Small integration contract; game algorithms live in the original projects."""
 from __future__ import annotations
 
 from dataclasses import dataclass

@@ -1,4 +1,3 @@
-"""Build the DirectML program; optional NVIDIA libraries stay outside the core."""
 from pathlib import Path
 import argparse,subprocess,sys
 
@@ -7,8 +6,6 @@ def main():
     parser.add_argument('--name',default='HololiveDreamsJumpRopeAuto-1.3.3')
     args=parser.parse_args()
     root=Path(__file__).resolve().parents[1]
-    # Optional TensorRT imports stdlib modules dynamically. Keep the interpreter
-    # complete without embedding training frameworks or NVIDIA libraries.
     excluded_stdlib={'antigravity','this','idlelib','turtledemo','turtle','ensurepip','venv','test'}
     standard=[]
     for name in sorted(sys.stdlib_module_names):

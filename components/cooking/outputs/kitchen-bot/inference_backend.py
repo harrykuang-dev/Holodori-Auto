@@ -1,7 +1,3 @@
-"""Shared FP32 ONNX models: TensorRT, DirectML, then CPU.
-
-No training framework is imported by this module or either runtime backend.
-"""
 import ctypes as C
 import hashlib
 import json
@@ -39,7 +35,6 @@ def _prepare_libraries():
 class CudaDriver(SharedCudaDriver):
     def __init__(self):
         super().__init__(honor_disabled_mask=False)
-        # Retain the metadata format used by existing Cooking engine caches.
         capability = self.info.pop('capability')
         self.info['compute'] = f"{capability[0]}.{capability[1]}"
         self.info['device'] = self.device
@@ -237,8 +232,6 @@ class ModelSession:
 
     def _directml(self,array,outputs=('probabilities',)):
         count=len(array)
-        # ResNet eval has no cross-sample operations. A fixed batch avoids
-        # compiling a new DirectML graph for each varying candidate count.
         if self.metadata['kind']=='classifier' and count<32:
             array=np.pad(array,((0,32-count),(0,0),(0,0),(0,0)))
         key=tuple(array.shape)

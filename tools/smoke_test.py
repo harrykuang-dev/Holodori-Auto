@@ -115,9 +115,6 @@ def exercise(*, executable: Path | None, timeout: float, screenshot: Path | None
             def ready(module):
                 pump_until(lambda: app.active == module and app.ready and app.process is not None
                            and app.process.poll() is None, module + " ready")
-                # A venv executable can redirect through an additional native
-                # Python launcher. Track feature sessions by their Popen handle;
-                # the Windows job also owns any legitimate worker descendants.
                 assert live_count() >= 1, "The isolated child is outside the host job"
                 assert sum(process.poll() is None for process in processes) <= 1, "Previous feature session remains alive"
                 assert not app.last_status.get("busy"), f"{module} started an automation unexpectedly"
@@ -168,6 +165,11 @@ def exercise(*, executable: Path | None, timeout: float, screenshot: Path | None
                     shared_right = shared_left+app.shared_card.winfo_width()
                     first_left = app.body.winfo_x()+card['left']
                     first_right = app.body.winfo_x()+card['right']
+                    tabs = list(app.buttons.values())
+                    tab_left = tabs[0].winfo_rootx() - root.winfo_rootx()
+                    tab_right = tabs[-1].winfo_rootx() - root.winfo_rootx() + tabs[-1].winfo_width()
+                    footer_left = app.footer.winfo_x()
+                    footer_right = footer_left + app.footer.winfo_width()
                     gap = app.body.winfo_y()+card['top']-app.shared_card.winfo_y()-app.shared_card.winfo_height()
                     actions = layout.get('action_buttons', {})
                     matching_actions = len(actions) == 2 and all(
@@ -179,8 +181,12 @@ def exercise(*, executable: Path | None, timeout: float, screenshot: Path | None
                         and abs(status_card.get('status_left', 0) - status_card.get('count_left', 99)) <= 1
                         and status_card.get('status_top', 99) < status_card.get('count_top', 0)
                     )
-                    return (abs(first_left-shared_left) <= 1 and abs(first_right-shared_right) <= 1
-                            and gap == layout['card_gap'] and matching_actions and status_ok)
+                    edges_ok = (
+                        abs(first_left-shared_left) <= 1 and abs(first_right-shared_right) <= 1
+                        and abs(tab_left-shared_left) <= 1 and abs(tab_right-shared_right) <= 1
+                        and abs(footer_left-shared_left) <= 1 and abs(footer_right-shared_right) <= 1
+                    )
+                    return edges_ok and gap == layout['card_gap'] and matching_actions and status_ok
                 pump_until(aligned, module+' aligned margins and matching card gaps')
                 return dict(app.last_status['layout'])
 
@@ -206,8 +212,6 @@ def exercise(*, executable: Path | None, timeout: float, screenshot: Path | None
                     root.update()
                     browser.assert_called_once_with(PROJECT_URL)
                 report['version_link'] = {'version': __version__, 'url': PROJECT_URL}
-                # Use the host's actual capture methods with synthetic Tk events;
-                # no native keyboard/game input is sent, and smoke listeners are inert.
                 initial = dict(app.settings)
                 begin_capture("start")
                 app.capture_key(SimpleNamespace(keysym="Alt_L", state=0, keycode=18))
@@ -284,8 +288,6 @@ def exercise(*, executable: Path | None, timeout: float, screenshot: Path | None
                     pump_until(lambda: app.last_status.get("request") == number
                                and app.last_status.get("dialog_checked"), module + " original dialog")
                     assert app.process.poll() is None
-                    # Alternate sizes so every replacement must use the current
-                    # host geometry rather than a module default or stale size.
                     root.geometry(f"{max(app.px(420+index*30), root.minsize()[0])}x{max(app.px(760+index*20), root.minsize()[1])}")
                     request("snapshot")
                     root.iconify()
@@ -308,7 +310,7 @@ def exercise(*, executable: Path | None, timeout: float, screenshot: Path | None
                         "default_layout": default_layout, "resized_layout": resized_layout,
                     })
 
-                # Revisiting each page verifies the actual process replacement and restore contract.
+                switch_positions = {}
                 for module, fields in FIELDS.items():
                     previous = app.process
                     retained_size = [root.winfo_width(), root.winfo_height()]
@@ -318,16 +320,24 @@ def exercise(*, executable: Path | None, timeout: float, screenshot: Path | None
                         assert previous.poll() == 0
                     request("snapshot")
                     assert_shared(module)
-                    assert_layout(module)
+                    revisit_layout = assert_layout(module)
+                    body_y = app.body.winfo_y()
+                    switch_positions[module] = (
+                        body_y,
+                        body_y + revisit_layout['first_card']['top'],
+                        body_y + revisit_layout['status_card']['status_top'],
+                        body_y + revisit_layout['status_card']['count_top'],
+                        revisit_layout['card_gap'],
+                    )
                     assert [root.winfo_width(), root.winfo_height()] == retained_size, (module, 'Revisit reset the window')
                     for key, expected in fields.items():
                         actual = app.last_status["snapshot"].get(key)
                         assert actual == expected, f"Restored {module}.{key}: {actual!r} != {expected!r}"
 
+                assert len(set(switch_positions.values())) == 1, f'Vertical switch jitter detected: {switch_positions}'
+                report['zero_vertical_switch_jitter'] = True
                 report['window_size_preserved_across_switches'] = True
 
-                # Maximizing is also a user size choice. Child replacement
-                # must preserve both the state and the restored normal size.
                 restored_size = [root.winfo_width(), root.winfo_height()]
                 root.state('zoomed')
                 pump_until(lambda: root.state() == 'zoomed', 'maximize host')
@@ -345,7 +355,6 @@ def exercise(*, executable: Path | None, timeout: float, screenshot: Path | None
                            'restore resized host')
                 report['maximized_state_preserved_across_switches'] = True
 
-                # Leave the first feature visible in optional review screenshots.
                 app.select("high_low")
                 ready("high_low")
                 assert_shared("high_low")
@@ -403,7 +412,6 @@ def run_smoke_attempts(args) -> int:
         if value is not None:
             command.extend((flag, str(value.resolve())))
 
-    # Keep each attempt's watchdog evidence, including recovered failures.
     for attempt in range(1, args.retry_native_timeout + 2):
         log = report.with_name(f'{report.stem}-attempt-{attempt}.log')
         with tempfile.TemporaryDirectory(prefix='holodori-smoke-report-') as temporary:
@@ -448,9 +456,6 @@ def main() -> int:
         parser.error('--retry-native-timeout must be nonnegative and requires --report when enabled')
     if args.retry_native_timeout:
         return run_smoke_attempts(args)
-    # Tk's native calls can block before pump_until can check its deadline.
-    # faulthandler uses an independent native watchdog and exits nonzero after
-    # dumping all Python stacks. Windows closes the host's kill-on-close jobs.
     faulthandler.dump_traceback_later(args.wall_timeout, exit=True)
     try:
         result = exercise(executable=args.executable.resolve() if args.executable else None,

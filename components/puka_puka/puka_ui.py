@@ -1,5 +1,3 @@
-"""Embedded page for consecutive solo Puka Puka Fight matches."""
-
 from contextlib import closing
 import ctypes
 import os
@@ -15,7 +13,7 @@ import webbrowser
 from holodori.global_hotkey import GlobalHotkey
 from holodori.modules import BY_ID
 from holodori.physical_keys import canonical_hotkey, parse_stop_hotkey, shortcut_pressed
-from holodori.tk_theme import BG, FluentTheme, SURFACE, center_dialog
+from holodori.tk_theme import BG, CARD_GAP, CARD_PADDING, FluentTheme, PAGE_MARGIN, SURFACE, build_developer_help_dialog
 from holodori.windows import default_window_geometry
 
 
@@ -228,13 +226,14 @@ class PukaPukaApp:
                   foreground=[('disabled', '#A0A0A0')])
         self.theme.button('CardAction', SURFACE, '#F5F5F5', '#EBEBEB', '#242424', '#D1D1D1', backdrop=SURFACE)
 
-        self.main = ttk.Frame(root, padding=(self.px(20), 0))
+        self.main = ttk.Frame(root, padding=(self.px(PAGE_MARGIN), 0))
         self.main.grid(sticky='nsew')
         self.main.columnconfigure(0, weight=1)
         self.main.rowconfigure(4, weight=1)
 
-        progress = ttk.Frame(self.main, style='Card.TFrame', padding=self.px(16))
-        progress.grid(row=0, column=0, sticky='ew', pady=(0, self.px(12)))
+        card_pad = (self.px(CARD_PADDING[0]), self.px(CARD_PADDING[1]))
+        progress = ttk.Frame(self.main, style='Card.TFrame', padding=card_pad)
+        progress.grid(row=0, column=0, sticky='ew', pady=(0, self.px(CARD_GAP)))
         progress.columnconfigure(0, weight=1)
         self.status = ttk.Label(progress, style='CardStatus.TLabel', foreground=STATUS_COLOR, justify='left')
         self.status.grid(row=0, column=0, sticky='ew', pady=(0, self.px(4)))
@@ -246,8 +245,8 @@ class PukaPukaApp:
             self.count_label.configure(wraplength=wrap)
         progress.bind('<Configure>', _wrap_progress)
 
-        settings = ttk.Frame(self.main, style='Card.TFrame', padding=self.px(16))
-        settings.grid(row=1, column=0, sticky='ew', pady=(0, self.px(12)))
+        settings = ttk.Frame(self.main, style='Card.TFrame', padding=card_pad)
+        settings.grid(row=1, column=0, sticky='ew', pady=(0, self.px(CARD_GAP)))
         settings.columnconfigure(1, weight=1)
         self.limit_label = ttk.Label(settings, style='Card.TLabel')
         self.limit_label.grid(row=0, column=0, padx=(0, self.px(16)), sticky='w')
@@ -272,7 +271,7 @@ class PukaPukaApp:
         self.inspect_button.grid(row=2, column=0, columnspan=2, sticky='ew', pady=(self.px(10), 0))
 
         controls = ttk.Frame(self.main)
-        controls.grid(row=2, column=0, sticky='ew', pady=(0, self.px(12)))
+        controls.grid(row=2, column=0, sticky='ew', pady=(0, self.px(CARD_GAP)))
         controls.columnconfigure((0, 1), weight=1, uniform='puka')
         self.start_button = ttk.Button(controls, style='Primary.TButton', command=self.start,
                                        image=(self.theme.play_icons['normal'], 'disabled', self.theme.play_icons['disabled']),
@@ -284,7 +283,7 @@ class PukaPukaApp:
         self.stop_button.grid(row=0, column=1, sticky='nsew', padx=(self.px(6), 0))
 
         developer_row = ttk.Frame(self.main)
-        developer_row.grid(row=3, column=0, sticky='ew', pady=(0, self.px(12)))
+        developer_row.grid(row=3, column=0, sticky='ew', pady=(0, self.px(CARD_GAP)))
         self.diagnostics_checkbox = ttk.Checkbutton(developer_row, style='Page.TCheckbutton', variable=self.diagnostics)
         self.diagnostics_checkbox.pack(side='left')
         self.developer_help = ttk.Button(
@@ -624,57 +623,24 @@ class PukaPukaApp:
         if self.help_dialog is not None and self.help_dialog.winfo_exists():
             self.help_dialog.lift()
             return
-        dialog = self.help_dialog = tk.Toplevel(self.root)
-        dialog.withdraw()
         self.start_generation += 1
         self.configure_start_shortcut()
-        dialog.title(self.text['developer_help_title'])
-        dialog.transient(self.root)
-        dialog.resizable(False, False)
-        dialog.configure(bg=BG)
-
-        panel = ttk.Frame(dialog, padding=self.px(20))
-        panel.pack(fill='both', expand=True)
-        wrap = min(self.px(440), self.root.winfo_screenwidth() - self.px(100))
-
-        card = ttk.Frame(panel, style='Card.TFrame', padding=self.px(16))
-        card.pack(fill='x', pady=(0, self.px(12)))
-        ttk.Label(card, text=self.text['diagnostics'], style='Card.TLabel',
-                  font=self.theme.font('section')).pack(anchor='w')
-        ttk.Label(card, text=self.text['diagnostic_body'], style='CardMuted.TLabel',
-                  wraplength=wrap, justify='left').pack(anchor='w', pady=(self.px(10), 0))
-        ttk.Label(card, text=self.text['diagnostic_folder'], style='CardMuted.TLabel',
-                  wraplength=wrap, justify='left').pack(anchor='w', pady=(self.px(10), 0))
-        folder = _diagnostics_root()
-        folder_link = ttk.Label(
-            card, text=str(folder), style='Card.TLabel', foreground=ACCENT,
-            font=self.theme.font('link'), cursor='hand2', wraplength=wrap,
-            justify='left', takefocus=True,
+        self.help_dialog = build_developer_help_dialog(
+            self.root, self.px, self.theme,
+            title=self.text['developer_help_title'],
+            heading=self.text['diagnostics'],
+            body=self.text['diagnostic_body'],
+            folder_intro=self.text['diagnostic_folder'],
+            folder_text=_diagnostics_root(),
+            on_open_folder=self.open_diagnostics,
+            detail=self.text['diagnostic_detail'],
+            project_heading=self.text['project'],
+            project_url=PROJECT_URL,
+            on_open_project=lambda: webbrowser.open(PROJECT_URL),
+            close_text=self.text['close'],
+            on_close=self.close_help,
+            link_color=ACCENT,
         )
-        folder_link.pack(anchor='w', pady=(self.px(4), 0))
-        for sequence in ('<Button-1>', '<Return>', '<space>'):
-            folder_link.bind(sequence, self.open_diagnostics)
-        ttk.Label(card, text=self.text['diagnostic_detail'], style='CardMuted.TLabel',
-                  wraplength=wrap, justify='left').pack(anchor='w', pady=(self.px(10), 0))
-
-        project = ttk.Frame(panel, style='Card.TFrame', padding=self.px(16))
-        project.pack(fill='x', pady=(0, self.px(12)))
-        ttk.Label(project, text=self.text['project'], style='Card.TLabel',
-                  font=self.theme.font('section')).pack(anchor='w')
-        project_link = ttk.Label(
-            project, text=PROJECT_URL, style='Card.TLabel', foreground=ACCENT,
-            font=self.theme.font('link'), cursor='hand2', wraplength=wrap,
-            justify='left', takefocus=True,
-        )
-        project_link.pack(anchor='w', pady=(self.px(8), 0))
-        for sequence in ('<Button-1>', '<Return>', '<space>'):
-            project_link.bind(sequence, lambda _event: webbrowser.open(PROJECT_URL))
-
-        close_button = ttk.Button(panel, text=self.text['close'], style='Primary.TButton', command=self.close_help)
-        close_button.pack(anchor='e')
-        dialog.protocol('WM_DELETE_WINDOW', self.close_help)
-        dialog.bind('<Escape>', lambda _event: self.close_help())
-        center_dialog(self.root, dialog)
         self.refresh()
 
     def close_help(self):

@@ -1,4 +1,3 @@
-"""Train a new model from the published human annotations; never controls a game."""
 import argparse,json
 from pathlib import Path
 from prepare_dataset import prepare

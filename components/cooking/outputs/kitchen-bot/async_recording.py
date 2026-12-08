@@ -1,4 +1,3 @@
-"""Native capture with independent bounded video encoding and exact frame mapping."""
 import json, os, queue, statistics, threading, time
 import cv2
 from diagnostic_store import open_log, mode

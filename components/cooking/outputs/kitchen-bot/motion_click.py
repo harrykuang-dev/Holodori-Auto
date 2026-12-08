@@ -1,4 +1,3 @@
-"""Try ranked planner-approved foods against the same latest captured frame."""
 import time
 from motion import adjusted_point
 from latest_click import verify_latest_click

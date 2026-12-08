@@ -1,4 +1,3 @@
-"""Read the Raft Chess board via grid-context ONNX and verify language-independent controls."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -66,7 +65,6 @@ MOVE_DIAGRAMS = {
     GOLD: (0, 1, 1, 1, 1, 0, 1, 1),
 }
 
-# Log-likelihood candidate scoring thresholds for match_position.
 MATCH_LL_GAP = 2.0
 MATCH_CHANGED_MIN_PROB = 0.40
 MATCH_DEPLOY_KIND_MIN_PROB = 0.35
@@ -118,7 +116,6 @@ def tile(frame, index, selected=False, *, rows=3):
 def point(index, selected=False, *, rows=3):
     tl, tr, br, bl = board_quads(rows, selected)[index]
     if selected:
-        # True geometric center maximizes margin to all four raft edges (50-70px) after camera zoom-out.
         return (round((tl[0] + tr[0] + br[0] + bl[0]) / 4),
                 round((tl[1] + tr[1] + br[1] + bl[1]) / 4))
     return (round((tl[0] + tr[0] + 2 * br[0] + 2 * bl[0]) / 6),
@@ -135,7 +132,6 @@ def canonical(frame):
 
 
 def split_frame(frame):
-    """Accept a client capture or the recorded 1626×945 window including its frame."""
     if frame.shape[:2] == (945, 1626):
         frame = frame[30:]
     return canonical(frame)
@@ -146,7 +142,6 @@ def bgr(area):
 
 
 def _cyan_highlight_mask(blue, green, red):
-    """Bright uniform cyan target-tile highlight; rejects darker/bluer ocean water."""
     return (blue > 200) & (green > 175) & (blue - green > 8) & (blue - green < 55) & (green - red > 45)
 
 
@@ -168,7 +163,6 @@ def board_rows(frame):
     for rows in HAT_BOXES:
         rims = [raft_rim(frame, quad) for quad in board_quads(rows, False)]
         matches[rows] = tuple(sum(rims[i:i + 4]) for i in range(0, len(rims), 4))
-    # The bottom rows overlap in the two projections, so use higher rows to tell them apart.
     back, middle, front = matches[3]
     three = front >= 2 and (middle >= 2 or (back >= 3 and middle >= 1 and front >= 3))
     four = sum(hit >= 2 for hit in matches[4][:3]) >= 2 and matches[4][3] >= 2
@@ -178,7 +172,6 @@ def board_rows(frame):
 
 
 def unselected_outer_decks(frame, rows):
-    """Count outer A/D raft decks still sitting in the unselected camera position (0 once zoomed out)."""
     u_quads = board_quads(rows, False)
     s_quads = board_quads(rows, True)
     hits = 0
@@ -207,7 +200,6 @@ def unselected_outer_decks(frame, rows):
 
 
 def selected_layout_visible(frame, rows):
-    # Ensure the camera has actually zoomed out from the unselected outer A/D raft positions.
     if unselected_outer_decks(frame, rows) > 1:
         return False
     rims = [raft_rim(frame, quad) for quad in board_quads(rows, True)]
@@ -218,7 +210,6 @@ def selected_layout_visible(frame, rows):
 
 
 def back_row_obscured(frame):
-    # The danger banner covers back-row hats while leaving the turn legend visible.
     for left, right in ((510, 675), (1000, 1135)):
         b, g, r = bgr(frame[88:116, left:right])
         band = ((b >= 96) & (b <= 143) & (g >= 43) & (g <= 94)
@@ -229,7 +220,6 @@ def back_row_obscured(frame):
 
 
 def observe_board_probabilities(frame, *, rows=None, require_ready=False):
-    """Run grid-context ONNX recognition and return (probs, detected_rows, latency_ms)."""
     if not isinstance(frame, np.ndarray) or frame.shape != (HEIGHT, WIDTH, 3):
         raise VisionError("未收到有效的棋盤畫面")
     if back_row_obscured(frame):
@@ -254,7 +244,6 @@ def observe_board_probabilities(frame, *, rows=None, require_ready=False):
 
 
 def observe_board(frame, *, rows=None, min_prob=DEFAULT_MIN_PROB, min_margin=DEFAULT_MIN_MARGIN):
-    """Return decoded piece code per square, or None for uncertain squares."""
     probs, _, _ = observe_board_probabilities(frame, rows=rows, require_ready=False)
     return decode_probabilities(probs, min_prob=min_prob, min_margin=min_margin)
 
@@ -275,10 +264,6 @@ def _decode_strict_board(probs, *, min_prob=DEFAULT_MIN_PROB, min_margin=DEFAULT
 
 
 def _candidate_score(probs: np.ndarray, previous: Position, candidate: Position):
-    """Score one legal candidate position against (N, 11) model probabilities.
-
-    Returns (log_likelihood, strong_contradictions, valid_changed_tiles) or None if rejected.
-    """
     clipped = np.clip(probs, 1e-4, 1.0)
     argmax_pieces = probs.argmax(axis=1) - 5
     ll = 0.0
@@ -296,7 +281,6 @@ def _candidate_score(probs: np.ndarray, previous: Position, candidate: Position)
             if contradictions > 1:
                 return None
 
-    # Every changed square must have real visual support so we never hallucinate a move.
     if changed_indices:
         is_single_deploy = (
             len(changed_indices) == 1
@@ -320,7 +304,6 @@ def _candidate_score(probs: np.ndarray, previous: Position, candidate: Position)
 
 
 def match_position(frame, candidates, *, previous, hands, report=None):
-    """Select the unique legal successor position supported by model probabilities."""
     candidates = {pos for pos in candidates if (pos.blue, pos.orange) == hands}
     if not candidates:
         raise ReserveMismatch("預期狀態為空")
@@ -377,7 +360,6 @@ def source_arrow(frame, origin, *, rows=3):
         cx, cy, w, h = cv2.boundingRect(contour)
         if not (31 <= w <= 67 and 13 <= h <= 36 and 225 <= cv2.contourArea(contour) <= 950):
             continue
-        # The blue arrow tapers downward. Also require its white outline.
         upper = interior[cy + 2:cy + h // 3, cx:cx + w].sum()
         lower = interior[cy + h * 2 // 3:cy + h, cx:cx + w].sum()
         outline = area[max(0, cy - 6):cy, cx:cx + w]
@@ -387,7 +369,6 @@ def source_arrow(frame, origin, *, rows=3):
 
 
 def selected_piece(frame, piece):
-    # The left information panel displays the move pattern of the selected hat.
     marks = []
     for i, j in ((0, 0), (1, 0), (2, 0), (0, 1), (2, 1), (0, 2), (1, 2), (2, 2)):
         x, y = 101 + 36 * i, 196 + 36 * j
@@ -407,7 +388,6 @@ def legend(frame):
 
 
 def is_ready(frame):
-    # The move diagram switches from blue to orange on the opponent's turn.
     b, g, r = bgr(frame[113:136, 193:216])
     blue_legend = ((b > 172) & (g > 85) & (g < 175) & (r < 68)).mean() > .23
     b, g, r = bgr(frame[56:82, 1245:1275])
@@ -417,7 +397,6 @@ def is_ready(frame):
 
 
 def hand_read(frame, side):
-    """Classify the row of captured-piece icons by hat hue, in display order."""
     first = 210 if side == BLUE else 1465
     spacing = 127
     centers = [first + spacing * slot * side for slot in range(6)]
@@ -494,7 +473,6 @@ def read_position(frame, *, rows=None, report=None):
 
 
 def inspect_frame(frame, *, rows=None) -> dict:
-    """Non-throwing board inspection for live testing, overlays, and offline replay tools."""
     from stages import classify_screen
 
     result = {

@@ -1,4 +1,3 @@
-"""Temporal tracking, predictive reel control and confirmed UI retries."""
 from dataclasses import dataclass
 import math
 
@@ -37,8 +36,6 @@ class ReelTracker:
             vp = vf = 0.
             if self.last and dt > 0:
                 old = self.last
-                # A fish can hide one end of a very small bar. Retain the
-                # established per-round height and choose its plausible edge.
                 if bh < old.bar_height*.78 and abs(p-f)<old.bar_height:
                     top = d.player_box[1]
                     candidates = (top+old.bar_height/2,top+bh-old.bar_height/2)
@@ -47,8 +44,6 @@ class ReelTracker:
                     bh = old.bar_height
                 if abs(p-old.player)>2.5*height*dt+.025*height or abs(f-old.fish)>2.2*height*dt+.025*height:
                     self.rejected += 1
-                    # Two implausible frames are not evidence of a new target.
-                    # Sustained displacement reacquires without inherited speed.
                     if self.rejected < 3:
                         return self._coast(now,height)
                 else:
@@ -69,7 +64,6 @@ class ReelTracker:
             return None
         dt = max(0,min(.14,now-self.time))
         old = self.last
-        # Predict a brief sprite occlusion, but do not integrate it forever.
         return Tracking(max(0,min(height,old.player+old.player_velocity*dt)),
                         max(0,min(height,old.fish+old.fish_velocity*dt)),
                         old.bar_height,old.player_velocity,old.fish_velocity,True)
@@ -85,8 +79,6 @@ class ReelControl:
         self.accumulator = 0.
 
     def decide(self, t, height, latency=0.):
-        # Restore the controller validated before 0.3.2. The toy model used
-        # for equal-horizon tuning did not model the game's actual input/UI.
         fish_lead = min(.08,self.lead*.65)
         error = t.player+t.player_velocity*self.lead-(t.fish+t.fish_velocity*fish_lead)
         band = max(3.,t.bar_height*.22)
@@ -94,8 +86,6 @@ class ReelControl:
             return True,'hold',error
         if error < -band:
             return False,'release',error
-        # Pulse-density modulation is non-blocking: close to the fish the
-        # button alternates rapidly, with duty adjusted to its speed/error.
         duty = max(.18,min(.82,.50+.28*error/band-.12*t.fish_velocity/height))
         self.duty = duty
         self.accumulator += duty
@@ -106,11 +96,6 @@ class ReelControl:
 
 
 class HoldRecovery:
-    """One release frame if a sustained corrective hold has no upward effect.
-
-    Local button bookkeeping does not establish that the game accepted a
-    pointer-down event. Use observed motion, never just elapsed hold time.
-    """
     def __init__(self):
         self.reset()
 
@@ -135,7 +120,6 @@ class HoldRecovery:
 
 
 class BiteGuard:
-    """Confirm two fresh frames and click only once per visible prompt."""
     def __init__(self):
         self.since = None
         self.last = None
@@ -164,7 +148,6 @@ class BiteGuard:
 
 
 class CatchLedger:
-    """Count only confirmed fish cards, and reset streak on an unconfirmed round."""
     def __init__(self):
         self.rounds = 0
         self.catches = 0
@@ -193,7 +176,6 @@ class CatchLedger:
 
 
 class Navigation:
-    """Cross-frame debounce + bounded retries; never permanently disarm."""
     def __init__(self):
         self.key = None
         self.since = 0.
@@ -220,7 +202,6 @@ class Navigation:
             if self.key is not None and self.attempts:
                 self.confirmed = self.key[0]
             self.key,self.since,self.attempts = key,now,0
-        # Animation can expose a button before it accepts input.
         if now-self.since<.22 or now-self.last_click<.85:
             return None
         if self.attempts>=6:

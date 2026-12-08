@@ -1,4 +1,3 @@
-"""Small diagnostic summaries; never used by the jump controller."""
 import math
 
 

@@ -1,5 +1,3 @@
-"""Atomic writes shared by settings and unpackaged cache files."""
-
 import json
 import os
 from pathlib import Path
@@ -7,7 +5,6 @@ import tempfile
 
 
 def write_bytes(path, data):
-    """Publish a complete file using a temporary file on the same volume."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = None
@@ -32,7 +29,6 @@ def write_json(path, data, *, indent=None, newline=False):
 
 
 def read_image(path, flags=None):
-    """Decode an image file without passing Windows Unicode paths to OpenCV."""
     import cv2
     import numpy as np
 

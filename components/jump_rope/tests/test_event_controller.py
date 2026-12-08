@@ -1,4 +1,3 @@
-"""Production contracts: timing, actor/rope state and fail-safe input ownership."""
 import json
 import time
 from dataclasses import replace
@@ -109,7 +108,6 @@ def test_faults_after_down_release_and_do_not_continue(simulated,monkeypatch,fau
         return real(*args,**kwargs)
     bot.detector.observe=observe
     if fault=='resize':
-        # Force one subsequent proposal to exercise the native size recheck.
         old=bot.control.observe
         bot.control.observe=lambda *a,**k:replace(old(*a,**k),jump=len(seen)>=3)
     if fault in ('writer','capture'):

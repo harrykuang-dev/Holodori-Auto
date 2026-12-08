@@ -1,7 +1,5 @@
-"""Lightweight native interface. All Tk operations run on the main thread."""
-
 from holodori.storage import write_json
-from holodori.tk_theme import center_dialog
+from holodori.tk_theme import CARD_GAP, CARD_PADDING, PAGE_MARGIN, center_dialog
 from holodori.windows import default_window_geometry, enable_dpi_awareness, window_dpi
 import ctypes
 enable_dpi_awareness()
@@ -16,7 +14,6 @@ import queue
 import threading
 import webbrowser
 import tkinter as tk
-from ctypes import wintypes
 from tkinter import ttk, messagebox
 from PIL import Image, ImageTk
 from fluent_theme import FluentTheme, Tooltip, BG, TEXT, MUTED, ACCENT
@@ -30,42 +27,6 @@ import auto_bot
 SETTINGS_FILE = USER_DATA_DIR / 'settings.json'
 REPOSITORY_URL = 'https://github.com/harrykuang-dev/Hololive-Dreams-High-low-Auto-Personal'
 
-
-def window_work_area(root, dpi):
-    """Return the current monitor's work area and native window-frame size."""
-    try:
-        user32 = ctypes.windll.user32
-        user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
-        user32.GetAncestor.restype = wintypes.HWND
-        hwnd = user32.GetAncestor(root.winfo_id(), 2) or root.winfo_id()
-        user32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
-        user32.MonitorFromWindow.restype = wintypes.HANDLE
-
-        class MonitorInfo(ctypes.Structure):
-            _fields_ = [('size', wintypes.DWORD), ('monitor', wintypes.RECT),
-                        ('work', wintypes.RECT), ('flags', wintypes.DWORD)]
-
-        info = MonitorInfo()
-        info.size = ctypes.sizeof(info)
-        user32.GetMonitorInfoW.argtypes = [wintypes.HANDLE, ctypes.POINTER(MonitorInfo)]
-        if not user32.GetMonitorInfoW(user32.MonitorFromWindow(hwnd, 2), ctypes.byref(info)):
-            raise OSError('Cannot read monitor work area')
-        user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
-        frame = wintypes.RECT()
-        # Tk creates the decorated wrapper lazily while the root is withdrawn.
-        # Its initial native style can therefore omit the caption/frame bits.
-        style = user32.GetWindowLongW(hwnd, -16) | 0x00CF0000
-        user32.AdjustWindowRectExForDpi.argtypes = [ctypes.POINTER(wintypes.RECT),
-            wintypes.DWORD, wintypes.BOOL, wintypes.DWORD, wintypes.UINT]
-        if not user32.AdjustWindowRectExForDpi(ctypes.byref(frame),
-                style, False,
-                user32.GetWindowLongW(hwnd, -20), dpi):
-            raise OSError('Cannot read native frame size')
-        return ((info.work.left, info.work.top, info.work.right, info.work.bottom),
-                frame.right-frame.left, frame.bottom-frame.top)
-    except (AttributeError, OSError):
-        return ((0, 0, root.winfo_screenwidth(), root.winfo_screenheight()),
-                round(16*dpi/96), round(64*dpi/96))
 
 class NullOutput:
     def write(self, _message): pass
@@ -185,8 +146,8 @@ class HololiveBotUI:
         self.title_label=ttk.Label(heading,style='Title.TLabel',justify='left')
         self.title_label.grid(row=0,column=1,sticky='ew')
         self.instructions=ttk.Label(main,style='Muted.TLabel',justify='left')
-        self.summary=ttk.Frame(main,style='Card.TFrame',padding=self.px(16))
-        self.summary.grid(row=3,column=0,sticky='ew',pady=(0,self.px(12)))
+        self.summary=ttk.Frame(main,style='Card.TFrame',padding=(self.px(CARD_PADDING[0]),self.px(CARD_PADDING[1])))
+        self.summary.grid(row=3,column=0,sticky='ew',pady=(0,self.px(CARD_GAP)))
         self.summary.columnconfigure(0,weight=1)
         self.status=ttk.Label(self.summary,style='CardStatus.TLabel',foreground=ACCENT,justify='left')
         self.status.grid(row=0,column=0,sticky='ew',pady=(0,self.px(4)))
@@ -196,8 +157,8 @@ class HololiveBotUI:
         self.profit_label.grid(row=2,column=0,sticky='ew',pady=(self.px(8),0))
         self.counts_label=ttk.Label(self.summary,style='CardMuted.TLabel')
         self.counts_label.grid(row=3,column=0,sticky='ew',pady=(self.px(4),0))
-        self.form=form=ttk.Frame(main,style='Card.TFrame',padding=self.px(16))
-        form.grid(row=4,column=0,sticky='ew',pady=(0,self.px(12)))
+        self.form=form=ttk.Frame(main,style='Card.TFrame',padding=(self.px(CARD_PADDING[0]),self.px(CARD_PADDING[1])))
+        form.grid(row=4,column=0,sticky='ew',pady=(0,self.px(CARD_GAP)))
         form.columnconfigure(1,weight=1)
         self.form_rows=[]
         for row,name in enumerate(('language_label','strategy_label','start_key_label','stop_key_label')):
@@ -250,7 +211,7 @@ class HololiveBotUI:
             self.field_frames[kind]=field
             self.form_rows.append(field)
         self.controls=controls=ttk.Frame(main)
-        controls.grid(row=5,column=0,sticky='ew',pady=(0,self.px(12)))
+        controls.grid(row=5,column=0,sticky='ew',pady=(0,self.px(CARD_GAP)))
         controls.columnconfigure((0,1),weight=1,uniform='actions')
         self.start_button=ttk.Button(controls,style='Primary.TButton',command=self.start,
                                      image=(self.theme.play_icons['normal'],'disabled',self.theme.play_icons['disabled']),compound='left')
@@ -287,7 +248,6 @@ class HololiveBotUI:
         return 'break'
 
     def scroll_page(self,event):
-        # Keep the activity log and native selectors' own wheel behavior.
         if event.widget is self.log or isinstance(event.widget,ttk.Combobox): return
         if self.viewport.yview()==(0.0,1.0): return
         self._wheel_delta += event.delta
@@ -298,7 +258,6 @@ class HololiveBotUI:
 
     def reveal_focus(self,event):
         widget=event.widget
-        # Focus in help dialogs must not move the underlying form.
         if widget.winfo_toplevel() is not self.root: return
         if widget is self.viewport or widget is self.root: return
         self.root.after_idle(lambda:self.scroll_to_widget(widget))
@@ -343,8 +302,8 @@ class HololiveBotUI:
         compact=event.height < self.px(720)
         if compact != self.compact:
             self.compact=compact
-            outer,gap=(16,8) if compact else (24,12)
-            card_pad=(self.px(16),self.px(12)) if compact else self.px(16)
+            outer=PAGE_MARGIN if compact else 24
+            card_pad=(self.px(CARD_PADDING[0]),self.px(CARD_PADDING[1]))
             self.main.configure(padding=self.px(outer))
             for card in (self.summary,self.form): card.configure(padding=card_pad)
             for widget in self.form_rows: widget.grid_configure(pady=self.px(3 if compact else 6))
@@ -353,11 +312,11 @@ class HololiveBotUI:
             self.language_choice.configure(style='Compact.TCombobox' if compact else 'TCombobox')
             for widget in (self.summary,self.form,self.controls):
                 if widget.winfo_manager():
-                    widget.grid_configure(pady=(0,self.px(gap)))
+                    widget.grid_configure(pady=(0,self.px(CARD_GAP)))
             self.theme.style.configure('Title.TLabel',font=self.theme.font('title_compact' if compact else 'title'))
             for name in ('Primary','Secondary'):
                 self.theme.style.configure(name+'.TButton',padding=(self.px(10),self.px(3 if compact else 5)))
-        width=max(self.px(200),event.width-self.px(32 if compact else 48))
+        width=max(self.px(200),event.width-self.px(2*PAGE_MARGIN if compact else 48))
         if (width,compact)==self._wrap_width: return
         self._wrap_width=(width,compact)
         self.title_label.configure(wraplength=max(self.px(130),width-self.px(96)))

@@ -1,4 +1,3 @@
-"""Whole-rope/marker inference: optional NVIDIA TensorRT, otherwise DirectML."""
 from dataclasses import dataclass
 import hashlib,json,logging,os,time
 from pathlib import Path

@@ -1,4 +1,3 @@
-"""Render the real Tk widgets, with gameplay and global input replaced."""
 import tempfile
 import time
 import tkinter as tk

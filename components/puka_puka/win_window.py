@@ -1,5 +1,3 @@
-"""Focus, capture, and click a verified game window without changing its geometry."""
-
 import ctypes
 from holodori.capture import ClientCapture
 from holodori.windows import (
@@ -61,7 +59,7 @@ def visible_client_bounds(window):
     if width < 1152 or height < 648:
         raise OSError(f"游戏客户区为 {width}×{height}，至少需要 1152×648")
     bounds = wintypes.RECT(x, y, x + width, y + height)
-    monitor = monitor_from_rect(ctypes.byref(bounds), 0)  # Null if fully off screen.
+    monitor = monitor_from_rect(ctypes.byref(bounds), 0)
     info = MonitorInfo()
     info.length = ctypes.sizeof(info)
     if not monitor or not get_monitor_info(monitor, ctypes.byref(info)):
@@ -130,7 +128,7 @@ class GameWindow:
         self.check_stop()
         deadline = time.monotonic() + 1
         if minimized:
-            show_async(self.hwnd, 9)  # SW_RESTORE
+            show_async(self.hwnd, 9)
             while is_iconic(self.hwnd):
                 self.check_stop()
                 if time.monotonic() >= deadline:

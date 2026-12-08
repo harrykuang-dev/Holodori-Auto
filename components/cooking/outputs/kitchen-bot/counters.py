@@ -8,7 +8,6 @@ class Counters:
     def cards(self,canonical):
         out=[]
         for i in range(3):
-            # The cyan completion badge replaces the lower-right counter.
             crop=canonical[92:141,648+141*i:689+141*i]
             hsv=cv2.cvtColor(crop,cv2.COLOR_BGR2HSV)
             blue=(hsv[:,:,0]>85)&(hsv[:,:,0]<110)&(hsv[:,:,1]>100)&(hsv[:,:,2]>150)
@@ -22,7 +21,6 @@ class Counters:
             a=cv2.resize((cc[y:y+h,x:x+w]==idx).astype(np.uint8)*255,(28,40))
             scores={digit:float(np.mean((a>128)==(ref>128))) for digit,ref in self.digits.items()}
             best=max(scores,key=scores.get)
-            # Zero is represented by a cyan checkmark, never a numeric zero.
             out.append({'remaining':best if 1<=best<=6 else None,'complete':False,'score':round(scores[best],3)})
         return out
 

@@ -1,4 +1,3 @@
-"""Static cleanliness and runtime font invariants across host and all five features."""
 from __future__ import annotations
 
 import json
@@ -277,12 +276,10 @@ class FontUnificationTests(unittest.TestCase):
 
         for target, data in reports.items():
             with self.subTest(target=target):
-                # All 5 Tk standard named fonts unified to Segoe UI with zero linespace drift
                 for name, info in data['named'].items():
                     self.assertEqual(info['family'], UI_FONT, f'{target}.{name}: {info}')
                     self.assertEqual(info['linespace'], host_ls, f'{target}.{name} linespace mismatch')
 
-                # Every widget, Combobox popdown, dialog label/link, and Canvas text uses Segoe UI
                 self.assertGreater(len(data['items']), 10)
                 for item in data['items']:
                     self.assertEqual(item['family'], UI_FONT, f'{target} non-Segoe widget: {item}')
@@ -292,7 +289,6 @@ class FontUnificationTests(unittest.TestCase):
                     self.assertEqual(len(popdowns), 1)
                     self.assertEqual(popdowns[0]['linespace'], host_ls)
                 else:
-                    # All 5 logs match body linespace with 0 px delta and identical padx/pady/spacing3
                     self.assertEqual(data['log_font']['family'], UI_FONT)
                     self.assertEqual(data['log_font']['linespace'], host_ls)
                     spacing = data['log_spacing']
@@ -314,7 +310,6 @@ class FontUnificationTests(unittest.TestCase):
                     self.assertEqual(dc['back_96'], dc['96'][:2])
                     self.assertEqual(len(set(dc['log_pad_144'])), 1)
 
-        # All 5 modes share identical log box spacing at the same DPI
         self.assertEqual(len({tuple(v.items()) for v in log_spacings.values()}), 1, log_spacings)
 
 

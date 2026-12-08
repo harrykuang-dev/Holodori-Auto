@@ -1,8 +1,3 @@
-"""Causal full-frame motion-template controller. No image, model, wait, or input.
-
-Visible reference passages are not exact physical collision ground truth.
-Seg uses whole-frame mask profiles; Detect uses one whole visible-object box.
-"""
 from collections import deque
 from dataclasses import dataclass
 import math
@@ -74,8 +69,6 @@ class RepairPhasePolicy:
         self.actor.commit_jump(stamp);self.last_down=int(stamp);self.armed=False;self.passage_seen=False
 
     def _update_guard(self,stamp,mode,phase,family,mass,visible,fresh,center=None):
-        # Latch a supported crossing WHEN it happens; don't wait 350ms to
-        # observe it. Keep the actual minimum input interval separately.
         coordinate=((phase-self.events[mode][0])*len(self.events[mode]))%1
         previous=self.guard_previous
         supported=visible and fresh and mass>=.75
@@ -115,8 +108,6 @@ class RepairPhasePolicy:
             residual=(self.templates-features[None,None,:])/self.sigma[:,None,:]
             terms=np.minimum(np.nan_to_num(residual)**2,36)
             censored=np.zeros(self.dim,bool)
-            # A narrow visible union or frame boundary is a bound, not a
-            # hallucinated complete rectangle. Profiles can still contribute.
             if valid[:4].all():
                 if features[3]-features[2]<self.config['partial_width_fraction']:censored[:4]=True
                 censored[:4]|=[features[0]<.002,features[1]>.998,features[2]<.002,features[3]>.998]
@@ -126,8 +117,6 @@ class RepairPhasePolicy:
                     signed=residual[:,:,j] if j in (0,2) else -residual[:,:,j]
                     terms[:,:,j]=np.minimum(np.maximum(signed,0)**2,36)
             cost=terms.sum(2)/max(1,int(valid.sum()))
-            # Only earlier observations: the secant distinguishes repeated
-            # rectangles on approach/retreat without adding a frame of delay.
             self.motion.append((stamp,features.copy(),valid.copy()))
             while self.motion and stamp-self.motion[0][0]>250_000_000:self.motion.popleft()
             if len(self.motion)>=3:

@@ -26,7 +26,7 @@ CHUNK_SIZE = 1024 * 1024
 
 
 class ModelError(ValueError):
-    """A model, manifest, or release archive did not match the pinned source."""
+    pass
 
 
 def sha256_file(path: Path) -> str:
@@ -124,7 +124,6 @@ def _verify_file(path: Path, expected: dict, label: str) -> None:
 
 
 def check_models(cooking_root: Path = COOKING_ROOT) -> int:
-    """Verify installed checkpoints without network access or game input."""
     manifest = load_manifest(cooking_root)
     for name, expected in manifest["files"].items():
         _verify_file(_destination(cooking_root, name), expected, name)
@@ -142,7 +141,6 @@ def verify_existing_models(cooking_root: Path, manifest: dict) -> None:
 
 
 def model_release_url(cooking_root: Path = COOKING_ROOT) -> str:
-    """Read the release version without importing the cooking program."""
     try:
         module = ast.parse((cooking_root / "gui.py").read_text(encoding="utf-8-sig"))
     except (OSError, SyntaxError) as error:
@@ -193,11 +191,6 @@ def download_archive(url: str, destination: Path, manifest: dict) -> None:
 
 
 def install_archive(archive: Path, cooking_root: Path = COOKING_ROOT) -> int:
-    """Verify the entire archive before installing only missing checkpoints.
-
-    Existing checkpoints must already match. Hard links publish complete staged
-    files without replacing an existing destination, including concurrent writes.
-    """
     manifest = load_manifest(cooking_root)
     _verify_file(
         archive,
@@ -228,7 +221,6 @@ def install_archive(archive: Path, cooking_root: Path = COOKING_ROOT) -> int:
                     _copy_verified(source, target, expected, entry.filename)
         try:
             for name, target in targets.items():
-                # Recheck containment immediately before creating destinations.
                 target = _destination(cooking_root, name)
                 target.parent.mkdir(parents=True, exist_ok=True)
                 try:

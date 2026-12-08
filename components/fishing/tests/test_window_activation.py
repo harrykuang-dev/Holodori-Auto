@@ -1,4 +1,3 @@
-"""All Win32 calls are mocked; never activates or sends keys to a game."""
 import unittest
 from unittest.mock import Mock, patch
 from auto_fishing import WindowCapture, find_game_window, run

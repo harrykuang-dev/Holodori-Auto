@@ -1,5 +1,3 @@
-"""Windows geometry and mouse primitives shared by the embedded features."""
-
 import ctypes
 from ctypes import wintypes
 import time
@@ -58,7 +56,6 @@ def window_work_area(root):
 
 
 def window_work_rect_and_frame(root, dpi):
-    """Return the current monitor's work rect and native window-frame size."""
     try:
         user32 = ctypes.windll.user32
         user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
@@ -97,7 +94,6 @@ def compute_default_client_geometry(
     work_width, work_height, dpi, *, frame_width=0, frame_height=0,
     min_width_dp=320, min_height_dp=580,
 ):
-    """Compute default client [width, height] and [min_w, min_h] keeping ~0.4265 aspect ratio."""
     scale = dpi / 96
     min_w = round(min_width_dp * scale)
     min_h = round(min_height_dp * scale)
@@ -115,7 +111,6 @@ def compute_default_client_geometry(
 
 
 def default_window_geometry(root, dpi=None, *, min_width_dp=320, min_height_dp=580):
-    """Return ([width, height], [min_w, min_h], (x, y)) centered in the current monitor's work area."""
     dpi = window_dpi(root) if dpi is None else dpi
     (left, top, right, bottom), frame_w, frame_h = window_work_rect_and_frame(root, dpi)
     size, minimum = compute_default_client_geometry(
@@ -138,7 +133,6 @@ def point_belongs_to_window(hwnd, point, *, user32=None):
 
 
 def request_foreground(hwnd, *, user32=None):
-    """Make one best-effort restore and foreground request without synthetic keys."""
     if not hwnd:
         return False
     if user32 is None:
@@ -151,7 +145,7 @@ def request_foreground(hwnd, *, user32=None):
     if not user32.IsWindow(hwnd):
         return False
     if user32.IsIconic(hwnd):
-        if not user32.ShowWindowAsync(hwnd, 9):  # SW_RESTORE
+        if not user32.ShowWindowAsync(hwnd, 9):
             return False
     elif user32.GetForegroundWindow() == hwnd:
         return True
@@ -159,7 +153,6 @@ def request_foreground(hwnd, *, user32=None):
 
 
 def activate_window(hwnd, *, wait_restore=3.0, stop_event=None):
-    """Restore if minimized, wait until unminimized, then activate without synthetic Alt."""
     if win32gui.GetForegroundWindow() == hwnd:
         return True
     user32 = ctypes.windll.user32
@@ -225,12 +218,11 @@ def largest_named_window(title):
                 left, top, right, bottom = win32gui.GetWindowRect(hwnd)
                 matches.append((max(0, right - left) * max(0, bottom - top), hwnd))
         except win32gui.error:
-            continue  # The window closed during enumeration.
+            continue
     return max(matches, key=lambda match: match[0])[1] if matches else None
 
 
 def client_geometry(hwnd, *, user32=None):
-    """Return the physical screen origin and client width and height."""
     if user32 is None:
         left, top, right, bottom = win32gui.GetClientRect(hwnd)
         x, y = win32gui.ClientToScreen(hwnd, (left, top))

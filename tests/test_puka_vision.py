@@ -1,5 +1,3 @@
-"""Check screen and turn detection using graphics with no labels."""
-
 from importlib import import_module
 from itertools import count
 from pathlib import Path
@@ -56,8 +54,6 @@ class PukaScreenTests(unittest.TestCase):
         self.frame[134:173, 736:888] = (241, 73, 42)
         self.frame[150:168, 752:872] = (44, 227, 249)
         self.assertEqual(stages.classify_screen(self.frame), 'level_menu')
-        # Cleared center card is replayable ONLY when the next card on the right is already unlocked (bright),
-        # never when the right card is locked/dimmed waiting to auto-unlock and slide right on first clear.
         self.assertTrue(stages.replay_card_ready(self.frame))
         self.frame[247:334, 1326-160:1326-112] = (191, 164, 150)
         self.frame[721:755, 1326-105:1326+104] = (160, 140, 110)
@@ -98,7 +94,6 @@ class PukaScreenTests(unittest.TestCase):
         check = np.array([(1320, 826), (1326, 832), (1340, 818)], dtype=np.int32)
         cv2.polylines(self.frame, [check], False, (245, 245, 245), 3)
         self.assertEqual(stages.classify_screen(self.frame), 'result_ok')
-        # Also verify slightly lower-left-tail checkmarks (e.g. English "✓ OK!" at lower/scaled window sizes).
         self.frame[808:852, 1230:1470] = (235, 174, 53)
         low_arm_check = np.array([(1327, 832), (1333, 837), (1345, 822)], dtype=np.int32)
         cv2.polylines(self.frame, [low_arm_check], False, (245, 245, 245), 2)
@@ -185,7 +180,6 @@ class PukaScreenTests(unittest.TestCase):
         self.assertEqual(stages.classify_screen(self.frame), 'reward')
         self.frame[328:380, 100:800] = 0
         self.assertIsNone(stages.classify_screen(self.frame))
-
 
 
 class PukaEntryTests(unittest.TestCase):
@@ -713,7 +707,7 @@ class PukaTrackingTests(unittest.TestCase):
     def test_waiting_for_opponent_clears_mismatch_timer_during_promotion(self):
         solver = import_module('solver')
         prior = solver.Position((1, 0, 4, 0,  0, 0, 0, -1,  0, 0, 0, 0))
-        submitted = solver.Move(2, 3)  # Turtle promotes to Gold
+        submitted = solver.Move(2, 3)
         after = prior.next(submitted)
         reply = after.next(solver.Move(7, 6))
         next_move = solver.Move(3, 6)
@@ -725,7 +719,6 @@ class PukaTrackingTests(unittest.TestCase):
         def capture():
             if len(game.clicks) == 2:
                 return 'result_ok'
-            # Brief 1-frame mismatch at 0.2s, then 5.0s of clean "after" (promotion animation), then opponent reply!
             if game.seconds < 0.3:
                 return 'transient_mismatch'
             if game.seconds < 5.3:
@@ -760,31 +753,26 @@ class PukaTrackingTests(unittest.TestCase):
         with (patch.object(pilot, 'lookup_offline_book', return_value=None),
               patch.object(pilot, 'recommend', return_value=(1, 1, [mv], 'test')) as rec):
             self.assertTrue(prefetcher.maybe_start(pos_a, ()))
-            # Duplicate start for same position is a no-op
             self.assertFalse(prefetcher.maybe_start(pos_a, ()))
             got = prefetcher.consume(pos_a, ())
             self.assertEqual(got, (1, 1, [mv], 'test'))
             self.assertEqual(rec.call_count, 1)
 
-            # Mismatched confirmed position discards prefetched result cleanly
             self.assertTrue(prefetcher.maybe_start(pos_a, ()))
             self.assertIsNone(prefetcher.consume(pos_b, ()))
 
     def test_highlighted_rejects_ocean_and_accepts_cyan_highlight(self):
         frame = np.zeros((vision.HEIGHT, vision.WIDTH, 3), dtype=np.uint8)
-        # Fill entire frame with typical blue-green ocean water BGR=(232, 153, 55)
         frame[:, :] = (232, 153, 55)
         for rows in (3, 4):
             for sq in range(rows * 4):
                 self.assertFalse(vision.highlighted(frame, sq, rows=rows))
-        # Paint D2 selected quad interior with true cyan highlight BGR=(238, 206, 75)
         q_d2 = np.array(vision.board_quads(3, True)[7], dtype=np.int32)
         cv2.fillConvexPoly(frame, q_d2, (238, 206, 75))
         self.assertTrue(vision.highlighted(frame, 7, rows=3))
 
     def test_selected_layout_visible_blocks_unzoomed_outer_decks_on_3x4(self):
         frame = np.zeros((vision.HEIGHT, vision.WIDTH, 3), dtype=np.uint8)
-        # Draw white unselected decks on all 6 outer A/D squares (camera has NOT zoomed out yet!)
         u_quads = vision.board_quads(3, False)
         for r in range(3):
             for c in (0, 3):
@@ -792,18 +780,15 @@ class PukaTrackingTests(unittest.TestCase):
         self.assertGreaterEqual(vision.unselected_outer_decks(frame, 3), 4)
         self.assertFalse(vision.selected_layout_visible(frame, 3))
 
-        # After camera zooms out, unselected outer strips are dark ocean water and selected rafts sit at SELECTED_LEFT.
         frame[:, :] = (210, 145, 50)
         for q in vision.board_quads(3, True):
             _, _, right, left = q
             x, y = ((a + b) // 2 for a, b in zip(left, right))
-            frame[y + 5:y + 16, x - 52:x + 52] = (230, 110, 40)   # blue raft rim
-            frame[y - 20:y - 8, x - 52:x + 52] = (238, 206, 95)   # bright cyan highlight deck
+            frame[y + 5:y + 16, x - 52:x + 52] = (230, 110, 40)
+            frame[y - 20:y - 8, x - 52:x + 52] = (238, 206, 95)
         self.assertEqual(vision.unselected_outer_decks(frame, 3), 0)
         self.assertTrue(vision.selected_layout_visible(frame, 3))
 
-        # 4x4 highlighted raft borders pulse through sky-blue BGR=(240, 173, 100) (R in [90, 116]);
-        # raft_rim() and selected_layout_visible(frame, 4) must not drop out during that pulse phase.
         frame4 = np.full((vision.HEIGHT, vision.WIDTH, 3), (210, 145, 50), dtype=np.uint8)
         for q in vision.board_quads(4, True):
             _, _, right, left = q
@@ -824,7 +809,7 @@ class PukaTrackingTests(unittest.TestCase):
     def test_missed_target_click_detects_unchanged_pos_and_retries_cleanly(self):
         solver = import_module('solver')
         prior = solver.Position((0, 1, 0, 0,  0, 0, 4, 0,  0, -3, -1, 0), (2, 4), (2, 3))
-        drop = solver.Move(-solver.WHALE, 7)  # Drop Whale -> D2 (the exact recorded failure!)
+        drop = solver.Move(-solver.WHALE, 7)
         after = prior.next(drop)
         reply = after.next(solver.Move(10, 11))
         next_move = solver.Move(7, 11)
@@ -837,10 +822,8 @@ class PukaTrackingTests(unittest.TestCase):
             game.target_clicks += 1
 
         def capture():
-            # Attempt 1 target click "misses" -> board stays strictly at `prior`!
             if game.target_clicks == 1:
                 return 'still_prior'
-            # Attempt 2 target click succeeds -> opponent replies cleanly!
             if game.target_clicks == 2:
                 return 'opponent_reply'
             return 'result_ok'
@@ -863,7 +846,6 @@ class PukaTrackingTests(unittest.TestCase):
               patch.object(pilot, 'select_move') as sel_mock,
               patch.object(pilot, 'choose', side_effect=[drop, drop, next_move])):
             self.assertEqual(pilot.play_match(game, 'initial', prior, notify), 'result_ok')
-        # First drop retried automatically (total 3 target clicks: missed drop, retried drop, next_move)
         self.assertEqual(game.target_clicks, 3)
         self.assertEqual(sel_mock.call_count, 3)
 
@@ -871,9 +853,6 @@ class PukaTrackingTests(unittest.TestCase):
         solver = import_module('solver')
         pos = solver.Position((0, 1, 0, 0,  0, 0, 4, 0,  0, -3, -1, 0), (2, 4), (2, 3))
         move = solver.Move(-solver.WHALE, 7)
-        # Sequence after source click:
-        #   zooming -> ready (first hit) -> flicker (camera still easing, resets timer!) ->
-        #   ready -> active_pulse_white (cyan pulse dips white, still settled) -> active_pulse_white (returns!)
         frames = iter(['pre', 'pre', 'pre', 'zooming', 'ready', 'flicker', 'ready', 'pulse_white', 'pulse_white'])
         game = SimpleNamespace(seconds=0., clicks=[])
         clock = SimpleNamespace(monotonic=lambda: game.seconds,
@@ -886,6 +865,5 @@ class PukaTrackingTests(unittest.TestCase):
               patch.object(pilot, 'selection_active', side_effect=lambda f, *_: f in ('ready', 'pulse_white'))):
             pilot.select_move(game, pos, move, lambda _f: pos)
         self.assertEqual(game.clicks, [(155, 815)])
-        # Must have consumed through the final pulse_white frame after reset + >=0.12s settle.
         with self.assertRaises(StopIteration):
             next(frames)

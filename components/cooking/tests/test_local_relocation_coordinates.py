@@ -1,4 +1,3 @@
-"""Coordinate and crop-boundary tests, independent of human food labels."""
 import sys,cv2,numpy as np
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT/'outputs/kitchen-bot'))

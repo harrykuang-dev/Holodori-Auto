@@ -1,10 +1,3 @@
-"""One bounded JSON and one issue attachment per developer-mode execution.
-
-Frames are written by the existing diagnostic worker, never the input callback.
-Each flushed append leaves a complete JSON document. No system query runs in
-the capture loop. Retention limits are explicit in the final record.
-"""
-
 from holodori.diagnostic_io import diagnostic_zip, scrub_user_paths, verify_zip
 from collections import Counter
 from datetime import datetime
@@ -50,7 +43,6 @@ class DiagnosticLogHandler(logging.Handler):
                                exception=self.formatter.formatException(record.exc_info)
                                if record.exc_info else None)
         except Exception as error:
-            # Logging must not interfere with releasing a held input.
             self.session.error = self.session.error or error
 
 
@@ -89,8 +81,6 @@ class SessionDiagnostics:
                           'policy': 'Full observations until the trace budget; summaries continue. '
                                     'Images retain recent failure evidence before routine screenshots. '
                                     'Final attachments list is authoritative for retained images.'})
-        # Text mode seek cookies are used rather than byte offsets, including
-        # for non-ASCII window titles and messages.
         self._stream = self.path.open('x+', encoding='utf-8', newline='\n')
         initial = json.dumps(safe_value(header), ensure_ascii=False, allow_nan=False)[:-1]+',"events":[\n'
         self._stream.write(initial)
@@ -138,7 +128,6 @@ class SessionDiagnostics:
             self._stream.write('\n]}\n')
             self._stream.truncate()
         except Exception:
-            # Repair the old delimiter within already allocated disk space.
             try:
                 self._stream.seek(previous)
                 self._stream.write('\n]}\n')
@@ -185,8 +174,6 @@ class SessionDiagnostics:
         with self._lock:
             if self.closed:
                 return
-            # Reserve the final summary independently of optional trace/log
-            # budgets so omissions and the actual stop reason always survive.
             summary.update(omitted_records=dict(self.omitted), attachments=self.images,
                            retained_events=self._events, diagnostic_error=str(self.error) if self.error else None)
             try:

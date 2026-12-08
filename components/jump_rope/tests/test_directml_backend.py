@@ -1,4 +1,3 @@
-"""Startup fallback only; no device switch is allowed during gameplay."""
 from types import SimpleNamespace
 import subprocess,sys
 from pathlib import Path

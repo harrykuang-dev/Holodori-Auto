@@ -1,4 +1,3 @@
-"""Measure real Tk client areas and exercise the version link with UI events."""
 import ctypes
 from ctypes import wintypes
 from contextlib import contextmanager
@@ -47,7 +46,6 @@ class WindowLayoutTests(unittest.TestCase):
                           min(round(1055*dpi/120),bottom-top-frame_h))
                 self.assertEqual((root.winfo_width(),root.winfo_height()),expected)
                 self.assertEqual(app.scale,dpi/96)
-                # Tk's geometry is the client area, independently checked via Win32.
                 rect=wintypes.RECT()
                 get_rect=ctypes.windll.user32.GetClientRect
                 get_rect.argtypes=[wintypes.HWND,ctypes.POINTER(wintypes.RECT)]
@@ -75,7 +73,6 @@ class WindowLayoutTests(unittest.TestCase):
                 app.viewport.yview_moveto(0)
                 app.version_label.focus_force()
                 root.update()
-                # Re-focusing an already focused label does not emit FocusIn.
                 app.scroll_to_widget(app.version_label)
                 root.update()
                 top=app.version_label.winfo_rooty()-root.winfo_rooty()

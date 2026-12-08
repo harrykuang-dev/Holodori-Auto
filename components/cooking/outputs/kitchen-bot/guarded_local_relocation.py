@@ -1,4 +1,3 @@
-"""Staged fallback only. No native input; no deployed runtime imports this file."""
 import copy
 import time
 from local_relocation import detect_local
@@ -14,7 +13,6 @@ def snapshot(model, frame):
 
 
 def signature(state, tray):
-    # Unknown slots cannot certify unchanged inventory.
     if any(item.get('score', 0) <= .55 for item in tray):
         return None
     if sorted(item['index'] for item in tray) != list(range(len(tray))):
@@ -27,12 +25,6 @@ def signature(state, tray):
 
 def choose_relocated_food(previous_choice, options, model, planner, perception,
                           packet, frame_after, clock=time.monotonic):
-    """Keep approved primary untouched; otherwise re-detect ONE required food.
-
-    frame_after is the recording's capture callback. Both capture timestamps
-    must be real host capture timestamps, never video-FPS approximations.
-    The caller must still enforce focus and capture age at input dispatch.
-    """
     if previous_choice['action']['kind'] != 'wait':
         return previous_choice
     report = {'accepted': False}
@@ -69,8 +61,6 @@ def choose_relocated_food(previous_choice, options, model, planner, perception,
     report['candidate_count'] = len(approved)
     if not approved:
         return reject('no_planner_approved_local_point')
-    # Capture starts after all re-detection/planning work, not just after the
-    # historical frame. Never reuse a same-frame "tracking" acceptance.
     inferred_at = clock()
     next_packet = frame_after(inferred_at, timeout=.12)
     if next_packet is None:

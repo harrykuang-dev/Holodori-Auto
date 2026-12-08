@@ -1,4 +1,3 @@
-"""Bounded per-round images and observations for one session-wide diagnostic."""
 from __future__ import annotations
 
 from holodori.diagnostic_io import encode_jpeg
@@ -13,7 +12,7 @@ from session_diagnostics import SessionDiagnostics, ISSUE_LIMIT
 import cv2
 import numpy as np
 
-SCREENSHOT_LIMIT = 20  # pairs of raw and annotated frames
+SCREENSHOT_LIMIT = 20
 JPEG_LIMIT = 96 * 1024
 
 
@@ -64,8 +63,6 @@ class RoundDiagnostics:
             raise RuntimeError('Diagnostic recorder failed') from self.error
 
     def input_event(self, command, context, returned, reason=None):
-        # The native callback only enqueues scalars; JSON/disk/compression work
-        # remains on the diagnostic worker, including the UP timer callback.
         self._inputs.put(dict(command=command, frame_id=context['frame_id'],
             capture_ns=context['capture_ns'], native_return_ns=returned,
             native_call_ns=context.get('native_'+command+'_begin_ns'),
@@ -110,8 +107,6 @@ class RoundDiagnostics:
 
     def add(self, frame, elapsed, *, telemetry=None, **values):
         self.check_health()
-        # Capture owns each returned array. The controller does not modify it;
-        # the encoder may safely retain it without a full-screen copy here.
         columns = None
         entry = {'t': round(elapsed, 6), **values, **(telemetry or {})}
         size = frame.nbytes + (columns.nbytes if columns is not None else 0)
@@ -124,7 +119,6 @@ class RoundDiagnostics:
                 self.queue_peak = max(self.queue_peak, self._queue.qsize())
                 self.queue_bytes_peak = max(self.queue_bytes_peak, self._queue_bytes)
         except queue.Full as exc:
-            # Never block input or silently drop forensic frames.
             raise RuntimeError('Diagnostic encoder cannot keep up; stopped safely') from exc
 
     def _snapshot(self, frame, entry, columns):
@@ -137,7 +131,6 @@ class RoundDiagnostics:
 
     def _context(self, item):
         self.context[item[1]['observation']] = item
-        # Ordered by observation, even when a pre-event window is inserted.
         while len(self.context) > 80:
             del self.context[min(self.context)]
 
@@ -225,8 +218,6 @@ class RoundDiagnostics:
             self.error = error
 
     def _save_images(self):
-        # Encode JPEG and pixel files after input/capture finishes. During play
-        # only bounded normalized image references and the trace are retained.
         self.saved_shots=[]
         raw_paths={}
         for frame,entry,columns in self.shots:
@@ -263,7 +254,6 @@ class RoundDiagnostics:
         self.context.clear()
 
     def close(self, **result):
-        # If the worker failed with a full queue, do not wait on that queue.
         while self._thread.is_alive():
             try:
                 self._queue.put(None, timeout=.1)
@@ -314,7 +304,6 @@ class RoundDiagnostics:
         self.session.event('round_diagnostics', round=self.round_index, **manifest)
 
     def package(self, metadata=None, *, limit=ISSUE_LIMIT):
-        """Called only after control/capture ends, including on stop/error."""
         self.session.event('round_metadata', round=self.round_index, metadata=metadata or {})
         if not self.owns_session:
             return None

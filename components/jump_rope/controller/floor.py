@@ -1,4 +1,3 @@
-"""One early, coherent floor passage reservation; arc decisions unchanged."""
 from collections import deque
 from dataclasses import replace
 from .landing import LandingTimingPolicy
@@ -60,7 +59,6 @@ class FloorLatchPolicy(LandingTimingPolicy):
             deadline_after_capture_ms=(p['deadline_ns']-stamp)/1e6,
             deadline_lateness_ms=(now-p['deadline_ns'])/1e6)
         if family!='floor' or p is None:return d
-        # Original supported opportunity remains usable; reserve cannot remove it.
         due=bool(d.ready and (d.valid_until_ns is None or now<=d.valid_until_ns) and frame.marker_xyxy is not None
             and 0<=now-p['deadline_ns']<=40_000_000 and now>=self.floor_consumed_until)
         return replace(d,jump=bool(d.jump or due),reason='floor_reservation_due' if due else d.reason)

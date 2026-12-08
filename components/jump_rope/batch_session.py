@@ -1,4 +1,3 @@
-"""Bounded graphical sessions using the same single-round visual controller."""
 from __future__ import annotations
 
 import hashlib
@@ -74,7 +73,6 @@ class BatchSession:
             self.diagnostics.event('focus', **event)
 
     def _session_package(self):
-        """Always available, including zero-frame initialization/focus failures."""
         if self.diagnostics:
             self.notify('archive',str(self.diagnostics.package()))
 
@@ -171,8 +169,6 @@ class BatchSession:
                     bot.run()
                 finally:
                     self.stop_reason = bot.stop_reason
-                    # Clear the bot before packaging, so an encoder failure
-                    # cannot double-count inputs or leave the UI at an old round.
                     with self._count_lock:
                         self.completed_inputs += bot.tap_count
                         self.current_bot = None

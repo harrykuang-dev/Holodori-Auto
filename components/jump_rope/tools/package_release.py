@@ -1,4 +1,3 @@
-"""Prepare reviewable release assets locally; never upload or alter Git refs."""
 import argparse,hashlib,json,zipfile,shutil,subprocess
 from pathlib import Path
 

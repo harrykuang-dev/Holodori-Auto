@@ -38,13 +38,11 @@ VIDEO_SUFFIXES = {".mp4", ".mkv", ".avi", ".mov", ".webm"}
 
 
 def detect_client_box(frame: np.ndarray) -> tuple[int, int, int, int] | None:
-    """Auto-detect the 16:9 hololive Dreams client rect inside a desktop capture."""
     h, w = frame.shape[:2]
     candidates = []
     if 1.76 <= w / h <= 1.80:
         candidates.append((0, 0, w, h))
 
-    # Locate Windows title bar (light or dark) above a 16:9 client area.
     for is_light in (True, False):
         mask = (frame.min(axis=2) >= 235) if is_light else ((frame.max(axis=2) <= 45) & (frame.min(axis=2) >= 15))
         runs = []

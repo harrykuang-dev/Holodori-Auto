@@ -1,4 +1,3 @@
-"""Inspect Tk widget geometry only; never starts the game/input runtime."""
 import unittest
 import os
 import tempfile
@@ -17,7 +16,6 @@ class LayoutTests(unittest.TestCase):
         preferences = patch.dict(os.environ, {'LOCALAPPDATA':temporary.name})
         preferences.start()
         self.addCleanup(preferences.stop)
-        # Geometry tests never register or consume real keyboard shortcuts.
         self.listener_patch=patch('gui.GlobalHotkey')
         self.listener=self.listener_patch.start()
         self.addCleanup(self.listener_patch.stop)
@@ -179,9 +177,6 @@ class LayoutTests(unittest.TestCase):
     def test_buttons_match_and_controls_fit_at_multiple_dpis(self):
         for dpi in (96,120,144,192):
             root=tk.Tk()
-            # A simulated 200% monitor needs more physical pixels than the
-            # hosted runner's 1024x768 desktop. Validate scaling against an
-            # explicit 4K work area, not the unrelated host's resolution.
             root.maxsize(3840,2160)
             try:
                 with patch('gui.window_dpi',return_value=dpi), patch('gui.window_work_area',return_value=(3840,2160)):
@@ -205,7 +200,6 @@ class LayoutTests(unittest.TestCase):
                     self.assertEqual(app.counter.total,2)
                     self.assertIn('2',app.count_label.cget('text'))
                     if dpi==96:
-                        # Move to a higher-DPI monitor, including pixel spacing.
                         old_wrap = int(app.instructions.cget('wraplength'))
                         from tkinter import font
                         old_title_height = font.nametofont(app.theme.font('title')).metrics('linespace')
@@ -248,7 +242,6 @@ class LayoutTests(unittest.TestCase):
             self.assertEqual(app.stop_key.get(),'Ctrl+Alt+Q')
             self.assertEqual(app.shortcut_display.get(),'Ctrl+Alt+Q')
             self.assertFalse(app._shortcut_capturing)
-            # Refocusing does not rearm. Click again even while already focused.
             next_key=SimpleNamespace(keysym='F7',state=0,keycode=0x76)
             app._capture_shortcut(next_key)
             self.assertEqual(app.stop_key.get(),'Ctrl+Alt+Q')
@@ -264,7 +257,6 @@ class LayoutTests(unittest.TestCase):
             app._begin_shortcut_capture()
             app._end_shortcut_capture()
             self.assertEqual(app.shortcut_display.get(),'F7')
-            # Cancelling by clicking elsewhere keeps the last complete binding.
             app._begin_shortcut_capture()
             app._cancel_shortcut_on_click(SimpleNamespace(widget=app.target_entry))
             self.assertFalse(app._shortcut_capturing)
@@ -392,7 +384,6 @@ class LayoutTests(unittest.TestCase):
                 self.assertEqual(app.counter.total,0)
                 self.assertIn('0',app.count_label.cget('text'))
                 self.assertEqual(app.session_args.target_catches,5)
-                # A manual stop before the target also starts a fresh count.
                 app.messages.put(('progress',{'catches':2}))
                 app.messages.put(('done',None))
                 app._poll()
@@ -400,7 +391,6 @@ class LayoutTests(unittest.TestCase):
                 app.start()
                 self.assertEqual(app.counter.total,0)
                 self.assertEqual(app.session_args.target_catches,5)
-                # Double-start while actually running must not erase progress.
                 app.counter.update(1)
                 thread.return_value.is_alive.return_value=True
                 app.start()

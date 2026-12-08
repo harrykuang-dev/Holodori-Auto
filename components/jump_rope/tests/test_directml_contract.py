@@ -1,4 +1,3 @@
-"""No hidden CPU model execution, same weights and exact output-head arithmetic."""
 import json
 from pathlib import Path
 from types import SimpleNamespace

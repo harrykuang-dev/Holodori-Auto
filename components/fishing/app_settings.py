@@ -1,5 +1,3 @@
-"""In-memory counters and validated, persistent shortcut preferences."""
-
 from holodori.storage import write_json
 import json
 import os
@@ -47,7 +45,6 @@ def save_shortcuts(values):
 
 
 class FishingCounter:
-    """In-memory count for one start; never reads/writes files."""
     def __init__(self):
         self.total = 0
         self.run_catches = 0

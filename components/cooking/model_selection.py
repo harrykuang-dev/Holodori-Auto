@@ -1,5 +1,3 @@
-"""Resolve Cooking's packaged ResNet101 point classifier."""
-
 from pathlib import Path
 
 DEFAULT_MODEL = 'resnet101'

@@ -67,8 +67,6 @@ class SettingsTests(unittest.TestCase):
         self.assertIsNone(captured_hotkey('q',0x40,0x51))
 
     def test_windows_lock_states_never_add_alt_to_captured_shortcut(self):
-        # Num Lock, Caps Lock, Scroll Lock and the extended-key flag do not
-        # modify a shortcut. Actual Alt remains valid with locks enabled.
         for locks in (0,0x8,0x2,0x20,0x2A,0x40008):
             with self.subTest(locks=locks):
                 self.assertEqual(captured_hotkey('F8',locks,0x77),'F8')
@@ -96,7 +94,7 @@ class SettingsTests(unittest.TestCase):
         hotkey=StartHotkey()
         down={0x77}
         get=lambda vk:0x8000 if vk in down else 0
-        self.assertFalse(hotkey.poll('F8',get))  # Already held at startup.
+        self.assertFalse(hotkey.poll('F8',get))
         down.clear(); self.assertFalse(hotkey.poll('F8',get))
         down.add(0x77); self.assertTrue(hotkey.poll('F8',get))
         self.assertFalse(hotkey.poll('F8',get))
@@ -119,4 +117,4 @@ class SettingsTests(unittest.TestCase):
             down.update((ord('Q'),0x11,extra))
             self.assertFalse(hotkey.poll('Ctrl+Q',get))
             down.remove(extra)
-            self.assertFalse(hotkey.poll('Ctrl+Q',get))  # Main key still held.
+            self.assertFalse(hotkey.poll('Ctrl+Q',get))

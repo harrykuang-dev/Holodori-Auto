@@ -1,4 +1,3 @@
-"""Materialize a grouped YOLO train/val dataset from the public annotations."""
 import hashlib,json,shutil
 from pathlib import Path
 
@@ -25,7 +24,6 @@ def prepare(source,output,task):
         for src,dst in ((source/r['image'],output/'images'/r['split']/(r['id']+'.jpg')),
                         (source/'labels'/task/(r['id']+'.txt'),output/'labels'/r['split']/(r['id']+'.txt'))):
             dst.parent.mkdir(parents=True,exist_ok=True)
-            # A training workspace is editable; do not hard-link original labels.
             shutil.copyfile(src,dst)
     yaml=output/'dataset.yaml'
     yaml.write_text(f'path: {output.as_posix()}\ntrain: images/train\nval: images/val\nnames:\n  0: visible_rope\n  1: player_marker\n',encoding='utf-8')

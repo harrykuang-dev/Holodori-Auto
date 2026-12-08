@@ -16,9 +16,9 @@ from auto_fishing import enable_dpi_awareness, run
 from app_locale import GAME_LANGUAGES, text as tr
 from app_settings import (FishingCounter, parse_stop_hotkey, captured_hotkey, hotkeys_conflict,
                           load_shortcuts, save_shortcuts, validated_shortcuts)
-from holodori.tk_theme import center_dialog, configure_ui_fonts
+from holodori.tk_theme import CARD_GAP, CARD_PADDING, build_developer_help_dialog, configure_ui_fonts
 from holodori.windows import default_window_geometry, window_dpi, window_work_area
-from fluent_theme import FluentTheme, BG, TEXT, MUTED, ACCENT, SURFACE
+from fluent_theme import FluentTheme, BG, TEXT, MUTED, SURFACE
 
 APP_VERSION = '1.1.2'
 APP_BUILD = '1.1.2'
@@ -132,7 +132,6 @@ class FishingApp:
             self.root.minsize(min(self.px(320),work_width),min(self.px(580),work_height))
 
     def _scale_layout(self,ratio):
-        """Rescale explicit pixel spacing as the window moves between monitors."""
         def scaled(value):
             values = self.root.tk.splitlist(value) if isinstance(value,(str,tuple,list)) else (value,)
             result = tuple(round(float(v)*ratio) for v in values)
@@ -197,15 +196,16 @@ class FishingApp:
         self.subtitle = ttk.Label(heading,style='Title.TLabel',wraplength=self.px(318),justify='left')
         self.subtitle.grid(row=0,column=1,sticky='ew')
         self.instructions = ttk.Label(main,style='Muted.TLabel',wraplength=self.px(552),justify='left')
-        summary = self.summary_card = ttk.Frame(main,style='Card.TFrame',padding=self.px(16))
-        summary.grid(row=3,column=0,sticky='ew',pady=(0,self.py(12)))
+        card_pad = (self.px(CARD_PADDING[0]),self.px(CARD_PADDING[1]))
+        summary = self.summary_card = ttk.Frame(main,style='Card.TFrame',padding=card_pad)
+        summary.grid(row=3,column=0,sticky='ew',pady=(0,self.px(CARD_GAP)))
         summary.columnconfigure(0,weight=1)
         self.status = ttk.Label(summary,style='CardStatus.TLabel',foreground=self.CYAN,wraplength=self.px(520),justify='left')
         self.status.grid(row=0,column=0,sticky='ew',pady=(0,self.px(4)))
         self.count_label = ttk.Label(summary,style='Count.TLabel',wraplength=self.px(520))
         self.count_label.grid(row=1,column=0,sticky='ew')
-        form = self.settings_card = ttk.Frame(main,style='Card.TFrame',padding=self.px(16))
-        form.grid(row=4,column=0,sticky='ew',pady=(0,self.py(12)))
+        form = self.settings_card = ttk.Frame(main,style='Card.TFrame',padding=card_pad)
+        form.grid(row=4,column=0,sticky='ew',pady=(0,self.px(CARD_GAP)))
         form.columnconfigure(1,weight=1)
         self.language_label = ttk.Label(form,style='Card.TLabel')
         self.language_label.grid(row=0,column=0,sticky='w',padx=(0,self.px(16)),pady=self.py(6))
@@ -237,15 +237,15 @@ class FishingApp:
         self.shortcut_entry.bind('<Button-1>',self._begin_shortcut_capture)
         self.shortcut_entry.bind('<FocusOut>',self._end_shortcut_capture)
         self.shortcut_entry.bind('<KeyPress>',self._capture_shortcut)
-        controls = ttk.Frame(main)
-        controls.grid(row=5,column=0,sticky='ew',pady=(0,self.py(12)))
+        controls = self.controls = ttk.Frame(main)
+        controls.grid(row=5,column=0,sticky='ew',pady=(0,self.px(CARD_GAP)))
         controls.columnconfigure((0,1),weight=1,uniform='actions')
         self.start_button = ttk.Button(controls,command=self.start,style='Primary.TButton')
         self.stop_button = ttk.Button(controls,command=self.stop,style='Secondary.TButton',state='disabled')
         self.start_button.grid(row=0,column=0,sticky='nsew',padx=(0,self.px(6)))
         self.stop_button.grid(row=0,column=1,sticky='nsew',padx=(self.px(6),0))
-        developer = ttk.Frame(main)
-        developer.grid(row=6,column=0,sticky='ew',pady=(0,self.py(12)))
+        developer = self.developer_row = ttk.Frame(main)
+        developer.grid(row=6,column=0,sticky='ew',pady=(0,self.px(CARD_GAP)))
         self.diagnostics_check = ttk.Checkbutton(developer,variable=self.diagnostics)
         self.diagnostics_check.pack(side='left')
         self.help_button = ttk.Button(developer,style='Help.TButton',command=self.show_developer_help)
@@ -289,7 +289,6 @@ class FishingApp:
             self.viewport.yview_moveto(0)
 
     def _scroll_window(self,event):
-        # The log retains its own wheel behavior and scrollbar.
         if event.widget is self.log or not self.window_scroll.winfo_manager() or not event.delta:
             return
         self.viewport.yview_scroll(-1 if event.delta>0 else 1,'units')
@@ -308,7 +307,6 @@ class FishingApp:
             self.viewport.yview_moveto((self.viewport.canvasy(0)+adjustment)/content_height)
 
     def _fit_content(self,event):
-        """Only update spacing at a threshold and wrapping when width changes."""
         if event.widget not in (self.root,self.viewport): return
         spacing = .5 if self.root.winfo_height()/self.scale<680 else 1.
         if spacing != self.spacing:
@@ -317,12 +315,14 @@ class FishingApp:
                 values = self.root.tk.splitlist(value) if isinstance(value,(str,tuple,list)) else (value,)
                 result = tuple(round(float(v)*ratio) for v in values)
                 return result[0] if len(result)==1 else result
+            fixed = (self.summary_card,self.settings_card,self.controls,self.developer_row,self.status,self.log)
             def visit(widget):
-                if widget.winfo_manager()=='grid':
-                    info = widget.grid_info()
-                    widget.grid_configure(pady=scaled(info['pady']),ipady=scaled(info['ipady']))
-                if 'pady' in widget.keys() and widget is not self.log:
-                    widget.configure(pady=scaled(widget.cget('pady')))
+                if widget not in fixed:
+                    if widget.winfo_manager()=='grid':
+                        info = widget.grid_info()
+                        widget.grid_configure(pady=scaled(info['pady']),ipady=scaled(info['ipady']))
+                    if 'pady' in widget.keys():
+                        widget.configure(pady=scaled(widget.cget('pady')))
                 for child in widget.winfo_children(): visit(child)
             visit(self.main_frame)
             self.main_frame.configure(padding=(self.px(24),self.py(24)))
@@ -335,9 +335,6 @@ class FishingApp:
         for label in (self.instructions,self.footer): label.configure(wraplength=width)
         self.subtitle.configure(wraplength=max(self.px(120),width-self.px(84)))
         for label in (self.status,self.count_label): label.configure(wraplength=max(1,width-self.px(32)))
-
-    def _center_dialog(self,dialog):
-        center_dialog(self.root,dialog)
 
     def language_code(self): return GAME_LANGUAGES[self.game_language.get()]
 
@@ -363,8 +360,6 @@ class FishingApp:
         self._snapshot_settings()
 
     def _target_value_changed(self,*_):
-        # Keep the legacy effective target (0 = unlimited) for the worker and
-        # immutable hotkey snapshot; selecting a limit never changes game logic.
         if self._target_syncing: return
         self._target_syncing=True
         try:
@@ -414,8 +409,6 @@ class FishingApp:
         return 'break'
 
     def _snapshot_settings(self,*_):
-        # Only the GUI thread reads Tk variables. The listener reads this
-        # immutable snapshot and can launch while Tk is hidden or busy.
         self._start_snapshot = (self.language_code(),self.game_language.get(),
                                 self.target.get(),self.start_key.get(),self.stop_key.get(),self.diagnostics.get())
         self._hotkey.configure(value=self.start_key.get())
@@ -444,7 +437,6 @@ class FishingApp:
         self._hotkey.configure(enabled=self._hotkey_enabled)
 
     def _hotkey_start(self):
-        # No Tk calls: Windows message -> snapshot -> fishing worker.
         if self._closing or self._shortcut_capturing or not self._hotkey_enabled:
             return
         startup_log(f'{APP_BUILD} global start received')
@@ -487,52 +479,26 @@ class FishingApp:
             self._developer_help_dialog.lift()
             return self._developer_help_dialog
         lang = self.language_code()
-        dialog = self._developer_help_dialog = tk.Toplevel(self.root)
-        dialog.title(tr(lang,'developer_help_title'))
-        dialog.transient(self.root)
-        dialog.configure(bg=self.BG)
-        dialog.resizable(False,False)
-        dialog.withdraw()
-        try: dialog.iconbitmap(default=str(asset_path('fishing-hook.ico')))
-        except tk.TclError: pass
-        panel = ttk.Frame(dialog,name='panel',padding=self.px(20))
-        panel.pack(fill='both',expand=True)
-        content = ttk.Frame(panel,name='content',style='Card.TFrame',padding=self.px(16))
-        content.pack(fill='x',pady=(0,self.px(12)))
-        wrap=min(self.px(420),window_work_area(self.root)[0]-self.px(80))
-        ttk.Label(content,text=tr(lang,'developer_mode'),style='Card.TLabel',
-                  font=self.theme.font('section')).pack(anchor='w',pady=(0,self.px(8)))
         marker = '__DIAGNOSTIC_FOLDER__'
         before,_,after = tr(lang,'developer_help',path=marker).partition(marker)
-        ttk.Label(content,name='body',text=before.rstrip(),style='CardMuted.TLabel',
-                  wraplength=wrap,justify='left').pack(anchor='w')
-        path_link = ttk.Label(content,name='diagnostic_link',text=str(self.diagnostic_base()),style='Card.TLabel',
-                              foreground=self.CYAN,font=self.theme.font('link'),
-                              cursor='hand2',takefocus=True,wraplength=wrap,justify='left')
-        path_link.pack(anchor='w',pady=(self.px(4),0))
-        path_link.bind('<Button-1>',self.open_diagnostics)
-        path_link.bind('<Return>',self.open_diagnostics)
-        path_link.bind('<space>',self.open_diagnostics)
-        ttk.Label(content,name='details',text=after.strip(),style='CardMuted.TLabel',wraplength=wrap,
-                  justify='left').pack(anchor='w',pady=(self.px(12),0))
-        project = ttk.Frame(panel,name='project',style='Card.TFrame',padding=self.px(16))
-        project.pack(fill='x',pady=(0,self.px(12)))
-        ttk.Label(project,name='project_label',text=tr(lang,'project_address'),style='Card.TLabel',
-                  font=self.theme.font('section')).pack(anchor='w',pady=(0,self.px(8)))
-        link = ttk.Label(project,name='project_link',text=PROJECT_URL,style='Card.TLabel',foreground=self.CYAN,
-                         font=self.theme.font('link'),cursor='hand2',takefocus=True,
-                         wraplength=wrap,justify='left')
-        link.pack(anchor='w')
-        link.bind('<Button-1>',self.open_project)
-        link.bind('<Return>',self.open_project)
-        link.bind('<space>',self.open_project)
-        close = ttk.Button(panel,text=tr(lang,'close_help'),command=self.close_developer_help,style='Primary.TButton')
-        close.pack(anchor='e')
-        dialog.protocol('WM_DELETE_WINDOW',self.close_developer_help)
-        dialog.bind('<Escape>',lambda _event:self.close_developer_help())
-        self._center_dialog(dialog)
-        dialog.grab_set()
-        close.focus_set()
+        dialog = self._developer_help_dialog = build_developer_help_dialog(
+            self.root, self.px, self.theme,
+            title=tr(lang,'developer_help_title'),
+            heading=tr(lang,'developer_mode'),
+            body=before.rstrip(),
+            folder_text=self.diagnostic_base(),
+            on_open_folder=self.open_diagnostics,
+            detail=after.strip(),
+            project_heading=tr(lang,'project_address'),
+            project_url=PROJECT_URL,
+            on_open_project=self.open_project,
+            close_text=tr(lang,'close_help'),
+            on_close=self.close_developer_help,
+            link_color=self.CYAN,
+            wrap_dp=420,
+            icon_path=asset_path('fishing-hook.ico'),
+            modal=True,
+        )
         return dialog
 
     def close_developer_help(self):
@@ -549,7 +515,6 @@ class FishingApp:
     def open_diagnostics(self,_event=None):
         try:
             directory = self.diagnostic_base().resolve()
-            # Also make the link usable before the first diagnostic run.
             directory.mkdir(parents=True,exist_ok=True)
             os.startfile(str(directory))
         except OSError as exc:
@@ -678,7 +643,7 @@ class FishingApp:
         elif kind=='hotkey_status':
             key,registered,error = value
             if parse_stop_hotkey(key) != parse_stop_hotkey(self.start_key.get()):
-                return  # A queued registration report for a replaced binding.
+                return
             self._append_log(tr(self.language_code(),'hotkey_ready' if registered else 'hotkey_unavailable',hotkey=key,error=error))
         elif kind=='settings_error':
             messagebox.showerror(tr(lang,'error'),value,parent=self.root)
@@ -783,7 +748,6 @@ class FishingApp:
 def main():
     remove_legacy_startup_logs()
     enable_dpi_awareness()
-    # New icon identity avoids reusing the old pinned/taskbar icon identity.
     try: ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID('HololiveFishingAuto.Desktop.HookIcon')
     except (AttributeError,OSError): pass
     root = tk.Tk()

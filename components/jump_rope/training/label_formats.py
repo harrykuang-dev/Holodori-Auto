@@ -2,7 +2,6 @@ import cv2
 import numpy as np
 
 def polygons(mask):
-    """Bridge hole contours twice, retaining visible foreground and holes."""
     cs,h=cv2.findContours(mask,cv2.RETR_CCOMP,cv2.CHAIN_APPROX_SIMPLE)
     if h is None:return []
     result=[]
@@ -10,8 +9,6 @@ def polygons(mask):
         if h[0,i,3]!=-1:continue
         p=c[:,0,:].copy()
         if len(p)<3 or cv2.contourArea(p)==0:
-            # A one-pixel stroke has no polygon area. A pixel-edge rectangle is
-            # the conservative encoding, bounded within the original image.
             x,y,w,hh=cv2.boundingRect(c);x1=min(mask.shape[1]-1,x+max(1,w-1));y1=min(mask.shape[0]-1,y+max(1,hh-1))
             x0=max(0,x1-1) if x1==x else x;y0=max(0,y1-1) if y1==y else y
             p=np.array([[x0,y0],[x1,y0],[x1,y1],[x0,y1]])

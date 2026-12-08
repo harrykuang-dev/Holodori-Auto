@@ -1,4 +1,3 @@
-"""Read the current round's blue/white result digits, never the best score."""
 from image_io import read_image
 from pathlib import Path
 import time
@@ -59,7 +58,6 @@ class ResultReader:
 
 
 def collect_result(recording,model,last_frame,natural_end,timeout=3.0):
-    """Observe results only; no keyboard, cursor, or transition input is issued."""
     reader=ResultReader();first=last_frame;deadline=time.monotonic()+timeout
     previous=None;since=None;last_reading=None
     while first is not None:
@@ -79,6 +77,5 @@ def collect_result(recording,model,last_frame,natural_end,timeout=3.0):
             packet=recording.frame_after(time.monotonic()+.10,timeout=.25)
         if packet is None:break
         first=packet[1]
-    # An unconfirmed animation value must not enter the verified score table.
     return first,{'score':None,'completed_dishes':None,'verified':False,
                   'reason':'results_not_confirmed','last_reading':last_reading}

@@ -1,4 +1,3 @@
-"""Collect installed runtime notices without importing or bundling model tools."""
 import importlib.metadata as metadata
 from pathlib import Path
 import shutil,sys

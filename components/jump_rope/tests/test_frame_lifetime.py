@@ -1,4 +1,3 @@
-"""GPU observations must survive normal inference, without renewing capture age."""
 from types import SimpleNamespace
 import numpy as np
 import pytest

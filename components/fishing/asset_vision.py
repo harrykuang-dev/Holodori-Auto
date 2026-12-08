@@ -1,4 +1,3 @@
-"""Shape fallback from the game's TAP art, with independent prompt evidence."""
 from functools import lru_cache
 from pathlib import Path
 
@@ -13,16 +12,10 @@ def tap_templates():
     template = read_image(path, cv2.IMREAD_GRAYSCALE) if path.is_file() else None
     if template is None:
         return ()
-    # analyze() normalizes to 900px; smaller inputs keep the same proportions.
     return template
 
 
 def tap_art_prompt(hsv, w, h):
-    """A shape match is insufficient alone: require outline and a ! below it.
-
-    This fallback tolerates a dark/low-saturation pink badge while preserving
-    the actual shared-language TAP letter geometry. It never clicks by colour.
-    """
     template = tap_templates()
     if not isinstance(template,np.ndarray):
         return False,0.
@@ -31,7 +24,6 @@ def tap_art_prompt(hsv, w, h):
     white = cv2.inRange(roi,np.array((0,0,175)),np.array((179,85,255)))
     yellow = cv2.inRange(roi,np.array((20,35,150)),np.array((40,255,255)))
     letters = cv2.bitwise_or(white,yellow)
-    # Skip expensive matching on an empty waiting scene.
     if cv2.countNonZero(letters) < .001*w*h:
         return False,0.
     best = (0.,None)
@@ -49,14 +41,11 @@ def tap_art_prompt(hsv, w, h):
     if score < .72 or position is None:
         return False,score
     tx,ty,tw,th = position
-    # The blue outline must remain immediately around the matched letter art.
     border = hsv[max(0,ty-round(.25*th)):min(h,ty+round(1.25*th)),
                  max(0,tx-round(.06*tw)):min(w,tx+round(1.06*tw))]
     blue = cv2.inRange(border,np.array((105,80,80)),np.array((132,255,255)))
     if cv2.countNonZero(blue) < .10*tw*th:
         return False,score
-    # Exclamation stem + dot below the centre of TAP; unrelated TAP text in
-    # tutorial/menu artwork cannot start a round without this second feature.
     from bot_vision import components
     bx0,bx1 = max(0,round(tx+.32*tw)),min(w,round(tx+.65*tw))
     by0,by1 = min(h,ty+th),min(h,round(ty+4*th))

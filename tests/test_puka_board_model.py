@@ -1,4 +1,3 @@
-"""Tests for grid-context ONNX board decoding, log-likelihood tracking, and vision diagnostics."""
 from __future__ import annotations
 
 from importlib import import_module
@@ -25,7 +24,6 @@ with patch.object(sys, "path", [str(COMPONENT), *sys.path]):
 
 
 def sharp_probs(board, *, conf=0.99):
-    """Build synthetic (N, 11) probability matrix peaking at each square's piece code."""
     probs = np.full((len(board), 11), (1.0 - conf) / 10.0, dtype=np.float32)
     for i, piece in enumerate(board):
         probs[i, piece + 5] = conf
@@ -65,27 +63,22 @@ class RaftBoardModelTests(unittest.TestCase):
 
     def test_decode_probabilities_enforces_both_confidence_and_margin(self):
         probs = sharp_probs((1, -1, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0), conf=0.98)
-        # Clear high confidence + margin
         decoded = board_model.decode_probabilities(probs)
         self.assertEqual(decoded[:4], (1, -1, 0, 2))
-        # High enough top1 (0.86) with clear margin (0.76) passes
         probs[2] = 0.004
         probs[2, 5] = 0.86
         probs[2, 8] = 0.10
         self.assertEqual(board_model.decode_probabilities(probs)[2], 0)
-        # Narrow margin (0.86 vs 0.35 -> normalized ~0.68 vs 0.28) fails
         probs[2] = 0.004
         probs[2, 5] = 0.68
         probs[2, 8] = 0.28
         self.assertIsNone(board_model.decode_probabilities(probs)[2])
-        # Low confidence (0.78) fails even with zero close runner-up
         probs[2] = 0.022
         probs[2, 5] = 0.78
         self.assertIsNone(board_model.decode_probabilities(probs)[2])
 
     def test_fuse_probabilities_confirms_consistent_moderate_frames_and_rejects_oscillation(self):
         base = sharp_probs((1, 0, 0, 0, 0, 0, 0, -1, 0, 0, 0, 0), conf=0.98)
-        # Simulate C2 partially occluded by foreground hat: empty at 0.84 vs +dolphin at 0.10 across 4 frames
         frames = []
         for p_empty in (0.83, 0.86, 0.88, 0.85):
             arr = base.copy()
@@ -98,7 +91,6 @@ class RaftBoardModelTests(unittest.TestCase):
         self.assertGreater(fused_probs[6, 5], 0.85)
         self.assertGreater(fused_probs[6, 5] - fused_probs[6, 8], 0.75)
 
-        # Oscillating frames (mid-move animation) must be rejected as None
         osc = []
         for winner in (5, 8, 5, 8):
             arr = base.copy()
@@ -135,7 +127,6 @@ class RaftBoardModelTests(unittest.TestCase):
 
     def test_match_position_scores_legal_replies_by_log_likelihood(self):
         probs = sharp_probs(self.expected.board, conf=0.98)
-        # Destination tile 5 is somewhat occluded (0.72 for -TURTLE vs 0.24 for +TURTLE)
         probs[5] = 0.004
         probs[5, -solver.TURTLE + 5] = 0.72
         probs[5, solver.TURTLE + 5] = 0.24
@@ -149,7 +140,6 @@ class RaftBoardModelTests(unittest.TestCase):
         self.assertEqual(matched, self.expected)
         self.assertEqual(report["candidates_valid"], 1)
 
-        # When two candidates pass per-tile floors, ll_gap cleanly selects the much likelier reply
         probs_two = sharp_probs(self.expected.board, conf=0.92)
         probs_two[5, -solver.TURTLE + 5] = 0.68
         probs_two[6, 5] = 0.68
@@ -163,7 +153,6 @@ class RaftBoardModelTests(unittest.TestCase):
         self.assertEqual(matched2, self.expected)
         self.assertGreater(report2["ll_gap"], 2.0)
 
-        # Strongly contradicted changed destination must be rejected
         bad = sharp_probs(self.expected.board, conf=0.98)
         bad[5] = 0.004
         bad[5, solver.TURTLE + 5] = 0.90
@@ -181,7 +170,6 @@ class RaftBoardModelTests(unittest.TestCase):
         candidates = [previous, expected, alternative]
 
         probs = sharp_probs(expected.board, conf=0.98)
-        # Side ambiguous on deployed whale at square 8, but combined whale probability is high (0.85)
         probs[8] = 0.015
         probs[8, -kind + 5] = 0.45
         probs[8, kind + 5] = 0.40
@@ -197,7 +185,6 @@ class RaftBoardModelTests(unittest.TestCase):
             with self.assertRaises(vision.ReserveMismatch):
                 vision.match_position(self.frame, candidates, previous=previous,
                                       hands=((solver.DOLPHIN,), ()))
-            # If square 8 looks completely empty, deployment must NOT be accepted
             probs[8] = 0.002
             probs[8, 5] = 0.98
             with self.assertRaises(vision.ReplyTrackingMismatch):
@@ -210,7 +197,6 @@ class RaftBoardModelTests(unittest.TestCase):
         hands = expected.blue, expected.orange
 
         probs = sharp_probs(expected.board, conf=0.98)
-        # Square 8 is unchanged (-WHALE) but heavily covered by portrait -> looks mostly empty (0.82), piece prob 0.12
         probs[8] = 0.006
         probs[8, 5] = 0.82
         probs[8, expected.board[8] + 5] = 0.12
@@ -219,7 +205,6 @@ class RaftBoardModelTests(unittest.TestCase):
                 vision.match_position(self.frame, [expected], previous=previous, hands=hands),
                 expected,
             )
-            # Two strongly contradicted unchanged squares must be rejected
             probs[2] = 0.006
             probs[2, 5] = 0.82
             probs[2, expected.board[2] + 5] = 0.12
@@ -235,7 +220,6 @@ class RaftBoardModelTests(unittest.TestCase):
               patch.object(vision, "observe_board_probabilities", return_value=(probs, 3, 4.0))):
             self.assertEqual(vision.read_position(self.frame), solver.Position(board))
 
-        # Missing opponent king must fail
         bad = sharp_probs((0, 0, 3, 0, 0, 1, 0, 0, 0, 3, -4, 0), conf=0.99)
         with (patch.object(vision, "is_ready", return_value=True),
               patch.object(vision, "hand_read", return_value=[]),
@@ -292,10 +276,8 @@ class RaftBoardModelTests(unittest.TestCase):
             rec = diagnostics.RaftDiagnosticsRecorder(base=Path(tmp), label="dedup")
             for i in range(5):
                 rec.event("reply_matched", rows=4, move="A1 → B1", latency_ms=5.0 + i, min_prob=0.989)
-            # High-confidence rapid duplicates are collapsed to 1 log line, while all 5 latencies stay recorded.
             self.assertEqual(rec.event_count, 1)
             self.assertEqual(len(rec.latencies_ms), 5)
-            # Low-confidence event is never dropped.
             rec.event("reply_matched", rows=4, move="A1 → B1", latency_ms=6.0, min_prob=0.72)
             self.assertEqual(rec.event_count, 2)
 
@@ -329,7 +311,6 @@ class RaftBoardModelTests(unittest.TestCase):
                   patch.object(diagnostics, "warmup_board_model", return_value=True),
                   patch.object(diagnostics, "warmup_native_search", return_value=True),
                   patch.object(diagnostics.vision, "inspect_frame", return_value=fake_inspection)):
-                # Developer mode OFF (save_files=False): zero files and zero directories created.
                 res_off = diagnostics.capture_and_inspect_live(base=diag_root, save_files=False)
                 self.assertFalse(res_off["saved"])
                 self.assertIsNone(res_off["directory"])
@@ -339,7 +320,6 @@ class RaftBoardModelTests(unittest.TestCase):
                 self.assertFalse(diag_root.exists())
                 self.assertEqual(list(Path(tmp).rglob("*")), [])
 
-                # Developer mode ON (save_files=True): creates inspect folder with frame, overlay, and details.
                 res_on = diagnostics.capture_and_inspect_live(base=diag_root, save_files=True)
                 self.assertTrue(res_on["saved"])
                 self.assertTrue(res_on["overlay"].is_file())

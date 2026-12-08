@@ -1,4 +1,3 @@
-"""One same-food follow-up, verified again on a fresh recorded frame."""
 import math
 
 def select_followup(action,perception,inventory):

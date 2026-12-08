@@ -33,32 +33,22 @@ from daily_accounting import (load_wins, read_record, write_record, empty_record
 from user_storage import USER_DATA_DIR, prepare_user_data
 
 try:
-    # Windows source-mode runs otherwise inherit a legacy console encoding and
-    # crash on the existing multilingual/emoji status messages.
     if sys.stdout is not None and hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 except Exception:
     pass
 
-# 直接全局初始化 OCR 引擎
 ocr = ddddocr.DdddOcr(show_ad=False)
 
 bot_running = False
-# ================= 全局配置与常量 =================
 GAME_TITLE = "hololive-Dreams"
 TARGET_LIMIT = 19800
 
-# All bundled assets are resolved relative to the executable/source directory.
-# The old code depended on the process working directory, so launching from a
-# shortcut or another folder made every template silently disappear.
 APP_DIR = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
 RESOURCE_DIR = Path(getattr(sys, "_MEIPASS", APP_DIR)).resolve()
 TEMPLATE_DIR = RESOURCE_DIR / "templates"
 DATA_FILE = USER_DATA_DIR / "daily_coins.json"
 
-# Icon templates and hard-coded recognition zones were captured at 1920x1080.
-# Every game frame is normalized to this size before matching/recognition, and
-# clicks are transformed back to the actual client size.
 REFERENCE_WIDTH = 1920
 REFERENCE_HEIGHT = 1080
 
@@ -67,8 +57,6 @@ def resource_path(*parts):
     return str(RESOURCE_DIR.joinpath(*parts))
 
 
-# Must happen before Tk creates a window. It keeps Win32 coordinates,
-# DXGI output and SendInput coordinates in the same DPI space.
 enable_dpi_awareness()
 
 
@@ -92,21 +80,16 @@ _user32.GetForegroundWindow.restype = wintypes.HWND
 _user32.SetForegroundWindow.argtypes = [wintypes.HWND]
 _user32.SetForegroundWindow.restype = wintypes.BOOL
 
-# === 动态寻框参数 ===
 CARD_WIDTH = 260
-# 超大搜索区，覆盖整个屏幕中段，彻底杜绝漏抓
 HIGH_LOW_SEARCH_ZONE = (42, 358, 1256, 451)
 
-# 💰 奖金黄字 OCR 识别区 (!!! 必须用 get_coords.py 重新量取你的黄色数字坐标 !!!)
 REWARD_ZONE = (606, 389, 870, 253)
 
-# 💰 结算蓝字 OCR 识别区 (已保留你量好的数据)
 RESULT_REWARD_ZONE = (990, 290, 600, 150)
 
 upcoming_card_val = None
 
 
-# === 真实点数映射表 ===
 def get_real_card_value(card):
     if card.card_id == JOKER_ID:
         return 0
@@ -194,7 +177,6 @@ TPL_CHECK = resource_path("templates", "icons", "tpl_check.png")
 TPL_CROSS = resource_path("templates", "icons", "tpl_cross.png")
 
 
-# ================= 1. 核心算法：高低记牌器 =================
 class HighLowCounter:
     def __init__(self):
         self.deck = {i: 4 for i in range(2, 15)}
@@ -224,9 +206,7 @@ class HighLowCounter:
             return "low", low_rate
 
 
-# ================= 2. 视觉识别与控制 =================
 def find_game_window():
-    """Find the largest visible window with the exact game title."""
     return largest_named_window(GAME_TITLE)
 
 
@@ -317,7 +297,6 @@ def safe_click(rel_x, rel_y, win_left, win_top):
     if win32api.GetCursorPos() == (0, 0):
         raise RuntimeError("Mouse fail-safe triggered at the upper-left corner")
     move_cursor((target_x, target_y), user32=_user32)
-    # Preserve the pauses formerly applied by PyDirectInput after each action.
     time.sleep(.1 + random.uniform(0.02, 0.05))
     if win32api.GetCursorPos() != (target_x, target_y) or not _can_click_capture(hwnd, rect):
         return False
@@ -364,9 +343,6 @@ def is_success_prompt(screen_bgr):
         if template is not None and template.shape[0] <= gray.shape[0] and template.shape[1] <= gray.shape[1]:
             score = cv2.minMaxLoc(cv2.matchTemplate(gray, template, cv2.TM_CCOEFF_NORMED))[1]
             scores[kind] = max(scores[kind], score)
-    # Initial and success captions share words in several translations. A
-    # partial success match must not override a stronger full initial caption.
-    # Ties retain the conservative refusal to resume an untracked round.
     return scores['success'] >= .85 and scores['success'] >= scores['chance']
 
 
@@ -391,33 +367,24 @@ def find_all_card_rects(img, search_zone):
     roi = img[sy:sy + sh, sx:sx + sw]
     hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
 
-    # 提取所有纯白色区域（利用暗牌是紫黑色的特点主动忽略暗牌）
     white_mask = cv2.inRange(hsv, (0, 0, 180), (180, 60, 255))
 
     contours, _ = cv2.findContours(white_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     rects = []
     for cnt in contours:
         x, y, w, h = cv2.boundingRect(cnt)
-        # 尺寸过滤：只保留像卡牌那么大的白块
         if w > 100 and h > 150:
             rects.append((sx + x, sy + y, w, h))
     return rects
 
 
-# ---------------------------------------------------------
-# OCR 引擎 1：用于提取浅紫底色上的黄色数字 (加入强制纠偏机制)
-# ---------------------------------------------------------
 def read_screen_number(img, search_zone):
     return read_challenge_number(img, search_zone, ocr)
 
-# ---------------------------------------------------------
-# OCR 引擎 2：用于纯白底浅蓝字 (最终 RESULT 结算界面的 Coins)
-# ---------------------------------------------------------
 def read_result_number(img, search_zone):
     return read_result_digits(img, search_zone, ocr)
 
 
-# ================= 3. 数据与主循环 =================
 def load_daily_data(day=None):
     data = read_record(Path(DATA_FILE), day)
     return data.get('coins', 0), data.get('fails', 0)
@@ -436,7 +403,6 @@ def load_daily_wins(day=None):
 
 
 def ensure_daily_data(day=None):
-    """Persist a rollover or legacy date migration without estimating amounts."""
     path = Path(DATA_FILE)
     if path.exists():
         original = json.loads(path.read_text(encoding='utf-8'))
@@ -450,7 +416,6 @@ def reset_daily_data(day=None):
 
 
 def save_daily_data(coins, fails, stage=None, wins=None, wins_complete=None, *, day=None):
-    # Save coins and stage together; legacy mode preserves the saved stage.
     day = record_day() if day is None else day
     if stage is None:
         stage = load_daily_stage(day)
@@ -496,8 +461,6 @@ def _play_loop(mode, notify):
             session_day = current_day
             daily_coins = daily_fails = daily_wins = net_profit = 0
             wins_complete = True
-            # Keep the current round's OCR expectations and deduplication state.
-            # The new day's strategy progress starts at stage one.
             if phased is not None:
                 phased.stage = 0
             save_daily_data(0, 0, 0, 0, True, day=session_day)
@@ -511,7 +474,7 @@ def _play_loop(mode, notify):
     settlement_reader = SettlementReader()
     reward_reader = ChallengeRewardReader()
     expected_cashout = None
-    has_recorded_fail = False  # 防止在 FAIL 动画期间重复扣除门票
+    has_recorded_fail = False
 
     def request_cashout(frame, left, top, cash):
         nonlocal expected_cashout
@@ -540,7 +503,6 @@ def _play_loop(mode, notify):
             emit('state', state=current_state)
             last_state = current_state
 
-        # Only a new round resets accounting; UNKNOWN may be a result flicker.
         if current_state in ("START_BET", "HOLD_CARDS"):
             has_tallied = False
             settlement_reader.reset()
@@ -562,7 +524,6 @@ def _play_loop(mode, notify):
             counter.reset()
             upcoming_card_val = None
 
-            # 遍历尝试点击当前语言的 Start 图标
             for tpl in ICON_TEMPLATES["START_BET"]:
                 if find_and_click_icon(img, tpl, win_left, win_top):
                     break
@@ -591,12 +552,6 @@ def _play_loop(mode, notify):
             h, w = img.shape[:2]
             safe_click(w // 2, h // 2, win_left, win_top)
             time.sleep(0.6)
-
-
-
-
-
-
 
 
         elif current_state == "ASK_CHALLENGE":
@@ -646,9 +601,6 @@ def _play_loop(mode, notify):
 
                 print("[风控] 第一轮或盲盒状态，默认直接挑战！")
 
-            # === 终极风控：智能垫刀 / 极限冲刺 ===
-
-            # 【规则 1：冲刺期】账户金币已达 19800，目标是实际到手现金 >= 10000
 
             if daily_coins >= 19800:
 
@@ -665,11 +617,8 @@ def _play_loop(mode, notify):
                     find_and_click_icon(img, TPL_CHECK, win_left, win_top, threshold=0.55)
 
 
-            # 【规则 2：平稳垫刀期】总金币未达到 19800，严格控分慢慢垫
-
             else:
 
-                # 1. 核心修复：当前这笔在安全线内，但再翻倍就会爆破 19800 -> 立即刹车提现垫刀！
 
                 if daily_coins + current_cashout <= 19800 and daily_coins + next_reward > 19800:
 
@@ -678,8 +627,6 @@ def _play_loop(mode, notify):
 
                     request_cashout(img, win_left, win_top, current_cashout)
 
-
-                # 2. 如果当前现金已经不慎超过了 19800（极端天胡开局）
 
                 elif daily_coins + current_cashout > 19800:
 
@@ -697,16 +644,12 @@ def _play_loop(mode, notify):
                         find_and_click_icon(img, TPL_CHECK, win_left, win_top, threshold=0.55)
 
 
-                # 3. 正常发育，胜率低见好就收
-
                 elif win_rate < 0.60:
 
                     print(f"🛑 发育局胜率太低 ({win_rate:.2%})，提现 {current_cashout} 垫刀！")
 
                     request_cashout(img, win_left, win_top, current_cashout)
 
-
-                # 4. 利润安全且下一把翻倍仍在安全线内，继续追击
 
                 else:
 
@@ -719,11 +662,9 @@ def _play_loop(mode, notify):
             if phased is not None and phased.base_cash is None:
                 raise RuntimeError('当前已在翻倍途中，无法恢复本局成功次数。请从新一局开始。')
             try:
-                # 1. 用新引擎搜出所有白色卡牌
                 rects = find_all_card_rects(img, HIGH_LOW_SEARCH_ZONE)
 
                 if rects:
-                    # 按 X 坐标排序，拿到最右侧的一张明牌
                     rects.sort(key=lambda r: r[0])
                     current_rect = rects[-1]
 
@@ -747,7 +688,6 @@ def _play_loop(mode, notify):
                         if phased is not None:
                             phased.guess_clicked()
 
-                        # === 2. 状态对比追踪连拍 ===
                         print("[预判] 启动多帧对比追踪...")
                         upcoming_card_val = None
 
@@ -761,12 +701,9 @@ def _play_loop(mode, notify):
                                 try:
                                     new_rects = find_all_card_rects(flip_img, HIGH_LOW_SEARCH_ZONE)
                                     if new_rects:
-                                        # 拿到连拍画面中最右侧的白牌
                                         new_rects.sort(key=lambda r: r[0])
                                         newest_rect = new_rects[-1]
 
-                                        # 核心判定：如果新画面最右边白牌的 X 坐标，比明牌突增了 50 个像素以上
-                                        # 证明有新卡翻过来变白了
                                         if newest_rect[0] > old_right_x + 50:
                                             newest_card = card_rec.recognize_card(flip_img, newest_rect)
                                             if newest_card.card_id != JOKER_ID:

@@ -1,5 +1,3 @@
-"""Cooking's native ttk visual theme. Raster tiles are created once per DPI."""
-
 from holodori.tk_theme import BG, BORDER, CARD_BORDER, FluentTheme as BaseFluentTheme, MUTED, SURFACE, TEXT
 
 ACCENT, HOVER, PRESSED, ACTION_TEXT = '#F15B60', '#E9545A', '#E24D54', '#211010'

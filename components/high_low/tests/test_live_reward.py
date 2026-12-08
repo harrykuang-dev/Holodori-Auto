@@ -1,4 +1,3 @@
-"""Regression against actual Sep 30 game screenshots, not generated glyphs."""
 from pathlib import Path
 import unittest
 import cv2

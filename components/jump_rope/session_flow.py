@@ -1,4 +1,3 @@
-"""Confirm a stable score page before authorizing another round."""
 import time
 import win32gui
 from vision import GameCapture, RoundGate, StartupScreen, NoFreshFrameError, FocusLostError

@@ -1,5 +1,3 @@
-"""Shared CUDA Driver context and page-locked buffers."""
-
 import contextlib
 import ctypes as C
 import os
@@ -30,7 +28,6 @@ class CudaDriver:
         for name,args in signatures.items():
             fn=getattr(self.lib,name);fn.argtypes=args;fn.restype=C.c_int
         try:
-            # Honor the explicit disabled-CUDA mask without changing DML selection.
             mask=os.environ.get('CUDA_VISIBLE_DEVICES')
             if honor_disabled_mask and mask is not None and mask.strip() in ('','-1'):raise RuntimeError('CUDA disabled by environment')
             self.call('cuInit',0);count=C.c_int();self.call('cuDeviceGetCount',C.byref(count))

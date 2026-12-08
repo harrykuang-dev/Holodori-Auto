@@ -1,4 +1,3 @@
-"""Small CUDA Driver API owner; NVIDIA supplies nvcuda.dll. No Torch/CuPy."""
 import ctypes as C
 from holodori.cuda import Buffer, CudaDriver
 import numpy as np

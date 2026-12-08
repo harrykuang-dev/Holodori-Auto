@@ -1,4 +1,3 @@
-"""Fallback, batching, metadata integrity, and cancellation without a GPU."""
 import hashlib
 import contextlib
 import json

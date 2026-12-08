@@ -1,4 +1,3 @@
-"""Small isolated fixes for crossing unlock, landing grace and coherent floor evidence."""
 from dataclasses import replace
 import numpy as np
 from .phase import RepairPhasePolicy
@@ -36,8 +35,6 @@ class LandingTimingPolicy(RepairPhasePolicy):
             and self.last_reliable_ns is not None and 0<=now-self.last_reliable_ns<=80_000_000
             and d.ready and self.armed and diag.get('family_mass',0)>=.9
             and diag.get('motion_range',0)>=diag.get('motion_minimum',1))
-        # Update temporal evidence even while airborne, but never act before
-        # the original freshness, actor, movement and ambiguity gates pass.
         if family=='floor' and d.observation_quality=='visible' and diag.get('used_current_observation') and diag.get('family_mass',0)>=.9 and (d.valid_until_ns is None or now<=d.valid_until_ns):
             deadline=stamp/1e9+diag['event_center_ms']/1000
             old=self.floor_track

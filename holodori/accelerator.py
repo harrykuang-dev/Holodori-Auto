@@ -1,4 +1,3 @@
-"""Discover and activate the shared optional Windows TensorRT component."""
 from __future__ import annotations
 
 import ctypes
@@ -42,7 +41,7 @@ _builder_module = None
 
 
 class TensorRTUnavailable(RuntimeError):
-    """The current process cannot use the optional accelerator."""
+    pass
 
 
 def require_tensorrt_platform() -> None:
@@ -64,7 +63,6 @@ def tensorrt_file_sizes(folder: Path) -> dict[str, int]:
 
 
 def validate_tensorrt_component(folder: Path) -> None:
-    """Validate the receipt and check file sizes before registering DLL paths."""
     try:
         record = json.loads((folder / 'component.json').read_text(encoding='utf-8'))
     except FileNotFoundError as error:
@@ -82,7 +80,6 @@ def validate_tensorrt_component(folder: Path) -> None:
 
 
 def activate_tensorrt_component() -> Path:
-    """Make TensorRT importable in the current feature process."""
     global _active_root
     with _lock:
         if _active_root is not None:
@@ -119,7 +116,6 @@ def activate_tensorrt_component() -> Path:
 
 
 def load_builder_library() -> None:
-    """Load the resource DLL before TensorRT's delayed builder lookup."""
     folder = activate_tensorrt_component()
     global _builder_module
     with _lock:

@@ -1,5 +1,3 @@
-"""Ingredient names indexed by their game texture identifiers."""
-
 LABELS = {
  '00-ham0':'ham','00-milk0':'milk','00-noodles0':'pot','00-potato0':'potato','00-source0':'sauce',
  '01-cucumber0':'cucumber','01-meat0':'meat','01-noodles0':'udon','01-noodles1':'noodles','01-plum0':'plum',

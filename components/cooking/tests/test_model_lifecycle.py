@@ -1,4 +1,3 @@
-"""Start loads models before focusing the game; cancellation must win."""
 import json
 from pathlib import Path
 import sys
@@ -114,7 +113,7 @@ class Lifecycle(unittest.TestCase):
         def activate():
             self.assertFalse(app.start_path.exists())
             self.assertEqual(app.run_state,'ready')
-            return False  # Windows may deny activation; the worker waits safely.
+            return False
         with patch.object(gui,'request_game_foreground',side_effect=activate) as focus:
             app.start();focus.assert_called_once_with()
         self.assertTrue(app.start_path.exists())

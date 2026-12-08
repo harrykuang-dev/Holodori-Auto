@@ -1,5 +1,3 @@
-"""Raft Chess positions and search for three- and four-row boards."""
-
 from collections import Counter
 from dataclasses import dataclass
 from functools import cache, lru_cache
@@ -71,7 +69,6 @@ def _save_tablebase_disk_cache(cache_data: dict) -> None:
 
 
 def lookup_offline_book(pos, history=()):
-    """Query the bundled offline opening and proven winning-strategy book."""
     global _opening_book_lookup
     if _opening_book_lookup is None:
         try:
@@ -86,7 +83,6 @@ def lookup_offline_book(pos, history=()):
 
 
 def warmup_native_search() -> bool:
-    """Compile or load cached 3×4/4×4 native engine and warm up the offline book."""
     global _native_search, _native_reset
     with _native_lock:
         if _native_search is None:
@@ -110,7 +106,6 @@ def warmup_native_search() -> bool:
 
 
 def reset_native_search_cache() -> None:
-    """Logically clear the native transposition table between matches."""
     if _native_reset is not None:
         _native_reset()
 
@@ -121,7 +116,7 @@ def square(index):
 
 @dataclass(frozen=True, slots=True)
 class Move:
-    source: int  # Negative piece type for a reserve placement.
+    source: int
     target: int
 
     def label(self):
@@ -195,7 +190,7 @@ def terminal(pos):
         return 1
     king = pos.board.index(pos.turn)
     if king % 4 == goal(pos.turn):
-        return 1  # The opponent just completed their reply.
+        return 1
     return None
 
 
@@ -207,7 +202,6 @@ def ordering(pos, move):
 
 
 def solve(pos, history=(), seconds=2.0, max_depth=12, *, deadline=None):
-    """Return (result, plies, tied moves). None means the search couldn't prove it."""
     stop_at = time.monotonic() + seconds if deadline is None else deadline
     counts = Counter(history)
     visits = 0
@@ -224,7 +218,7 @@ def solve(pos, history=(), seconds=2.0, max_depth=12, *, deadline=None):
             return False
         legal = sorted(moves(state), key=lambda m: ordering(state, m), reverse=True)
         if not legal:
-            return False  # Unconfirmed stalemate outcome.
+            return False
         counts[state] += 1
         try:
             replies = (has_win(state.next(m), ply - 1, -outcome) for m in legal)
@@ -257,7 +251,6 @@ def solve(pos, history=(), seconds=2.0, max_depth=12, *, deadline=None):
 
 
 def evaluate(pos):
-    """Estimate the side-to-move advantage and detect an immediate king capture."""
     score = 0
     attacks = {BLUE: set(), ORANGE: set()}
     rows = pos.rows
@@ -285,7 +278,6 @@ def evaluate(pos):
 
 
 def search_moves(pos, history, seconds, max_depth=16, *, deadline=None):
-    """Rank legal moves with completed iterations of alpha-beta search."""
     shared_deadline = deadline is not None
     if deadline is None:
         deadline = time.monotonic() + seconds
@@ -338,7 +330,6 @@ def search_moves(pos, history, seconds, max_depth=16, *, deadline=None):
     children = {move: pos.next(move) for move in ordered(pos)}
     if not children:
         return None, None, []
-    # Even with a zero budget, use the one-move evaluation for each legal action.
     ranked = {move: -visit(child, 0, 1, -MATE, MATE) for move, child in children.items()}
     depth = 1
     try:
@@ -348,7 +339,6 @@ def search_moves(pos, history, seconds, max_depth=16, *, deadline=None):
             scores = {}
             alpha = -MATE
             for move in sorted(children, key=ranked.get, reverse=True):
-                # Keep the equality window open so tied best moves retain exact scores.
                 score = -visit(children[move], limit - 1, 1, -MATE, -alpha + 1)
                 scores[move] = score
                 alpha = max(alpha, score)
@@ -469,18 +459,15 @@ def recommend(pos, history=(), seconds=2.0, online=False, *, abort_flag=None):
     if term is not None:
         return term, 0, [], "本地证明"
 
-    # 1. Instant (<0.01ms) offline opening & proven winning-strategy book lookup (both 3×4 and 4×4).
     book_hit = lookup_offline_book(pos, history)
     if book_hit is not None:
         b_outcome, _b_depth, _b_moves, _b_src = book_hit
         if b_outcome == 1 or not online or pos.rows == 4:
             return book_hit
 
-    # 2. 4×4 challenge board: fast native search with dynamic time management.
     if pos.rows == 4:
         return _recommend_challenge(pos, history, seconds, started, abort_flag=abort_flag)
 
-    # 3. 3×4 offline mode (default & live automation): zero network, native 3×4 Numba search!
     if not online:
         deadline = started + seconds
         soft_seconds = min(0.8, seconds * 0.3) if seconds >= 2.0 else 0.0

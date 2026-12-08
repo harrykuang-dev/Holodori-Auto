@@ -1,4 +1,3 @@
-"""Exercise complete durable logs, bounded media and disabled collection."""
 import json
 import os
 from pathlib import Path
@@ -32,7 +31,6 @@ class CompactDiagnostics(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder,patch.dict(os.environ,{'COOKING_DIAGNOSTICS':'compact'}):
             root=Path(folder);store=diagnostics.Store(root,{'test':True})
             diagnostics._active=store
-            # More text than the old ring retained; only images may be evicted.
             for i in range(1600):
                 store.log(root/'runs/standalone-1/decisions.jsonl',json.dumps({
                     'action':{'kind':'food','label':'onion'},'analysis_ms':20,
@@ -77,7 +75,6 @@ class CompactDiagnostics(unittest.TestCase):
             store.log(root/'transitions.jsonl','\n'+json.dumps({'transition':'last'}))
             store.log(root/'decisions.jsonl','unstructured detail '+'x'*12_000)
             self.assertGreater(store.event_size,1_000_000)
-            # Visible to a separate reader before finish, not just an in-memory ring.
             self.assertEqual(len((root/'inputs.jsonl').read_bytes().splitlines()),1201)
             output=store.finish()
             with zipfile.ZipFile(output) as archive:
@@ -137,8 +134,6 @@ class CompactDiagnostics(unittest.TestCase):
         import hashlib
         with tempfile.TemporaryDirectory() as folder:
             root=Path(folder);store=diagnostics.Store(root)
-            # One unusually large record also exercises byte splitting across a
-            # JSON line. Hex-encoded random bytes compress to over 20 MB.
             store.log(root/'decisions.jsonl',json.dumps({'detail':os.urandom(19_000_000).hex()}))
             expected=hashlib.sha256((root/'trace.jsonl').read_bytes()).digest()
             store.finish()

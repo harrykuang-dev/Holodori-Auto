@@ -1,7 +1,6 @@
 import math
 
 def speed_lead_ms(base, frequency, family, config):
-    """Shorten only the arc lead at fast estimated passage rates, without waiting."""
     if family != 'arc' or not math.isfinite(frequency) or frequency <= 0:
         return float(base)
     interval = 1000.0 / frequency

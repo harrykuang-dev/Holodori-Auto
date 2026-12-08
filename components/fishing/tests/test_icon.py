@@ -1,4 +1,3 @@
-"""Validate every packaged icon size, without modifying generated artwork."""
 import unittest
 from pathlib import Path
 import tempfile

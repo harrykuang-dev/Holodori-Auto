@@ -1,4 +1,3 @@
-"""Verify the published runtime and model hashes; never sends game input."""
 import hashlib
 import json
 from pathlib import Path

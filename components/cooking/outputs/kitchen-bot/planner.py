@@ -1,4 +1,3 @@
-"""Persistent conservative three-match planner driven by fresh screenshots."""
 from collections import Counter
 import time,math
 from radius_policy import exposed_radius
@@ -32,10 +31,6 @@ class Planner:
             if self.order:self.completed=max(self.completed,self.order)
             return {'kind':'continue','reason':'dismiss completed dish',**self.point(r,760,700)}
         if r['overlay']:
-            # Overlay dismissals do not click ingredients. Accept a new recipe
-            # only when the displayed ingredient cards classify clearly.
-            # Read the fixed gameplay cards after dismissal; animated overlay
-            # layouts should never replace a confirmed recipe.
             self.staged=False;self.pending=None
             self.burst_next_order = None
             return {'kind':'continue','reason':'order/transition overlay',**self.point(r,760,760)}
@@ -64,7 +59,6 @@ class Planner:
             for label,n in zip(self.recipe,counters):
                 if n is not None:self.inventory[label]=(initial-n)%3
         if self.recipe is None:self.recipe=[v['label'] for v in r['recipe']]
-        # The settled gameplay cards are more reliable than a zooming overlay.
         if order is not None and all(n is not None for n in counters) and all(v['score']>.90 for v in r['recipe']):
             labels=[v['label'] for v in r['recipe']]
             if len(set(labels))==3:self.recipe=labels
@@ -77,11 +71,8 @@ class Planner:
                 and now-p.get('committed_at',0)<.65):
                 return {'kind':'wait','reason':'waiting for crowded-tray pick confirmation'}
             actual=self.recipe[changed[0]] if changed else p['label']
-            # Same point remaining visible with unchanged counts suggests a miss.
             near=[c for c in r['candidates'] if c['label']==p['label'] and math.hypot(c['cx']-p['cx'],c['cy']-p['cy'])<18]
             if p.get('needed') and not changed:
-                # A visible fragment may be covered by another collider. Do not
-                # count a required ingredient until its order counter confirms it.
                 self.bad.append((p['cx'],p['cy'],now))
                 if not near:self.inventory['unknown']+=1
             elif changed or not near:
@@ -90,20 +81,14 @@ class Planner:
             else:self.bad.append((p['cx'],p['cy'],now))
             self.pending=None
         if 'tray' in r:
-            # A settled tray observation is the authoritative inventory. This
-            # corrects wrong picks and missed clicks without trusting intent.
             self.inventory=Counter(item['label'] if item['score']>.55 else 'unknown' for item in r['tray'])
             slots=max((item['index'] for item in r['tray']),default=-1)+1
             self.inventory['unknown']+=slots-len(r['tray'])
-            # Required-food counts are confirmed by the order, even when a
-            # shiny tray icon has a low classifier score.
             for label,n in zip(self.recipe,counters):
                 if n is not None:self.inventory[label]=(-n)%3
             known=sum(n for label,n in self.inventory.items() if label!='unknown')
             self.inventory['unknown']=max(0,slots-known)
         if all(n==0 for n in counters):
-            # A digit can be misread for one frame. Completion is confirmed by
-            # its overlay or a subsequent order, and never locks gameplay.
             return {'kind':'wait','reason':'dish completion animation'}
         self.bad=[b for b in self.bad if now-b[2]<3]
         active={label for label,n in zip(self.recipe,counters) if n is None or n>0}
@@ -112,8 +97,6 @@ class Planner:
             check=c.get('classifier',{})
             local=c.get('local_classifier',{})
             if r.get('human_point_model'):
-                # Human labels describe this exact click point, whereas a box
-                # often includes an overlapping ingredient of another kind.
                 if local.get('label')=='background' or local.get('score',0)<.94:continue
                 c={**c,'label':local['label'],'surface_confidence':c['confidence'],'confidence':local['score']}
                 check=local
@@ -125,8 +108,6 @@ class Planner:
             if c['label']!=check.get('label') and correction:
                 c={**c,'label':check['label'],'confidence':max(c['confidence'],check['score'])}
             elif c['label'] in active and check.get('label') not in active and check.get('score',0)>.90 and margin>.6:
-                # A transparent jar fragment can actually be the spider box
-                # behind it; avoid filling the tray with a conflicting object.
                 continue
             local=c.get('local_classifier',{})
             if local.get('score',0)>.80 and local.get('label')!=c['label']:
@@ -142,18 +123,12 @@ class Planner:
                 and local.get('score',0)>=.995
                 and box_check.get('label')=='onion' and box_check.get('score',0)>=.98
                 and (sum(self.inventory.values())<=4 or self.inventory['onion']==2)):
-                # Onion texture is often split into egg/shrimp regions. Two
-                # independent crop views agree, and latest-frame verification
-                # applies a stricter threshold before an actual click.
                 minimum=10
             if (r.get('human_point_model') and c['label']=='shrimp'
                 and c['label'] in active and sum(self.inventory.values())<=4
                 and local.get('score',0)>=.995
                 and box_check.get('label')=='shrimp' and box_check.get('score',0)>=.98):
                 minimum=10
-            # A strong, visible last piece can finish its triple even when
-            # only a narrow surface remains. Keep the ordinary thresholds for
-            # all other picks and for the transparent moyashi container.
             remaining=counters[self.recipe.index(c['label'])] if c['label'] in self.recipe else None
             if (r.get('human_point_model') and c['label']!='moyashi'
                 and remaining==1 and self.inventory[c['label']]==2
@@ -172,7 +147,6 @@ class Planner:
             available.append(c)
         occupied=sum(self.inventory.values())
         if self.bursting:
-            # The seventh pick bursts a full tray unless it completes a triple.
             targets = sorted(
                 (c for c in available if self.inventory[c['label']] < 2),
                 key=lambda c: (self.inventory[c['label']], c['label'] in active, -c['radius'], -c['confidence']),
@@ -200,15 +174,11 @@ class Planner:
             needed=c['label'] in active
             self.planned={**c,'counters':counters,'needed':needed}
             return dict(self.food_options[0]['action'])
-        # The interval only debounces a missed input; the rendered button,
-        # rather than an assumed cooldown duration, determines availability.
         if r.get('shuffle',{}).get('ready',False) and now-self.shuffle_at>=5.0:
             reason = 'different foods hidden' if self.bursting else 'needed ingredients hidden'
             return {'kind':'shuffle','reason':reason,**self.point(r,235,750)}
         if self.bursting:
             return {'kind':'wait','reason':'waiting for a different food'}
-        # Non-target triples can free space. Start only with enough visibly
-        # distinct pieces and room for the entire triple.
         grouped={}
         for c in sorted(available,key=lambda c:-c['radius']):
             if c['confidence']<.99:continue
@@ -217,17 +187,10 @@ class Planner:
         choices=[]
         for label,cs in grouped.items():
             need=3-self.inventory[label]
-            # The seventh slot may be the piece that completes a triple:
-            # the game removes that triple before checking for a full tray.
-            # Keep a spare slot while collecting a clearing group. A
-            # matching seventh piece can still finish a confirmed pair above,
-            # but a newly collected triple must tolerate one wrong pick.
             if need>0 and len(cs)>=need and occupied+need<=6:
                 choices.extend(cs)
         if choices:
             c=max(choices,key=lambda c:c['radius']+60*self.inventory[c['label']])
-            # Keep a clearing triple together; alternatives may change its
-            # position but must not start a different non-target food.
             for option in sorted([q for q in choices if q['label']==c['label']],key=lambda q:-q['radius'])[:3]:
                 self.food_options.append({'action':{'kind':'food','reason':'clear non-target triple','label':option['label'],'confidence':option['confidence'],'radius':option['radius'],'x':option['x'],'y':option['y']},'planned':{**option,'counters':counters,'needed':False}})
             self.planned={**c,'counters':counters,'needed':False}

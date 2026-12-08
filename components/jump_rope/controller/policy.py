@@ -1,4 +1,3 @@
-"""Add a coherent arc deadline across a bounded detection gap; retain old actions."""
 from collections import deque
 from dataclasses import replace
 from .unlock import LandedUnlockPolicy

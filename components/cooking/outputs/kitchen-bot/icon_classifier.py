@@ -10,7 +10,6 @@ class IconClassifier:
         self.labels=checkpoint['labels']
         self.input_spec=checkpoint.get('input',{})
         self.dataset_sha256=checkpoint.get('dataset_sha256')
-        # Model role comes from training metadata, never from a filename.
         self.is_human_point_model=bool(self.dataset_sha256 and self.input_spec.get('crop_size')==[64,64])
         architecture=checkpoint.get('architecture','resnet18')
         if architecture not in ('resnet18','resnet34','resnet50','resnet101','resnet152'):raise ValueError('Unsupported classifier architecture: '+architecture)
@@ -40,8 +39,6 @@ class IconClassifier:
             design=np.stack([np.ones_like(xx),xx,yy,xx*xx,yy*yy,xx*yy],-1).reshape(-1,6)
             pixels=center.reshape(-1,3).astype(float)
             residual=pixels-design@np.linalg.lstsq(design,pixels,rcond=None)[0]
-            # Empty slots have a smooth lighting gradient. Pale noodles still
-            # have local texture after removing that gradient.
             if np.sqrt(np.mean(residual**2))<4.0:continue
             crops.append(crop);indices.append(i)
         if not crops:return []

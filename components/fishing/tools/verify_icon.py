@@ -1,7 +1,3 @@
-"""Verify EXE icon resources and its bundled Tk icon are the same ICO.
-
-Read-only Windows build validation; does not launch the app or touch the game.
-"""
 import argparse
 from pathlib import Path
 import struct

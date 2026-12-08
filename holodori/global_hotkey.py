@@ -1,4 +1,3 @@
-"""Windows global hotkey listener; never calls Tk or waits for its event loop."""
 import ctypes
 from ctypes import wintypes
 import threading
@@ -14,7 +13,6 @@ def windows_hotkey(value):
 
 
 def matches_hotkey(modifiers, key, message):
-    # Match the modifiers at keypress time, even if they have since been released.
     return message & 0xFFFF == modifiers and (message >> 16) & 0xFFFF == key
 
 
@@ -60,7 +58,7 @@ class GlobalHotkey:
         kernel.GetCurrentThreadId.restype = wintypes.DWORD
         self.thread_id = kernel.GetCurrentThreadId()
         msg = wintypes.MSG()
-        peek(ctypes.byref(msg), None, 0, 0, 0)  # Create this thread's queue.
+        peek(ctypes.byref(msg), None, 0, 0, 0)
         version, registered, identity = -1, False, 0
         blocked = False
         try:
@@ -86,8 +84,6 @@ class GlobalHotkey:
                     if (registered and enabled and not blocked and msg.message == WM_HOTKEY
                             and msg.wParam == identity
                             and matches_hotkey(modifiers, key, msg.lParam)):
-                        # Snapshot current permission too: capture may have
-                        # disabled the listener since this loop began.
                         with self._lock:
                             allowed = self._desired == (value, True, version)
                         if allowed:

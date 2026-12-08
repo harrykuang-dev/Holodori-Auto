@@ -1,4 +1,3 @@
-"""Check focus and shortcut behavior without operating the game."""
 from importlib import import_module
 from pathlib import Path
 from queue import SimpleQueue
@@ -79,7 +78,6 @@ class ForegroundTests(unittest.TestCase):
     def test_prewarm_reuse_and_interruptible_wait(self):
         from threading import Event
 
-        # Completed prewarm is reused with zero duplicate warmup calls.
         done = Event()
         done.set()
         app = SimpleNamespace(
@@ -94,7 +92,6 @@ class ForegroundTests(unittest.TestCase):
         w_search.assert_not_called()
         w_board.assert_not_called()
 
-        # In-flight prewarm aborts cleanly if stop_event is set while waiting.
         pending = Event()
         stop_ev = Event()
         stop_ev.set()
@@ -109,7 +106,6 @@ class ForegroundTests(unittest.TestCase):
         run_fn.assert_not_called()
         self.assertEqual(app2.messages.get_nowait(), ('stopped',))
 
-        # Smoke mode must never launch prewarming.
         smoke_app = SimpleNamespace(
             closing=False, smoke=True, _prewarm_job=None, _warmup_started=False,
         )

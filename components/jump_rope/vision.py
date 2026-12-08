@@ -1,5 +1,3 @@
-"""Screen capture and motion-based rope detection for Hololive Dreams."""
-
 from __future__ import annotations
 
 from pathlib import Path
@@ -13,19 +11,18 @@ from holodori.capture import CaptureFocusLost, ClientCapture
 
 
 class FocusLostError(RuntimeError):
-    """The current frame is invalid; recover focus before a fresh capture."""
+    pass
 
 
 class NoFreshFrameError(RuntimeError):
-    """No new desktop frame; never authorizes reusing captured pixels."""
+    pass
 
 
 class RecoveredFrameGap(NoFreshFrameError):
-    """Fresh capture resumed after a gap; discard it and reset tracking."""
+    pass
 
 
 class GameCapture:
-    """Keep rope timing and capture-gap decisions local to this mode."""
 
     def __init__(self, hwnd, *, target_fps=60, require_fresh=True,
                  stop_requested=lambda: False, clock=time.perf_counter):
@@ -77,12 +74,6 @@ class GameCapture:
 
 
 class RoundGate:
-    """Require the live HUD on every frame; latch off after a round ends.
-
-    Conservative pixel checks are evaluated in normalized client coordinates.
-    Unknown frames never authorize input. This gate is intentionally independent
-    of the rope detector so moving menu artwork cannot authorize a click.
-    """
 
     def __init__(self) -> None:
         self.active = False
@@ -91,7 +82,6 @@ class RoundGate:
 
     @staticmethod
     def jump_position(frame: np.ndarray):
-        """Locate the yellow arrow inside the observed Jump button region."""
         if frame.size == 0:
             return None
         roi = cv2.resize(frame, (960, 540))[375:490, 750:895]
@@ -110,7 +100,6 @@ class RoundGate:
 
     @staticmethod
     def player_ready(frame: np.ndarray) -> bool:
-        """Check the central player's marker, independent of costume."""
         if frame.size == 0:
             return False
         roi = cv2.resize(frame, (960, 540))[95:250, 500:600]
@@ -158,7 +147,6 @@ class RoundGate:
 
 
 class StartupScreen:
-    """Recognize only the known pre-round button/page combinations."""
 
     BUTTONS = {
         "next": (.842, .909),
@@ -174,8 +162,6 @@ class StartupScreen:
 
     @classmethod
     def _button_visible(cls, hsv, name):
-        # RETR_EXTERNAL follows the pill's silhouette. Interior text holes do
-        # not enter any score, template or count used to recognize this button.
         roi = hsv[455:525, 700:950]
         cyan = cv2.inRange(roi, (80, 95, 100), (115, 255, 255))
         white = cv2.inRange(roi, (0, 0, 185), (179, 85, 255))
@@ -199,7 +185,6 @@ class StartupScreen:
         if frame.size == 0 or RoundGate.gameplay_visible(frame):
             return None
         hsv = cv2.cvtColor(cv2.resize(frame, (960, 540)), cv2.COLOR_BGR2HSV)
-        # Page artwork determines the action; no button lettering is read.
         pink = ((155, 50, 100), (179, 255, 255))
         card = self._count(hsv, (490, 150, 900, 410), (0, 0, 170), (179, 65, 255))
         if self._count(hsv, (570, 145, 765, 185), *pink) > 2000:
@@ -217,11 +202,8 @@ class StartupScreen:
 
 
 class StartupNavigator:
-    """Confirm startup pages and bound missed-click retries before gameplay."""
 
     ORDER = ("next", "ok", "event_next", "play")
-    # The selection page can be visible before Unity accepts its button input.
-    # Count actual matching captures, not elapsed time, before the one-shot click.
     CONFIRM_FRAMES = {"next": 5, "ok": 5, "event_next": 8, "play": 8}
     RETRY_FRAMES = 12
 
@@ -244,9 +226,6 @@ class StartupNavigator:
         if self.used and self.ORDER.index(name) < max(self.ORDER.index(n) for n in self.used):
             return None
         if name in self.used:
-            # The same pre-round page can ignore an early Unity click. Retry
-            # once only when it is still visibly the same page; the controller
-            # seals this navigator as soon as gameplay is ever seen.
             if name in self.retried or self.confirmations < self.RETRY_FRAMES:
                 return None
         elif self.confirmations < self.CONFIRM_FRAMES[name]:
@@ -259,9 +238,6 @@ class StartupNavigator:
         self.used.add(name)
         self.last_seen = None
         self.confirmations = 0
-        # A play press can also be ignored during a Unity page transition.
-        # Seal only on observed gameplay, so its same-page retry remains
-        # bounded just like the other startup buttons.
 
     def seal(self) -> None:
         self.finished = True

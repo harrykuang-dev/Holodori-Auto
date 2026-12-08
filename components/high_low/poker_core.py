@@ -25,7 +25,6 @@ RANK_LABELS = ("2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K", "A")
 SUIT_SYMBOLS = ("♠", "♥", "♦", "♣")
 SUIT_NAMES = ("黑桃", "红桃", "方块", "梅花")
 
-# 0..51：普通牌，点数优先、花色次序 ♠♥♦♣；52：王。
 JOKER_ID = 52
 
 
@@ -57,7 +56,6 @@ def card_text(cid: int) -> str:
 
 
 def card_text_console(cid: int) -> str:
-    """ASCII-safe card label for Windows consoles using legacy code pages."""
     if cid == JOKER_ID:
         return "JOKER"
     return f"{('S', 'H', 'D', 'C')[cid % 4]}{RANK_LABELS[cid // 4]}"
@@ -112,7 +110,6 @@ def _evaluate_category5(c0: int, c1: int, c2: int, c3: int, c4: int) -> int:
 
     straight_possible = False
     if unique_ranks == ordinary_count and unique_ranks + jokers == 5:
-        # A2345
         target = (1 << 14) | (1 << 2) | (1 << 3) | (1 << 4) | (1 << 5)
         if rank_mask & ~target == 0:
             straight_possible = True
@@ -324,9 +321,7 @@ def calculate_best(cards: Sequence[int], draw_mode: str = "standard") -> tuple[S
     return results[0], results
 
 
-
 def verify_engine() -> None:
-    """Fail fast if the optimizer is stale or returns a non-maximal strategy."""
     tests = [
         (
             [card_id("2", "S"), card_id("7", "S"), card_id("9", "D"), card_id("6", "D"), card_id("9", "S")],
@@ -358,9 +353,6 @@ def verify_engine() -> None:
                 f"实际为{best.expected_payout:.12f}。"
             )
 
-    # Explicitly verify that the zero-card hold (replace all five cards) is
-    # present and evaluated. Standard draw excludes the original five cards,
-    # so it must enumerate C(48, 5) = 1,712,304 possible replacement hands.
     audit_hand = [
         card_id("2", "S"), card_id("5", "H"), card_id("8", "D"),
         card_id("J", "C"), card_id("A", "S"),
@@ -379,8 +371,5 @@ def verify_engine() -> None:
 
 
 def warm_up() -> None:
-    # v2.0 intentionally disables Numba disk caching. This prevents an old
-    # compiled evaluator/paytable from surviving when users overwrite a prior
-    # version in the same folder. Compile once in memory, then run self-tests.
     calculate_best([card_id("2", "S"), card_id("5", "H"), card_id("8", "D"), card_id("J", "C"), card_id("A", "S")])
     verify_engine()

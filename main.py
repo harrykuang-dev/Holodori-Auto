@@ -1,4 +1,3 @@
-"""Holodori-Auto desktop entry point and isolated upstream dispatch."""
 from __future__ import annotations
 
 import multiprocessing

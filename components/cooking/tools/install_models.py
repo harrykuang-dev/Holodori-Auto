@@ -31,7 +31,6 @@ def install(archive, verify_only=False):
         entries = z.infolist()
         if len(entries) != len(ALLOWED) or {e.filename for e in entries} != ALLOWED:
             raise ValueError('Unexpected or duplicate archive entries')
-        # Verify every checkpoint and existing destination before any mutation.
         for name, expected in manifest['files'].items():
             destination = (ROOT / name).resolve()
             if not destination.is_relative_to(ROOT):

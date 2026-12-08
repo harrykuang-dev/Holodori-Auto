@@ -1,5 +1,3 @@
-"""Verify the currently observed and predicted point before native input."""
-
 def verify_latest_click(model, frame, observed, predicted, expected_label, order, minimum_score=.94):
     canonical, top, scale = model.normalize(frame)
     state = model.screen_state.classify(canonical)

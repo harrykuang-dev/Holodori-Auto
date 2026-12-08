@@ -1,4 +1,3 @@
-"""A declined Windows shortcut registration must leave the feature usable."""
 import os
 from pathlib import Path
 import subprocess
@@ -52,7 +51,7 @@ def check_warning(module):
             listener = app.hotkey
 
         app.log.delete('1.0', 'end')
-        listener.report(SHORTCUT, False, 1409)  # ERROR_HOTKEY_ALREADY_REGISTERED
+        listener.report(SHORTCUT, False, 1409)
         app.poll()
         warning = app.log.get('1.0', 'end').strip()
         if SHORTCUT not in warning:

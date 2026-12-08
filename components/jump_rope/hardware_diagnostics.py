@@ -1,4 +1,3 @@
-"""Bounded, read-only startup inventory. No screenshots or device activation."""
 import ctypes
 from ctypes import wintypes
 import hashlib
@@ -33,7 +32,6 @@ def system_status():
 
 
 def _windows_hardware():
-    # Fixed script, no shell interpolation or broad environment/process export.
     script = r"""$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[Text.UTF8Encoding]::new();
     $gpu=@(Get-CimInstance Win32_VideoController | Select-Object Name,DriverVersion,ConfigManagerErrorCode,Status);
     $cpu=@(Get-CimInstance Win32_Processor | Select-Object Name,NumberOfCores,NumberOfLogicalProcessors,MaxClockSpeed);

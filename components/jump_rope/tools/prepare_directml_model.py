@@ -1,4 +1,3 @@
-"""Preserve all learned weights; replace the fixed head's integer Mod for DML."""
 import hashlib,json
 from pathlib import Path
 import onnx
@@ -18,9 +17,6 @@ def prepare(root):
         divisor=by[n.input[1]]
         assert divisor.op_type=='Constant'
         assert numpy_helper.to_array(divisor.attribute[0].t).item()==2
-        # This frozen 640x640 two-class head constructs indices in [0,16799].
-        # Every value is exactly representable in FP32. Division by two, floor,
-        # multiplication and subtraction are exact throughout that range.
         a,b=n.input;prefix=n.name+'/directml';af=prefix+'/x';bf=prefix+'/y'
         q=prefix+'/q';f=prefix+'/floor';prod=prefix+'/product';rem=prefix+'/remainder'
         nodes.extend([

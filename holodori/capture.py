@@ -1,6 +1,3 @@
-"""Continuous DXGI capture of a visible, foreground game client on one display."""
-
-import ctypes
 from dataclasses import dataclass
 from threading import RLock
 import time
@@ -62,8 +59,6 @@ def open_camera(rect, target_fps, primary_only):
     from dxcam.core.output import Output
     from dxcam.util.io import enum_dxgi_adapters, enum_dxgi_outputs
 
-    # DXcam 0.3.0's public output_info lists resolutions without screen origins.
-    # Match the DXGI output's HMONITOR so equal-sized displays cannot be confused.
     for adapter in enum_dxgi_adapters():
         for raw_output in enum_dxgi_outputs(adapter):
             output = Output(raw_output)
@@ -83,7 +78,6 @@ def open_camera(rect, target_fps, primary_only):
 
 
 class ClientCapture:
-    """One region and a two-slot DXcam buffer owned by the active feature."""
 
     def __init__(self, hwnd, *, target_fps, primary_only=False):
         self.hwnd = hwnd
@@ -96,7 +90,6 @@ class ClientCapture:
         self._not_before = None
 
     def invalidate(self):
-        """Drop the cached image and release the output so a later read can reopen."""
         with self._lock:
             camera, self._camera = self._camera, None
             self._rect = None
@@ -121,12 +114,6 @@ class ClientCapture:
             raise
 
     def read(self, *, after=None, timeout=.12, stop_requested=lambda: False):
-        """Return an owned BGR image with its original DXGI timestamp, or None.
-
-        With no watermark a static page may reuse its latest valid screenshot.
-        A supplied watermark requires a newer desktop update. DXcam emits
-        timestamps in the Windows performance counter clock used by monotonic().
-        """
         with self._lock:
             if self._closed:
                 raise CaptureUnavailable("DXGI 擷取已關閉")
@@ -158,8 +145,6 @@ class ClientCapture:
                 if (timestamp is not None and timestamp > 0
                         and (after is None or timestamp > after)
                         and (self._not_before is None or timestamp > self._not_before)):
-                    # DXcam 0.3.0's buffered peek cannot enter one-shot mode
-                    # if the producer exits between the checks.
                     image = camera._peek_latest_buffered_frame(copy=True)
                     if (image is not None and camera.is_capturing
                             and timestamp == camera.latest_frame_time):

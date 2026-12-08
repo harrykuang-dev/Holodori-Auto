@@ -1,4 +1,3 @@
-"""Offline model installation tests. No game or upstream runtime is imported."""
 import hashlib
 import io
 import json

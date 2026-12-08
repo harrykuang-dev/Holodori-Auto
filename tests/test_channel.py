@@ -1,4 +1,3 @@
-"""Keep IPC atomic when Windows briefly locks the destination file."""
 from pathlib import Path
 import tempfile
 import unittest

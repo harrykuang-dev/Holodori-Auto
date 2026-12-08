@@ -1,4 +1,3 @@
-"""Minimized-start regressions; no desktop capture or input is performed."""
 from types import SimpleNamespace
 import pytest
 import win32process

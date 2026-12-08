@@ -1,4 +1,3 @@
-"""Verify custom counts, cooperative stops and capture without MP4 encoding."""
 from pathlib import Path
 import os
 import sys
@@ -144,7 +143,7 @@ class Controls(unittest.TestCase):
             self.assertEqual(launcher.toggle_path.read_text(), '0')
             launcher.root.callbacks.pop()()
             self.assertEqual(launcher.toggle_path.read_text(), '1')
-            launcher.publish_toggle()  # Duplicate retry is harmless.
+            launcher.publish_toggle()
 
     def test_shortcut_help_preserves_escape_inside_start_binding(self):
         class Value:

@@ -1,4 +1,3 @@
-"""Observed actor state and actual input history."""
 from collections import deque
 class JumpController:
 

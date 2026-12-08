@@ -1,4 +1,3 @@
-"""Offline fixtures with actual master-data tints, not live screenshots."""
 import cv2
 import numpy as np
 from test_bot_vision import action_button, close_x, color, bite_frame, track_frame

@@ -1,10 +1,3 @@
-"""Vision-based auto fishing for hololive-Dreams on Windows.
-
-The bot watches the game's client area, clicks the short-lived TAP prompt, and
-uses feedback control during the reeling minigame.  It does not read or modify
-game memory.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -40,7 +33,6 @@ from app_settings import parse_stop_hotkey, stop_hotkey_pressed
 
 
 def find_game_window(title):
-    """Window lookup without holding Python's GIL during native calls."""
     return find_window(title, prefer_foreground=True)
 
 
@@ -100,11 +92,6 @@ class MouseController:
             self.input_move_count = getattr(self,'input_move_count',0)+1
 
     def gameplay_point(self, width: int, height: int) -> tuple[float, float]:
-        """TAP and reeling accept any client point; no UI target to locate.
-
-        Reuse the cursor if it is safely inside the captured client, otherwise
-        choose its centre. _move_client still checks geometry and occlusion.
-        """
         x1,y1,x2,y2 = self.window._capture_rect
         x,y = win32api.GetCursorPos()
         if x1 <= x < x2 and y1 <= y < y2:
@@ -134,8 +121,6 @@ class MouseController:
         if win32gui.GetForegroundWindow() != self.window.hwnd:
             self.release()
             return
-        # A bookkeeping flag is not proof Windows still has the button down
-        # (e.g. an external release). Re-arm rather than silently doing nothing.
         if self.held and win32api.GetAsyncKeyState(win32con.VK_LBUTTON) & 0x8000:
             return
         self.held = False
@@ -162,8 +147,6 @@ class MouseController:
             move_cursor(self.original_position)
         except Exception:
             pass
-
-
 
 
 def annotate(frame: np.ndarray, detection: Detection, state: str) -> np.ndarray:
@@ -226,7 +209,6 @@ def run(
 
     def startup(key):
         message = msg(key)
-        # Stage messages are GUI-only; retain legacy CLI callback ordering.
         if getattr(args,'start_source',None):
             startup_log(message, getattr(args,'debug_dir',None))
             emit(message)
@@ -347,8 +329,6 @@ def run(
                     recovery.reset()
                 if packet is None or d.track_present or d.tap:
                     continue
-                # The latest pixels can still show a static navigation button.
-                # Its settle/retry timers do not advance TAP or tracking state.
                 action = navigation_action(d, capture_end)
                 if action == 'blocked':
                     emit(msg('retry_stop', scene=labels.get(d.scene,d.scene)))
@@ -391,8 +371,6 @@ def run(
             control_error = None
             control_mode = ""
             rearm = False
-            # Feed all scenes to navigation so disappearance confirms the
-            # previous UI action. No one-shot action_armed latch.
             action = navigation_action(d,now) if fresh or (d.action_button and not d.tap and not d.track_present) else None
             if d.track_present:
                 if not minigame_seen:
@@ -481,7 +459,6 @@ def run(
                 diagnostics.submit(f"{frame_count:08d}_error_{d.scene}.jpg",frame,d)
         raise
     finally:
-        # Always release input before waiting for diagnostics or making a ZIP.
         try:
             mouse.close()
         finally:

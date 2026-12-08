@@ -1,8 +1,3 @@
-"""High-resolution interruptible Windows wait; no busy loop or timer-rate change.
-
-CreateWaitableTimerExW(HIGH_RESOLUTION) wakes the existing single UP owner.
-The wake event interrupts a wait for stop/reset; handles close after join.
-"""
 import ctypes
 from ctypes import wintypes
 import math

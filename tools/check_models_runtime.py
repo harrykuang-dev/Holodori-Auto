@@ -84,7 +84,6 @@ def check_one(model: str, expected: dict, directory: Path, *,
         checked["manifest_verified"] = True
         return checked
     finally:
-        # Own the complete worker tree, including any venv launcher descendants.
         job.Close()
         if process is not None and process.poll() is None:
             try:

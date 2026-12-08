@@ -1,4 +1,3 @@
-"""Offline opening & proven winning-strategy book for 3×4 and 4×4 Raft Chess."""
 from __future__ import annotations
 
 from collections import Counter
@@ -30,7 +29,6 @@ def book_path() -> Path:
 
 
 def encode_key(position: Position) -> tuple[int, int]:
-    """Encode Position as (board_u64, meta_u32) matching native_search.encode()."""
     n = len(position.board)
     if n not in (12, 16) or position.turn not in (1, -1):
         raise ValueError("Expected a 3x4 or 4x4 Raft position with a valid turn")
@@ -60,7 +58,6 @@ def decode_action(action: int) -> Move:
 
 
 def mirror_position(position: Position) -> Position:
-    """Vertically flip rows (row r <-> rows - 1 - r); Raft Chess rules are vertically symmetric."""
     rows = position.rows
     flipped = []
     for r in range(rows - 1, -1, -1):
@@ -78,7 +75,6 @@ def mirror_move(move: Move, rows: int) -> Move:
 
 
 def save_book(path: Path, entries: dict[tuple[int, int], tuple[int, bool, int]]) -> int:
-    """Write entries {(board_u64, meta_u32): (action_u16, is_proven, plies_or_depth)} to zlib binary."""
     items = sorted(entries.items(), key=lambda kv: (kv[0][1], kv[0][0]))
     n = len(items)
     boards = np.empty(n, dtype="<u8")
@@ -104,7 +100,6 @@ def save_book(path: Path, entries: dict[tuple[int, int], tuple[int, bool, int]])
 
 
 class OpeningBook:
-    """Compact sorted-array offline book with O(log N) lookup and vertical symmetry support."""
 
     def __init__(self, boards: np.ndarray, metas: np.ndarray, actions: np.ndarray, infos: np.ndarray):
         self.boards = boards
@@ -155,7 +150,6 @@ class OpeningBook:
         return action, bool(info & _PROVEN_FLAG), int(info & _DEPTH_MASK)
 
     def lookup(self, position: Position, history=()):
-        """Return (outcome, plies_or_depth, [move], source) if position (or its mirror) is in book."""
         if len(position.board) not in (12, 16) or terminal(position) is not None:
             return None
         try:
@@ -178,7 +172,6 @@ class OpeningBook:
         if mirrored:
             move = mirror_move(move, position.rows)
 
-        # Verify legality and avoid triggering a 3-fold repetition draw against history.
         if move not in set(moves(position)):
             return None
         child = position.next(move)
@@ -194,7 +187,6 @@ class OpeningBook:
 
 
 def get_book() -> OpeningBook | None:
-    """Load the bundled offline book lazily (cached in-process)."""
     global _LOADED_BOOK
     with _BOOK_LOCK:
         if _LOADED_BOOK is None:
@@ -210,7 +202,6 @@ def get_book() -> OpeningBook | None:
 
 
 def reload_book() -> OpeningBook | None:
-    """Force reload of the offline book (useful after rebuilding during development/tests)."""
     global _LOADED_BOOK
     with _BOOK_LOCK:
         _LOADED_BOOK = None

@@ -1,4 +1,3 @@
-"""Regress the reported Japanese initial prompt through recognition and play."""
 import contextlib
 import io
 from pathlib import Path
@@ -65,8 +64,6 @@ class ChallengePromptTests(unittest.TestCase):
                         self.assertEqual(policy.expected_cash,800)
 
     def test_initial_and_success_caption_competition_in_existing_game_languages(self):
-        # Composite crops exercise text overlap across all bundled alphabets.
-        # These are not claimed as full-game recordings in each language.
         for language in ('en','tw','ja','zh'):
             for kind in ('chance','success'):
                 with self.subTest(language=language,kind=kind):

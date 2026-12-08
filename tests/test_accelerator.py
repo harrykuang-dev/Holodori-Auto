@@ -1,4 +1,3 @@
-"""Validate the shared TensorRT component before it can affect a feature."""
 import ctypes
 import json
 from pathlib import Path

@@ -1,4 +1,3 @@
-"""Exercise selection before and after the first confirmed dish."""
 from collections import Counter
 from pathlib import Path
 import sys

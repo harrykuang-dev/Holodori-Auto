@@ -1,4 +1,3 @@
-"""Resource-layout regression checks; no upstream runtime or game is started."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -65,7 +64,6 @@ class BuildAssetTests(unittest.TestCase):
             with self.subTest(alias=alias):
                 self.assertEqual((stage / alias).read_bytes(), self.contents["components/high_low/" + alias])
                 self.assertIn((str(stage / alias), Path(alias).parent.as_posix()), data)
-        # Python namespaces and unrelated component artwork stay isolated.
         for flattened in ("main_ui.py", "auto_bot.py", "gui.py", "assets/fishing-hook.png"):
             self.assertFalse((stage / flattened).exists())
 

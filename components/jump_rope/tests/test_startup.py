@@ -1,5 +1,3 @@
-"""Startup menu recognition and one-way navigation safety checks."""
-
 from pathlib import Path
 
 import cv2

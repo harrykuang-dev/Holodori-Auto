@@ -1,4 +1,3 @@
-"""Six-language UI; game nouns verified against extracted master tables."""
 APP_VERSION = '1.1.4'
 LANGUAGES = {'English':'en', '繁體中文':'tw', '日本語':'ja', '한국어':'ko', 'Indonesian':'id', '简体中文':'zh'}
 TEXT = {

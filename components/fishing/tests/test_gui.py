@@ -84,8 +84,6 @@ class GuiConfigurationTests(unittest.TestCase):
         args = FishingApp.bot_args('zh-TW')
         args.target_catches = 2
         args.fps = 1000
-        # Ignore the result from before startup, ignore duplicate cards,
-        # and still reach the total target after an unconfirmed middle round.
         sequence = [Detection(catch_result=True), Detection(track_present=True),
                     Detection(catch_result=True), Detection(catch_result=True),
                     Detection(tap=True), Detection(track_present=True),

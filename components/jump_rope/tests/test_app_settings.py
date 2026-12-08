@@ -1,4 +1,3 @@
-"""Regression coverage for physical shortcut capture on Windows Tk."""
 import pytest
 
 from app_settings import captured_hotkey

@@ -1,12 +1,14 @@
-"""Shared Fluent ttk styling and supersampled artwork for the host and features."""
-
 import os
 from pathlib import Path
+import tkinter as tk
 from tkinter import font as tkfont, ttk
 from PIL import Image, ImageDraw, ImageFont, ImageTk
 
 BG, SURFACE, TEXT, MUTED = '#F5F5F5', '#FFFFFF', '#242424', '#616161'
 BORDER, CARD_BORDER = '#D1D1D1', '#E5E5E5'
+PAGE_MARGIN = 12
+CARD_GAP = 10
+CARD_PADDING = (16, 12)
 
 UI_FONT = 'Segoe UI'
 _UI_FONT_FALLBACKS = (UI_FONT, 'Microsoft YaHei UI', 'Microsoft JhengHei UI', 'Arial')
@@ -29,7 +31,6 @@ _FONT_ROLE_NAMES = {
 
 
 def resolve_ui_font(root):
-    """Return the primary UI font family if installed, with minimal system fallback."""
     cached = getattr(root, '_holodori_ui_font', None)
     if cached:
         return cached
@@ -48,12 +49,10 @@ def resolve_ui_font(root):
 
 
 def ui_font_name(role='body'):
-    """Return the Tk named font for a semantic UI role."""
     return _FONT_ROLE_NAMES[role]
 
 
 def configure_ui_fonts(root, *, dpi=None):
-    """Configure all standard and semantic Tk named fonts using unified +pt sizing."""
     if dpi is not None:
         root.tk.call('tk', 'scaling', dpi / 72)
     family = resolve_ui_font(root)
@@ -90,6 +89,85 @@ def _load_symbol_font(size_px):
     return ImageFont.load_default()
 
 
+def build_developer_help_dialog(
+    root,
+    px,
+    theme,
+    *,
+    title,
+    heading,
+    body,
+    folder_intro=None,
+    folder_text,
+    on_open_folder,
+    detail,
+    project_heading,
+    project_url,
+    on_open_project,
+    close_text,
+    on_close,
+    link_color='#0067C0',
+    close_style='Primary.TButton',
+    wrap_dp=440,
+    icon_path=None,
+    modal=False,
+):
+    dialog = tk.Toplevel(root)
+    dialog.withdraw()
+    dialog.title(title)
+    dialog.transient(root)
+    dialog.resizable(False, False)
+    dialog.configure(bg=BG)
+    if icon_path:
+        try:
+            dialog.iconbitmap(default=str(icon_path))
+        except tk.TclError:
+            pass
+    panel = ttk.Frame(dialog, name='panel', padding=px(20))
+    panel.pack(fill='both', expand=True)
+    wrap = min(px(wrap_dp), root.winfo_screenwidth() - px(80))
+
+    def bind_link(widget, callback):
+        for sequence in ('<Button-1>', '<Return>', '<space>'):
+            widget.bind(sequence, lambda _event, fn=callback: fn())
+
+    content = ttk.Frame(panel, name='content', style='Card.TFrame', padding=px(16))
+    content.pack(fill='x', pady=(0, px(12)))
+    ttk.Label(content, text=heading, style='Card.TLabel', font=theme.font('section')).pack(anchor='w', pady=(0, px(8)))
+    ttk.Label(content, name='body', text=body, style='CardMuted.TLabel', wraplength=wrap, justify='left').pack(anchor='w')
+    if folder_intro:
+        ttk.Label(content, text=folder_intro, style='CardMuted.TLabel', wraplength=wrap, justify='left').pack(anchor='w', pady=(px(10), 0))
+    folder_link = ttk.Label(
+        content, name='diagnostic_link', text=str(folder_text), style='Card.TLabel',
+        foreground=link_color, font=theme.font('link'), cursor='hand2', takefocus=True,
+        wraplength=wrap, justify='left',
+    )
+    folder_link.pack(anchor='w', pady=(px(4), 0))
+    bind_link(folder_link, on_open_folder)
+    ttk.Label(content, name='details', text=detail, style='CardMuted.TLabel', wraplength=wrap, justify='left').pack(anchor='w', pady=(px(10), 0))
+
+    project = ttk.Frame(panel, name='project', style='Card.TFrame', padding=px(16))
+    project.pack(fill='x', pady=(0, px(12)))
+    ttk.Label(project, name='project_label', text=project_heading, style='Card.TLabel', font=theme.font('section')).pack(anchor='w', pady=(0, px(8)))
+    project_link = ttk.Label(
+        project, name='project_link', text=project_url, style='Card.TLabel',
+        foreground=link_color, font=theme.font('link'), cursor='hand2', takefocus=True,
+        wraplength=wrap, justify='left',
+    )
+    project_link.pack(anchor='w')
+    bind_link(project_link, on_open_project)
+
+    close_button = ttk.Button(panel, text=close_text, style=close_style, command=on_close)
+    close_button.pack(anchor='e')
+    dialog.protocol('WM_DELETE_WINDOW', on_close)
+    dialog.bind('<Escape>', lambda _event: on_close())
+    center_dialog(root, dialog)
+    if modal:
+        dialog.grab_set()
+    close_button.focus_set()
+    return dialog
+
+
 def paint_photo(root, keepalive, size, unit, painter):
     canvas = Image.new('RGBA', tuple(dimension * 4 for dimension in size))
     painter(ImageDraw.Draw(canvas), canvas.size, unit * 4)
@@ -99,7 +177,6 @@ def paint_photo(root, keepalive, size, unit, painter):
 
 
 def center_dialog(root, dialog):
-    """Center a Tk Toplevel over its parent and clamp it inside the parent monitor's work area."""
     import ctypes
     from ctypes import wintypes
 
@@ -295,7 +372,6 @@ class FluentTheme:
         return {'font': ui_font_name('log'), 'padx': pad, 'pady': pad, 'spacing3': pad}
 
     def activate(self):
-        """Reapply cached layouts and configs after revisiting a DPI."""
         for name, layout in self.layouts.items():
             self.style.layout(name, layout)
             self.style.configure(name, **self.configs[name])
@@ -369,6 +445,32 @@ class FluentTheme:
               background=[('disabled', backdrop), ('pressed', backdrop), ('active', backdrop)],
               lightcolor=[('disabled', backdrop), ('pressed', backdrop), ('active', backdrop)],
               darkcolor=[('disabled', backdrop), ('pressed', backdrop), ('active', backdrop)])
+
+    def tab_button(self, name, fill, hover, pressed, focus_border, *, backdrop=BG):
+        normal = self.rounded(fill, fill, 6, backdrop, (48, 48))
+        hot = self.rounded(hover, hover, 6, backdrop, (48, 48))
+        down = self.rounded(pressed, pressed, 6, backdrop, (48, 48))
+        focused = self.rounded(fill, focus_border, 6, backdrop, (48, 48))
+        elem = self._create_element(
+            f'{name}.tab', normal, ('pressed', down), ('active', hot), ('focus', focused),
+            border=self.px(6), width=self.px(16), height=self.px(16),
+            padding=(self.px(1), self.px(7)),
+        )
+        s = self.style
+        s.layout(f'{name}.TButton', [(elem, {'sticky': 'nswe', 'children': [
+            ('Button.padding', {'sticky': 'nswe', 'children': [('Button.label', {'sticky': 'nswe'})]})]})])
+        s.configure(
+            f'{name}.TButton', foreground=TEXT, background=backdrop,
+            lightcolor=backdrop, darkcolor=backdrop, bordercolor=backdrop,
+            relief='flat', padding=0, borderwidth=0, width=0,
+            anchor='n', justify='center', font=self.base_font,
+        )
+        s.map(
+            f'{name}.TButton', foreground=[('disabled', self.disabled_fg)],
+            background=[('disabled', backdrop), ('pressed', backdrop), ('active', backdrop)],
+            lightcolor=[('disabled', backdrop), ('pressed', backdrop), ('active', backdrop)],
+            darkcolor=[('disabled', backdrop), ('pressed', backdrop), ('active', backdrop)],
+        )
 
     def icon(self, kind, color, size=16):
         def paint(draw, dimensions, unit):

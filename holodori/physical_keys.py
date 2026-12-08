@@ -1,4 +1,3 @@
-"""Physical Windows shortcuts, adapted from Jump Rope Auto (MIT)."""
 # Notice: components/high_low/licenses/jump-rope-MIT.txt
 
 import re
@@ -19,7 +18,6 @@ NAMED_KEYS['ESCAPE'] = 0x1B
 
 
 def canonical_hotkey(value):
-    """Format any valid shortcut in standard CamelCase with canonical modifier order."""
     modifiers, keycode = parse_stop_hotkey(value)
     if 0x70 <= keycode <= 0x87:
         key = f'F{keycode - 0x70 + 1}'
@@ -60,12 +58,11 @@ def parse_stop_hotkey(value):
 
 
 def captured_hotkey(keysym,state=0,keycode=0):
-    """Convert a Tk/Windows KeyPress to a physical key, not typed characters."""
     if keysym in ('Shift_L','Shift_R','Control_L','Control_R','Alt_L','Alt_R',
                   'Meta_L','Meta_R','Super_L','Super_R','Win_L','Win_R') or state&0x40:
         return None
     if 0x30<=keycode<=0x39 or 0x41<=keycode<=0x5A:
-        key = chr(keycode)  # Shift+1 remains Shift+1, not the character '!'.
+        key = chr(keycode)
     elif 0x60<=keycode<=0x69:
         key = f'Num{keycode-0x60}'
     elif keycode in CANONICAL_NAMED_KEYS:
@@ -78,7 +75,6 @@ def captured_hotkey(keysym,state=0,keycode=0):
         key = aliases.get(keysym,keysym)
     modifiers = []
     if state&0x04: modifiers.append('Ctrl')
-    # Windows Tk uses 0x8 for Num Lock, not Alt (the X11 Mod1 bit).
     if state&0x20000: modifiers.append('Alt')
     if state&0x01: modifiers.append('Shift')
     value = '+'.join([*modifiers,key])
@@ -90,8 +86,6 @@ def hotkeys_conflict(first, second):
     first_modifiers, first_key = parse_stop_hotkey(first)
     second_modifiers, second_key = parse_stop_hotkey(second)
     first_set, second_set = set(first_modifiers), set(second_modifiers)
-    # Worker stop polling accepts extra held modifiers, so a bare key overlaps
-    # with any modified combination of the same key during gameplay.
     return first_key == second_key and (first_set <= second_set or second_set <= first_set)
 
 
@@ -105,7 +99,6 @@ def stop_hotkey_pressed(value, get_state):
 
 
 class StartHotkey:
-    """Consume held keys even when disabled; only a fresh press can start."""
     def __init__(self):
         self.binding = None
         self.armed = False

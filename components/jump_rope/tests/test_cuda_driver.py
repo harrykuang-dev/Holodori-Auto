@@ -1,4 +1,3 @@
-"""Driver resource ownership tests without loading CUDA or touching the game."""
 import ctypes as C
 from types import SimpleNamespace
 import numpy as np

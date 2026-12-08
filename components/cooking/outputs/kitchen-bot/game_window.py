@@ -1,4 +1,3 @@
-"""Request game activation from the launcher's explicit Start action."""
 import ctypes
 from holodori.windows import find_window, request_foreground
 from ctypes import wintypes
@@ -23,11 +22,6 @@ def _user32():
 
 
 def request_game_foreground(title=GAME_TITLE, *, user32=None):
-    """Make one best-effort request; the worker still verifies actual focus.
-
-    Call on the GUI thread receiving Start, while it has foreground permission.
-    No synthetic keys, input-queue attachment, or repeated focus stealing.
-    """
     try:
         user32 = _user32() if user32 is None else user32
         window = find_window(title, user32=user32)

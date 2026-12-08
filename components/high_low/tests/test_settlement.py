@@ -12,8 +12,6 @@ from daily_accounting import net_profit
 
 class SettlementTests(unittest.TestCase):
     def replay(self, frames):
-        # Execute the real accounting branches without importing Windows/OCR
-        # dependencies or allowing mouse input and ledger file writes.
         tree = ast.parse((Path(__file__).resolve().parents[1] / 'auto_bot.py').read_text(encoding='utf-8'))
         loop = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == '_play_loop')
         reset = next(n for n in ast.walk(loop) if isinstance(n, ast.If)

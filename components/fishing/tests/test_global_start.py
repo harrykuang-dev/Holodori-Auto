@@ -1,4 +1,3 @@
-"""Native messages go to our own thread; no keyboard/game input is sent."""
 import ctypes
 from ctypes import wintypes
 import threading
@@ -34,7 +33,6 @@ class GlobalStartTests(unittest.TestCase):
         self.assertEqual(windows_hotkey('Alt+Ctrl+Q'),windows_hotkey('Ctrl+Alt+Q'))
 
     def test_native_message_starts_worker_without_processing_tk_events(self):
-        # This unusual shortcut avoids taking a key the user normally uses.
         key='Ctrl+Alt+Shift+F23'
         root=tk.Tk(); root.withdraw()
         seen=threading.Event(); release=threading.Event(); ready=threading.Event()
@@ -53,21 +51,19 @@ class GlobalStartTests(unittest.TestCase):
                 listener.configure(value=key);listener.start()
                 self.assertTrue(ready.wait(1));self.assertTrue(registrations[-1][1],registrations)
                 post_hotkey(listener,key)
-                # Deliberately never call root.update()/mainloop here.
                 self.assertTrue(seen.wait(1),'Start depended on the Tk event loop')
                 self.assertEqual(calls[0][0].stop_hotkey,'F10')
                 self.assertEqual(calls[0][0].target_catches,7)
                 self.assertEqual(calls[0][0].start_source,'hotkey')
                 self.assertNotEqual(calls[0][1],threading.get_ident())
                 post_hotkey(listener,key);time.sleep(.04)
-                self.assertEqual(len(calls),1)  # Already running, no duplicate.
+                self.assertEqual(len(calls),1)
                 old_id=app._run_id
                 release.set();app.worker.join(1);self.assertFalse(app.worker.is_alive())
                 seen.clear();post_hotkey(listener,key)
                 self.assertTrue(seen.wait(1));app.worker.join(1)
                 self.assertEqual(len(calls),2)
                 app.messages.put((old_id,'progress',{'catches':99}))
-                # Only now let the GUI consume its messages; old run ignored.
                 app._poll()
                 self.assertEqual(app._display_run_id,app._run_id)
                 self.assertEqual(app.counter.total,0)

@@ -1,6 +1,3 @@
-"""Confirm result amounts after the count-up animation, without game strategy."""
-
-
 class SettlementReader:
     def __init__(self):
         self.reset()
@@ -14,7 +11,6 @@ class SettlementReader:
     def observe(self, amount, now, expected=None):
         if self.started is None:
             self.started = now
-        # Never reuse samples collected during the initial animation window.
         if (now - self.started < 1.5 or amount <= 0
                 or (expected is not None and amount != expected)):
             self.candidate = self.since = None

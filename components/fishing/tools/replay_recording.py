@@ -1,4 +1,3 @@
-"""Replay desktop recordings offline using their visible game title bar."""
 import argparse
 import csv
 import json
@@ -95,8 +94,6 @@ def main():
             if frame is None or frame.size == 0:
                 continue
             d = analyze(frame)
-            # Simulation only: these controllers return decisions; this tool
-            # never constructs a Windows input runtime or sends clicks.
             action = navigation.update(d,index/fps)
             nav_click = isinstance(action,tuple) and not d.track_present
             hook_click = bite_guard.update(d,index/fps) and not d.track_present and not nav_click
@@ -108,7 +105,6 @@ def main():
             metrics['catch_result_frames'] += int(d.catch_result)
             if old_analyze:
                 old = old_analyze(frame)
-                # Early baselines predate scene labels used by Navigation.
                 if not hasattr(old, 'scene'):
                     old.scene = 'action' if old.action_button else 'unknown'
                 metrics['baseline_track_frames'] += int(old.track_present)

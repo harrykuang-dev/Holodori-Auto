@@ -1,4 +1,3 @@
-"""A single visual detector; no controller, screenshot or desktop side effects."""
 from dataclasses import dataclass
 import time
 import cv2
@@ -25,7 +24,6 @@ def letterbox(image,size):
 
 
 def packed_letterbox_into(image,size,bgr,rgb):
-    """Same resize/padding as letterbox; reuse uint8 storage, leave normalization to GPU."""
     if image.ndim!=3 or image.shape[2]!=3 or image.dtype!=np.uint8 or min(image.shape[:2])<1:
         raise ValueError('Expected a nonempty uint8 BGR image')
     if bgr.shape!=(size,size,3) or rgb.shape!=bgr.shape or bgr.dtype!=np.uint8 or rgb.dtype!=np.uint8:
@@ -54,7 +52,6 @@ def decode_e2e(output,transform,confidence=.5,classes=(0,)):
     return accepted
 
 class DirectMLRopeDetector:
-    """Hardware DirectML only: reject CPU graph placement and EP retry."""
     backend = 'onnx-directml'
 
     def __init__(self, weights, *, size=640, device_id=None, confidence=.15, classes=(0,1),profile_prefix=None):

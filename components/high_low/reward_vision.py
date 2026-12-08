@@ -1,10 +1,8 @@
-"""Read yellow challenge amounts without including the wallet coin below."""
 import cv2
 import numpy as np
 
 
 def result_number_image(img, zone):
-    """Isolate cyan result digits, excluding the grey unit and caption."""
     x, y, w, h = zone
     roi = img[y:y+h, x:x+w]
     if roi.size == 0:
@@ -32,7 +30,6 @@ def read_result_number(img, zone, ocr):
         return 0
     _, encoded = cv2.imencode('.png', prepared)
     text = ocr.classification(encoded.tobytes()).strip()
-    # Reject mixed text rather than silently dropping a missing zero (40o -> 40).
     return int(text) if text.isascii() and text.isdigit() else 0
 
 
@@ -49,8 +46,6 @@ def challenge_number_image(img, zone):
                   and stats[i, cv2.CC_STAT_AREA] >= 30]
     if not components:
         return None
-    # Digits share a baseline. Do not let an unrelated yellow coin expand
-    # the crop to several lines, which made the old OCR read 800 as 0/8/9.
     groups = []
     for _, (_, yy, _, hh, _) in components:
         group = [(i, s) for i, s in components

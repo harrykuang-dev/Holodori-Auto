@@ -1,4 +1,3 @@
-"""Track an ingredient patch between already-recorded frames before clicking."""
 import cv2,numpy as np,time
 def adjusted_point(old,old_stamp,current,current_stamp,point,lead=.10,max_extrapolation=None,details=False,diagnostics=None):
     started=time.perf_counter()
@@ -20,12 +19,9 @@ def adjusted_point(old,old_stamp,current,current_stamp,point,lead=.10,max_extrap
     good=(status.ravel()>0)&(back_status.ravel()>0)&(error.ravel()<18)&(np.linalg.norm(backward-grid,axis=2).ravel()<1.5)
     if diagnostics is not None:diagnostics.update(valid_points=int(good.sum()),status_points=int(((status.ravel()>0)&(back_status.ravel()>0)).sum()),error_points=int((error.ravel()<18).sum()),roundtrip_points=int((np.linalg.norm(backward-grid,axis=2).ravel()<1.5).sum()))
     if good.sum()<3:
-        # A flat, unchanged patch has no trackable texture but is stationary.
         aa=old[max(0,y-radius):min(h,y+radius),max(0,x-radius):min(w,x+radius)]
         bb=current[max(0,y-radius):min(h,y+radius),max(0,x-radius):min(w,x+radius)]
         if aa.size and np.mean(np.abs(aa.astype(float)-bb.astype(float)))<3:
-            # A white center alone can stay unchanged while its boundary moves.
-            # Only this low-texture fallback examines the surrounding 96px patch.
             boundary_radius=48
             left=old[max(0,y-boundary_radius):min(h,y+boundary_radius),max(0,x-boundary_radius):min(w,x+boundary_radius)]
             right=current[max(0,y-boundary_radius):min(h,y+boundary_radius),max(0,x-boundary_radius):min(w,x+boundary_radius)]
@@ -38,7 +34,6 @@ def adjusted_point(old,old_stamp,current,current_stamp,point,lead=.10,max_extrap
     flows=(moved-grid).reshape(-1,2)[good];flow=np.median(flows,axis=0)
     if diagnostics is not None:diagnostics.update(flow=flow.tolist(),dispersion=float(np.median(np.linalg.norm(flows-flow,axis=1))))
     if np.median(np.linalg.norm(flows-flow,axis=1))>2.5 or np.linalg.norm(flow)>70:return reject('inconsistent_or_large_flow')
-    # Include current capture age, cursor settling, and one Unity render frame.
     extrapolation=flow*min(.18,max(0,lead))/(current_stamp-old_stamp)
     if diagnostics is not None:diagnostics['extrapolation_pixels']=float(np.linalg.norm(extrapolation))
     if max_extrapolation is not None and np.linalg.norm(extrapolation)>max_extrapolation:return reject('extrapolation_limit')

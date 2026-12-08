@@ -49,8 +49,6 @@ class TemporalControlTests(unittest.TestCase):
 
     def test_momentum_and_small_bar_trigger_early_braking(self):
         controller = ReelControl(.20)
-        # Still below the fish but moving upward rapidly: release before
-        # reaching its centre instead of continuing a long hold.
         pressed,mode,_ = controller.decide(Tracking(365,350,40,-300,0),700)
         self.assertFalse(pressed)
         self.assertEqual(mode,'release')

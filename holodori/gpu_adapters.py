@@ -1,4 +1,3 @@
-"""DXGI hardware enumeration for DirectML, without CUDA or Torch imports."""
 import ctypes
 from ctypes import wintypes
 import uuid

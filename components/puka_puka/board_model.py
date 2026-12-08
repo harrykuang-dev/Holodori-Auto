@@ -1,4 +1,3 @@
-"""Grid-context ONNX board recognition for 3x4 and 4x4 Raft Chess."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -16,9 +15,8 @@ MODEL_FILENAME = "raft-board.onnx"
 HAT_H, HAT_W = 64, 128
 DECK_SIZE = 64
 MAX_TILES = 16
-NUM_CLASSES = 11  # Piece codes -5..+5 mapped as index = piece + 5.
+NUM_CLASSES = 11
 
-# Non-clipping hat crop rows: (y0, y1, half_width) centered at vision.point(i, rows=rows)[0].
 HAT_BOXES = {
     3: (
         (38, 148, 122),
@@ -45,7 +43,7 @@ _model_sha = None
 
 @dataclass(frozen=True)
 class BoardPrediction:
-    probabilities: np.ndarray  # shape (rows * 4, 11), float32
+    probabilities: np.ndarray
     latency_ms: float
 
 
@@ -69,7 +67,6 @@ def model_sha256() -> str | None:
 
 
 def session():
-    """Return the cached ONNX Runtime CPU session, or None if unavailable."""
     global _session
     with _session_lock:
         if _session is not None:
@@ -99,7 +96,6 @@ def session():
 
 
 def reset_session() -> None:
-    """Clear the cached session (for unit tests)."""
     global _session, _model_sha
     with _session_lock:
         _session = None
@@ -107,7 +103,6 @@ def reset_session() -> None:
 
 
 def warmup_board_model() -> bool:
-    """Load and warm up the ONNX board model on synthetic arrays before play."""
     model = session()
     if model is None:
         return False
@@ -123,13 +118,11 @@ def warmup_board_model() -> bool:
 
 
 def hat_box(index: int, rows: int, x: int) -> tuple[int, int, int, int]:
-    """Return (x0, y0, x1, y1) hat crop bounds in canonical 1626x915 coordinates."""
     y0, y1, dx = HAT_BOXES[rows][index // 4]
     return x - dx, y0, x + dx, y1
 
 
 def extract_board_inputs(frame: np.ndarray, rows: int, *, point_fn, tile_fn):
-    """Build padded (1, 16, ...) uint8 RGB hat/deck tensors and float32 row_mask."""
     hats = np.zeros((1, MAX_TILES, 3, HAT_H, HAT_W), dtype=np.uint8)
     decks = np.zeros((1, MAX_TILES, 3, DECK_SIZE, DECK_SIZE), dtype=np.uint8)
     mask = np.zeros((1, MAX_TILES), dtype=np.float32)
@@ -146,7 +139,6 @@ def extract_board_inputs(frame: np.ndarray, rows: int, *, point_fn, tile_fn):
 
 
 def predict_probabilities(frame: np.ndarray, rows: int, *, point_fn, tile_fn) -> BoardPrediction | None:
-    """Run grid-context inference and return (rows*4, 11) piece probabilities + latency ms."""
     model = session()
     if model is None:
         return None
@@ -173,7 +165,6 @@ def decode_probabilities(
     min_prob: float = DEFAULT_MIN_PROB,
     min_margin: float = DEFAULT_MIN_MARGIN,
 ) -> tuple[int | None, ...]:
-    """Decode (N, 11) probabilities using both confidence and top1-top2 margin."""
     order = np.argsort(-probs, axis=1)
     top1_idx = order[:, 0]
     top2_idx = order[:, 1]
@@ -194,7 +185,6 @@ def fuse_probabilities(
     min_margin: float = FUSED_MIN_MARGIN,
     min_agreement: float = 0.75,
 ) -> tuple[tuple[int | None, ...], np.ndarray]:
-    """Fuse multi-frame (K, N, 11) probabilities in log-space and verify consistency."""
     stack = np.asarray(prob_sequence, dtype=np.float32)
     if stack.ndim != 3 or stack.shape[0] == 0:
         raise ValueError("Expected non-empty (K, N, 11) probability stack")
@@ -203,8 +193,8 @@ def fuse_probabilities(
     exp_vals = np.exp(shifted)
     fused = (exp_vals / exp_vals.sum(axis=1, keepdims=True)).astype(np.float32)
 
-    frame_top1 = stack.argmax(axis=2)  # (K, N)
-    fused_top1 = fused.argmax(axis=1)  # (N,)
+    frame_top1 = stack.argmax(axis=2)
+    fused_top1 = fused.argmax(axis=1)
     agreement = (frame_top1 == fused_top1[None, :]).mean(axis=0)
 
     raw = decode_probabilities(fused, min_prob=min_prob, min_margin=min_margin)
@@ -216,7 +206,6 @@ def fuse_probabilities(
 
 
 def summarize_probabilities(probs: np.ndarray, *, square_fn) -> dict:
-    """Build a compact diagnostic summary of per-tile top-3 classes, probabilities, and margins."""
     order = np.argsort(-probs, axis=1)
     tiles = []
     min_prob = 1.0

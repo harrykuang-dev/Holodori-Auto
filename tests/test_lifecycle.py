@@ -1,4 +1,3 @@
-"""Module process ownership tests without native windows or game input."""
 import io
 from pathlib import Path
 import tempfile

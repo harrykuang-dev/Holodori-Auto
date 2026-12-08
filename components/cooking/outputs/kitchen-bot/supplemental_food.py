@@ -1,4 +1,3 @@
-"""Work-only fallback detector. Existing food decisions retain their models."""
 import copy
 import time
 from pathlib import Path
@@ -13,7 +12,6 @@ TARGETS = {'onion', 'shrimp', 'tuna'}
 
 class SupplementalFood:
     def __init__(self, baseline, locator_path, classifier_path):
-        # Share normalization, screen state and the original box classifier.
         self.model = copy.copy(baseline)
         self.model.model = ModelSession(locator_path,baseline.runtime)
         self.model.point_classifier = IconClassifier(baseline.runtime, str(Path(classifier_path).resolve()))
@@ -66,7 +64,6 @@ class SupplementalFood:
             planner.__dict__ = after
             return action
         perception['supplement_candidates'] = extras
-        # Mark only candidates supplied by the new models, never old choices.
         for option in planner.food_options:
             if option['planned'].get('source') == 'supplement':
                 option['action']['source'] = 'supplement'
@@ -96,7 +93,6 @@ class SupplementalFood:
 
 
 class SelectedSupplement(SupplementalFood):
-    """On-demand localization, verified by the already loaded point model."""
     def __init__(self, baseline, locator_path):
         self.model = copy.copy(baseline)
         self.model.model = ModelSession(locator_path,baseline.runtime)

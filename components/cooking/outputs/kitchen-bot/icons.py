@@ -1,4 +1,3 @@
-"""Official icon matching with alpha masks, for order cards and tray slots."""
 from image_io import read_image
 from pathlib import Path
 import re,cv2,numpy as np
@@ -13,7 +12,6 @@ class Icons:
             im=read_image(str(p),cv2.IMREAD_UNCHANGED)
             if im is None:raise ValueError(f'Cannot decode ingredient template: {p}')
             ys,xs=np.where(im[:,:,3]>120);im=im[ys.min():ys.max()+1,xs.min():xs.max()+1]
-            # Height of actual visible object, not the transparent canvas.
             for height in [44,50,56,62,68,74,80,86,90]:
                 width=round(im.shape[1]*height/im.shape[0])
                 ref=cv2.resize(im,(width,height),interpolation=cv2.INTER_AREA)
@@ -39,7 +37,6 @@ class Icons:
                 valid=(abs(xx+ref.shape[1]/2-center[0])<10)&(abs(yy+ref.shape[0]/2-center[1])<12)
                 scores[~valid]=1e12
             _,_,loc,_=cv2.minMaxLoc(scores)
-            # Color error on foreground pixels distinguishes similar shapes.
             mse=float(scores[loc[1],loc[0]])/max(1,np.count_nonzero(mask)*3)
             score=1-np.sqrt(max(0,mse))/255
             rhsv=cv2.cvtColor(ref,cv2.COLOR_BGR2HSV)
@@ -61,7 +58,6 @@ class Icons:
         slots=[]
         for i in range(7):
             x=385+i*128;crop=canonical[750:842,x-50:x+50]
-            # Uniform cream slots have almost no edges in their central region.
             center=crop[15:80,12:86]
             gray=cv2.cvtColor(center,cv2.COLOR_BGR2GRAY)
             edges=cv2.Canny(gray,60,120)

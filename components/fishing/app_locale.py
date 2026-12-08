@@ -1,9 +1,3 @@
-"""User-facing wording for the six language names shown by hololive Dreams.
-
-Recognition stays image-based; selecting a language changes the assistant UI,
-messages and CLI wording, not the game's own setting.
-"""
-
 GAME_LANGUAGES = {
     "日本語": "ja",
     "English": "en",
@@ -237,7 +231,6 @@ for code,values in UI_TEXT.items():
     TEXT[code]['start'] = TEXT[code]['start'].replace('▶  ','')
     TEXT[code]['stop'] = TEXT[code]['stop'].replace('■  ','')
 
-# Keep an English label in every locale so the selector is discoverable.
 for code,label,prompt in (
     ('zh-TW','語言 / Language','請按下快捷鍵…'),
     ('zh-CN','语言 / Language','请按下快捷键…'),
@@ -296,7 +289,6 @@ for code, values in START_TEXT.items():
  TEXT[code].update(zip(('start_source','source_hotkey','source_button','hotkey_ready','hotkey_unavailable','startup_find','startup_activate','startup_prepare'),values))
 
 
-# Compact product labels shared by the six GUI languages.
 GUI_PRESENTATION = {
     'zh-TW': ('自動釣魚','等待開始','先進入游戲釣魚畫面，再點擊「開始」','目標釣獲數','不限','開始',
               '請選擇不限或輸入大於 0 的整數，並設定有效快捷鍵。'),
@@ -316,6 +308,5 @@ for code,values in GUI_PRESENTATION.items():
 
 
 def text(locale: str, key: str, **values) -> str:
-    """Return fully localized text; CLI 'auto' keeps the previous TW default."""
     entry = TEXT["zh-TW" if locale == "auto" else locale][key]
     return entry.format(**values)

@@ -96,7 +96,6 @@ class BiteVisionTests(unittest.TestCase):
         cv2.rectangle(f,(496,389),(504,410),(245,245,245),-1)
         cv2.circle(f,(500,424),5,(245,245,245),-1)
         self.assertTrue(analyze(f).tap)
-        # The asset fallback must also survive an unconfirmed water strip.
         water = f.copy()
         water[~np.any(water,axis=2)] = color(100,145,80)
         self.assertTrue(analyze(water).tap)
@@ -237,7 +236,6 @@ class PopupVisionTests(unittest.TestCase):
                 for letter,x in zip('GET',(430,473,516)):
                     cv2.putText(f,letter,(x,92),cv2.FONT_HERSHEY_SIMPLEX,1.5,(255,255,255),4)
                 action_button(f,(785,525),(945,575),hue=hue,value=126)
-                # Ina's button has a low-saturation fill and ornamental strokes.
                 hsv = cv2.cvtColor(f,cv2.COLOR_BGR2HSV)
                 roi = hsv[525:576,785:946]
                 roi[roi[:,:,1]>0,1] = saturation
@@ -246,7 +244,6 @@ class PopupVisionTests(unittest.TestCase):
                     d = analyze(f)
                     self.assertEqual(d.scene,'reward_continue')
                     self.assertGreater(d.action_button[0],785)
-                    # GET removal must prevent navigation through an overlay.
                     f[20:150] = 0
                     self.assertIsNone(analyze(f).action_button)
 
@@ -325,7 +322,6 @@ class PopupVisionTests(unittest.TestCase):
                 self.assertAlmostEqual(d.action_button[0],955*scale,delta=3)
                 self.assertAlmostEqual(d.action_button[1],55*scale,delta=3)
 
-        # A circular white hole without an X is not a close button.
         cv2.circle(f,(955,55),21,(255,255,255),-1)
         self.assertIsNone(analyze(f).action_button)
 
@@ -344,7 +340,6 @@ class PopupVisionTests(unittest.TestCase):
     def test_snowy_ready_screen_must_start_not_close_top_right_x(self):
         f = np.full((600,1000,3),245,np.uint8)
         cv2.rectangle(f,(580,0),(999,599),color(110,70,210),-1)
-        # Pale cards occupy most of the right panel, as in the report.
         cv2.rectangle(f,(615,155),(969,245),(245,245,245),-1)
         cv2.rectangle(f,(615,280),(969,485),(245,245,245),-1)
         close_x(f,(955,45))
@@ -355,7 +350,6 @@ class PopupVisionTests(unittest.TestCase):
                 self.assertEqual(d.scene,'action')
                 self.assertAlmostEqual(d.action_button[0],795*scale,delta=3)
                 self.assertGreater(d.action_button[1],500*scale)
-        # Without a verified Start button, do nothing instead of clicking X.
         f[500:] = color(110,70,210)
         self.assertIsNone(analyze(f).action_button)
 
@@ -408,7 +402,6 @@ class PopupVisionTests(unittest.TestCase):
         self.assertGreater(d.action_button[1],525)
         self.assertFalse(d.tap)
 
-        # An inset item-details modal can retain GET and Continue behind it.
         cv2.rectangle(f,(240,150),(770,500),(250,250,250),-1)
         close_x(f,(760,155))
         self.assertEqual(analyze(f).scene,'item_detail')

@@ -1,7 +1,3 @@
-"""Render existing ICO frames at native size and 3x for visual inspection.
-
-This is a QA contact sheet, not a source asset or an artwork editing tool.
-"""
 from pathlib import Path
 from PIL import Image, ImageDraw
 

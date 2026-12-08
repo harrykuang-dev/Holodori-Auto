@@ -1,4 +1,3 @@
-"""Live vision diagnostics recorder, annotated overlay renderer, and single-frame inspector."""
 from __future__ import annotations
 
 from collections import deque
@@ -68,7 +67,6 @@ _UNCONFIRMED_HAT_RE = re.compile(r"尚未確認\s*([A-D][1-4])\s*的棋帽")
 
 
 def ascii_label(text: str) -> str:
-    """Translate move labels and VisionError strings to crisp ASCII for OpenCV Hershey fonts."""
     if not text:
         return ""
     out = _UNCONFIRMED_HAT_RE.sub(r"unconfirmed_hat(\1)", str(text))
@@ -118,13 +116,11 @@ def render_board_overlay(
     move_label: str = "",
     candidates: list[dict] | None = None,
 ) -> np.ndarray:
-    """Render an annotated 1626x915 visual overlay highlighting confidences, runner-ups, and crops."""
     canvas = frame.copy()
     rows = inspection.get("rows")
     summary = inspection.get("summary")
     hands = inspection.get("hands") or [[], []]
 
-    # Top translucent status strip
     bar_h = 66
     overlay = canvas.copy()
     cv2.rectangle(overlay, (0, 0), (canvas.shape[1], bar_h), (18, 22, 28), -1)
@@ -174,17 +170,16 @@ def render_board_overlay(
             top2_prob = tile_info["top2_prob"]
 
             if p1 >= 0.95 and margin >= 0.80:
-                color = (60, 215, 95)   # green
+                color = (60, 215, 95)
             elif p1 >= 0.85 and margin >= 0.55:
-                color = (0, 200, 255)   # amber
+                color = (0, 200, 255)
             else:
-                color = (60, 70, 255)   # red
+                color = (60, 70, 255)
 
             quad = np.array(quads[idx], dtype=np.int32).reshape((-1, 1, 2))
             thickness = 4 if idx == worst_idx and p1 < 0.95 else 2
             cv2.polylines(canvas, [quad], True, color, thickness, cv2.LINE_AA)
 
-            # Draw hat crop box on flagged/low-confidence squares for immediate clip/occlusion diagnosis
             if p1 < 0.95 or margin < 0.80:
                 px, _ = vision.point(idx, rows=rows)
                 x0, y0, x1, y1 = hat_box(idx, rows, px)
@@ -233,7 +228,6 @@ def _serializable_inspection(inspection: dict) -> dict:
 
 
 class RaftDiagnosticsRecorder:
-    """Lightweight live session recorder with rolling frame ring buffer and auto anomaly snapshots."""
 
     def __init__(self, base: Path | None = None, *, label: str = "session"):
         self.root = (base or diagnostics_root()).resolve()
@@ -279,8 +273,6 @@ class RaftDiagnosticsRecorder:
         if isinstance(payload.get("latency_ms"), (int, float)):
             self.latencies_ms.append(float(payload["latency_ms"]))
         if kind == "reply_matched":
-            # Deduplicate identical high-confidence polls within the same stable_for burst
-            # while still recording every latency sample and every banner/low-conf transition.
             min_prob = payload.get("min_prob")
             key = (payload.get("rows"), payload.get("move"))
             with self._lock:
@@ -435,7 +427,6 @@ def capture_and_inspect_live(
     base: Path | None = None,
     save_files: bool = False,
 ) -> dict:
-    """Capture one live frame from the game window (zero clicks!), run model + solver, and optionally save files."""
     from win_window import GameWindow
 
     warmup_board_model()

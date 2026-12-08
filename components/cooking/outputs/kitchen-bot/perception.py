@@ -1,4 +1,3 @@
-"""Local image-to-decision perception worker; no desktop capture or input."""
 from image_io import read_image
 from pathlib import Path
 import sys,json,time
@@ -54,7 +53,6 @@ class Perception:
         result=self.model.infer(array,('labels','confidence'))
         return result['labels'][0],result['confidence'][0]
     def detect(self,canonical,top,scale):
-        # Include the lower rim where large food can protrude above the tray.
         board=canonical[175:735,318:1215]
         resized=cv2.resize(board,(448,280));labels,confidence=self.surface(resized)
         candidates=[]
@@ -126,9 +124,6 @@ class Perception:
                 local_crops=[canonical[max(0,c['cy']-32):min(864,c['cy']+32),max(0,c['cx']-32):min(1536,c['cx']+32)] for c in candidates]
                 local_checks=(self.point_classifier or self.classifier).classify(local_crops)
                 if self.human_point_model:
-                    # Ordinary human-point decisions do not use box predictions.
-                    # Compute boxes only when a same-food followup may need the
-                    # second agreement in place of strong surface segmentation.
                     strong_counts={}
                     for local in local_checks:
                         if local['score']>=.99:
@@ -138,7 +133,6 @@ class Perception:
                              if local['score']>=.99 and strong_counts.get(local['label'],0)>=2
                              and local['label'] in needed
                              and not (c['label']==local['label'] and c['confidence']>=.97)]
-                    # Small onion regions need a box check even for the last piece.
                     onion_active=any(card['label']=='onion' and (count['remaining'] is None or count['remaining']>0) for card,count in zip(recipe,counters))
                     if onion_active:
                         indices=sorted(set(indices)|{i for i,(c,local) in enumerate(zip(candidates,local_checks)) if local['label']=='onion' and local['score']>=.995 and 10<=c['radius']<20})
@@ -154,8 +148,6 @@ class Perception:
                 for c,check,local in zip(candidates,checks,local_checks):
                     c['surface_label']=c['label'];c['classifier']=check
                     c['local_classifier']=local
-                    # A bounding box may include another overlapping food. Keep
-                    # the pixel classification at the actual click point.
         for i,r in enumerate(recipe if debug and not fast else []):
             x=560+141*i
             crop=canonical[70:136,x+23:x+92]

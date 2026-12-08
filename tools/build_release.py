@@ -54,7 +54,6 @@ def sha256(path: Path) -> str:
 
 
 def runtime_file(relative: Path) -> bool:
-    """Keep original runtime bytes and notices; omit development artifacts."""
     name = relative.name.lower()
     if "license" in name or "notice" in name or name == "copying":
         return ".git" not in relative.parts
@@ -82,7 +81,6 @@ def runtime_sources() -> list[tuple[Path, Path]]:
 
 
 def external_imports(sources: list[tuple[Path, Path]]) -> list[str]:
-    """Discover dependencies without freezing colliding upstream module names."""
     python_files = [source for source, _ in sources if source.suffix == ".py"]
     local_names = {source.stem for source in python_files}
     local_names.update(source.parent.name for source in python_files if source.name == "__init__.py")
@@ -135,9 +133,6 @@ def validate_models() -> None:
 
 def stage_data(directory: Path, sources: list[tuple[Path, Path]]) -> list[tuple[str, str]]:
     staged = list(sources)
-    # High & Low resolves bundled artwork/templates from the bundle root.
-    # Keep that original resource layout alongside its unchanged source tree;
-    # changing sys._MEIPASS would break PyInstaller's package import paths.
     for source, relative in sources:
         parts = relative.parts
         if len(parts) > 2 and parts[:2] == ('components', 'high_low'):
@@ -296,7 +291,6 @@ def build(output: Path, *, spec_only: bool, create_zip: bool) -> None:
             print(f"Portable archive: {archive_bundle(output)}")
     finally:
         if not spec_only:
-            # This directory was created uniquely by this invocation under ROOT/work.
             resolved = staging.resolve()
             if resolved.parent == work.resolve() and resolved.name.startswith("release-"):
                 shutil.rmtree(resolved)

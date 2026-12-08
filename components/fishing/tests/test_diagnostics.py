@@ -52,7 +52,6 @@ class DiagnosticsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, patch('diagnostics.IMAGE_COUNT',3):
             frame = np.zeros((30,40,3),np.uint8)
             writer = DiagnosticWriter(folder)
-            # Wait deterministically for each job, without depending on timing.
             for i in range(5):
                 writer.submit(f'{i}.jpg',frame)
                 with writer._condition:

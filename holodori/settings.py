@@ -1,8 +1,3 @@
-"""Shared interface language and physical shortcuts for Holodori-Auto.
-
-Shared preferences have their own directory. High & Low preferences seed
-the first launch when available.
-"""
 from __future__ import annotations
 
 from holodori.storage import write_json
@@ -47,11 +42,6 @@ def _read_settings(path: Path) -> dict:
 
 
 def load_settings() -> dict:
-    """Read shared preferences, optionally seed from valid legacy preferences.
-
-    Loading never writes files. A damaged existing shared file falls back to
-    defaults; only an absent shared file permits first-launch legacy seeding.
-    """
     try:
         return _read_settings(settings_path())
     except FileNotFoundError:
@@ -65,6 +55,5 @@ def load_settings() -> dict:
 
 
 def save_settings(settings: dict) -> None:
-    """Validate first, then atomically replace only the shared settings file."""
     normalized = normalize_settings(settings)
     write_json(settings_path(), normalized, indent=2, newline=True)

@@ -1,4 +1,3 @@
-"""Offline visual perception. Receives PNGs; never captures a screen or sends input."""
 from image_io import read_image
 from pathlib import Path
 import json, sys, cv2, numpy as np
@@ -31,7 +30,6 @@ class Vision:
         self.colors=np.asarray(colors)
 
     def normalize(self, im):
-        # The supported game window has a Windows title bar, then a 16:9 game surface.
         h,w=im.shape[:2]
         game_h=round(w*9/16)
         top=max(0,h-game_h)
@@ -62,7 +60,6 @@ class Vision:
                 subset=pts[dist[seed]<48]
                 if len(subset)<3: break
                 center=np.median(subset[:,:2],axis=0)
-                # Use a real matched visible pixel, not a centroid over a neighbour.
                 best=np.argmin(np.linalg.norm(subset[:,:2]-center,axis=1))
                 x,y=subset[best,:2]
                 candidates.append(dict(label=label,x=round(x*scale),y=round(y*scale+top),votes=len(subset),confidence=round(float(subset[:,2].mean()),3),cx=float(x),cy=float(y)))
@@ -129,7 +126,6 @@ class Vision:
         for i in range(7):
             x=325+i*126
             crop=canonical[756:835,x+15:x+96]
-            # Empty slots have a uniform cream centre, with no saturated object.
             hsv=cv2.cvtColor(crop,cv2.COLOR_BGR2HSV)
             sat=hsv[:,:,1]; gray=cv2.cvtColor(crop,cv2.COLOR_BGR2GRAY)
             edge=cv2.Canny(gray,60,120)
@@ -150,7 +146,6 @@ if __name__=='__main__':
     if len(sys.argv)>1:
         im=read_image(sys.argv[1]); print(json.dumps(vision.analyze(im)))
     else:
-        # Persistent JSON-line worker keeps templates and descriptors in memory.
         for line in sys.stdin:
             try:
                 req=json.loads(line); im=read_image(req['path'])

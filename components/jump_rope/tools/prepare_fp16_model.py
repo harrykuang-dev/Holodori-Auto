@@ -1,4 +1,3 @@
-"""Make a separate internally FP16 model, retaining FP32 inputs and outputs."""
 import argparse
 from pathlib import Path
 

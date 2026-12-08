@@ -1,4 +1,3 @@
-"""Fluent-style host for the isolated Tk interfaces."""
 from __future__ import annotations
 
 import os
@@ -8,7 +7,7 @@ import sys
 import tempfile
 import tkinter as tk
 import webbrowser
-from tkinter import ttk, messagebox
+from tkinter import font as tkfont, ttk, messagebox
 
 from PIL import Image, ImageTk
 from holodori import __version__
@@ -16,7 +15,7 @@ from holodori.channel import read_json, write_json
 from holodori.modules import MODULES, BY_ID, ROOT
 from holodori.runtime import dpi_awareness
 from holodori.settings import load_settings, save_settings, captured_hotkey, hotkeys_conflict
-from holodori.tk_theme import FluentTheme
+from holodori.tk_theme import CARD_GAP, CARD_PADDING, FluentTheme, PAGE_MARGIN
 from holodori.windows import default_window_geometry, window_dpi
 
 BG, TEXT, MUTED, ERROR_COLOR = '#F5F5F5', '#242424', '#616161', '#B42318'
@@ -51,8 +50,38 @@ def tab_label(language, module, index):
     return RAFT_CHESS_TAB_LABELS[language] if module.id == 'puka_puka' else LABELS[language][index]
 
 
+def wrap_tab_text(text, measure, max_width):
+    if max_width <= 0 or measure(text) <= max_width:
+        return text
+    if ' ' in text:
+        words = text.split(' ')
+        best, best_width = text, measure(text)
+        for split in range(1, len(words)):
+            left, right = ' '.join(words[:split]), ' '.join(words[split:])
+            lw, rw = measure(left), measure(right)
+            width = max(lw, rw)
+            if width < best_width or (width == best_width and lw >= rw):
+                best_width, best = width, f'{left}\n{right}'
+        return best
+    best, best_width = text, measure(text)
+    for split in range(1, len(text)):
+        left, right = text[:split], text[split:]
+        lw, rw = measure(left), measure(right)
+        width = max(lw, rw)
+        if width < best_width or (width == best_width and lw >= rw):
+            best_width, best = width, f'{left}\n{right}'
+    return best
+
+
 def family_theme(root, px):
     return FluentTheme(root, px)
+
+
+def configure_tab_styles(theme):
+    theme.tab_button('Tab', BG, '#EAEAEA', '#E0E0E0', '#B0B0B0')
+    for module in MODULES:
+        fill = SELECTED_BACKGROUNDS[module.id]
+        theme.tab_button(f'{module.id}.Tab', fill, fill, fill, module.accent)
 
 
 def configure_shared_field_colors(theme):
@@ -106,8 +135,6 @@ class HolodoriApp:
         self.last_error = None
         self.icons = []
         self._size_applied = False
-        # Each module and its nested workers share one job. A replacement
-        # module waits until the previous job has no live processes.
         self.job = None
         self._session_draining = False
         self._job_termination_requested = False
@@ -132,9 +159,11 @@ class HolodoriApp:
         root.tk.call('tk', 'scaling', self.scale*96/72)
         self.theme = family_theme(root, self.px)
         configure_shared_field_colors(self.theme)
+        configure_tab_styles(self.theme)
         self.language = tk.StringVar(root, self.settings['language'])
-        self.shared_card = ttk.Frame(root, style='Card.TFrame', padding=(self.px(16), self.px(12)))
-        self.shared_card.pack(fill='x', padx=self.px(20), pady=(0,self.px(8)))
+        self.shared_card = ttk.Frame(root, style='Card.TFrame',
+                                     padding=(self.px(CARD_PADDING[0]), self.px(CARD_PADDING[1])))
+        self.shared_card.pack(fill='x', padx=self.px(PAGE_MARGIN), pady=(0, self.px(CARD_GAP)))
         self.shared_card.columnconfigure(1, weight=1)
         self.setting_labels = []
         for row in range(3):
@@ -166,16 +195,18 @@ class HolodoriApp:
         root.after_idle(self.match_control_heights)
         root.bind('<Button-1>', self.cancel_capture_on_click, add='+')
         self.navigation = tk.Frame(root, bg=BG)
-        self.navigation.pack(fill='x', padx=self.px(16), pady=(0, self.px(8)))
+        self.navigation.pack(fill='x', padx=self.px(PAGE_MARGIN), pady=(0, self.px(8)))
         self.buttons = {}
+        tab_gap = self.px(3)
         for index, module in enumerate(MODULES):
             self.navigation.columnconfigure(index, weight=1, uniform='tab')
-            button = tk.Button(self.navigation, bg=BG, fg=TEXT, activeforeground=TEXT,
-                               activebackground='#E8E8E8', relief='flat', bd=0,
-                               cursor='hand2', anchor='n',
-                               padx=self.px(4), pady=self.px(9), takefocus=True,
-                               command=lambda mid=module.id: self.select(mid))
-            button.grid(row=0, column=index, sticky='nsew', padx=self.px(3))
+            button = ttk.Button(
+                self.navigation, style='Tab.TButton', cursor='hand2', takefocus=True,
+                command=lambda mid=module.id: self.select(mid),
+            )
+            pad_left = 0 if index == 0 else tab_gap // 2
+            pad_right = 0 if index == len(MODULES) - 1 else tab_gap - tab_gap // 2
+            button.grid(row=0, column=index, sticky='nsew', padx=(pad_left, pad_right))
             icon_path = module.path / module.icon
             if icon_path.is_file():
                 with Image.open(icon_path) as source:
@@ -185,8 +216,9 @@ class HolodoriApp:
                 self.icons.append(icon)
                 button.configure(image=icon, compound='top')
             self.buttons[module.id] = button
+        self._tab_width = None
         self.navigation.bind('<Configure>', self.wrap_tab_labels)
-        self.navigation.pack_configure(before=self.shared_card, pady=(self.px(12),self.px(8)))
+        self.navigation.pack_configure(before=self.shared_card, padx=self.px(PAGE_MARGIN), pady=(self.px(10), self.px(8)))
         self.body = tk.Frame(root, bg=BG)
         self.body.pack(fill='both', expand=True)
         self.container = None
@@ -197,7 +229,7 @@ class HolodoriApp:
         self.reload = tk.Button(self.placeholder, command=self.retry, relief='flat', bg='#E8E8E8',
                                 fg=TEXT, padx=14, pady=6)
         self.footer = tk.Frame(root, bg=BG)
-        self.footer.pack(side='bottom', before=self.body, fill='x', padx=self.px(20),
+        self.footer.pack(side='bottom', before=self.body, fill='x', padx=self.px(PAGE_MARGIN),
                          pady=(self.px(4), self.px(8)))
         self.version_label = tk.Label(self.footer, text='v'+__version__, bg=BG, fg=MUTED,
                                       font=self.theme.font('small'), cursor='hand2')
@@ -224,8 +256,6 @@ class HolodoriApp:
             webbrowser.open(PROJECT_URL)
 
     def apply_window_defaults(self, status):
-        # Initialize the host once; replacing a child must not overwrite the
-        # user's current geometry or maximized state.
         defaults = status.get('window_defaults', {})
         if getattr(self, '_size_applied', False) or not defaults.get('size'):
             return
@@ -239,15 +269,24 @@ class HolodoriApp:
             self.root.deiconify()
             self._startup_hidden = False
 
-    def wrap_tab_labels(self, event):
-        width = max(1, event.width // len(self.buttons) - self.px(14))
-        for button in self.buttons.values():
-            button.configure(wraplength=width)
+    def wrap_tab_labels(self, event=None):
+        nav_width = event.width if event is not None else self.navigation.winfo_width()
+        if nav_width <= 1:
+            nav_width = max(1, self.root.winfo_width() - 2 * self.px(PAGE_MARGIN))
+        tab_gap = self.px(3)
+        cell_width = max(1, (nav_width - tab_gap * (len(self.buttons) - 1)) // len(self.buttons) - self.px(4))
+        language = self.language.get()
+        if event is not None and self._tab_width == (cell_width, language):
+            return
+        self._tab_width = (cell_width, language)
+        measure = tkfont.nametofont(self.theme.font('body'), root=self.root).measure
+        for index, module in enumerate(MODULES):
+            self.buttons[module.id].configure(text=wrap_tab_text(tab_label(language, module, index), measure, cell_width))
 
     def translate(self):
         labels = LABELS[self.language.get()]
-        for index, module in enumerate(MODULES):
-            self.buttons[module.id].configure(text=tab_label(self.language.get(), module, index))
+        self._tab_width = None
+        self.wrap_tab_labels()
         self.reload.configure(text=labels[7])
         if hasattr(self,'setting_labels'):
             for label, text in zip(self.setting_labels, SETTING_LABELS[self.language.get()]):
@@ -374,8 +413,6 @@ class HolodoriApp:
                 self.waiting_switch = True
                 self.request('deactivate')
                 return
-            # The GUI may exit between poll callbacks; its workers can still
-            # belong to the previous job until cleanup verifies their exit.
             self.pending = module_id
             self.waiting_switch = True
         else:
@@ -411,7 +448,7 @@ class HolodoriApp:
         self.note.configure(text='')
         for module in MODULES:
             self.buttons[module.id].configure(
-                bg=SELECTED_BACKGROUNDS[module.id] if module.id == module_id else BG, fg=TEXT)
+                style=f'{module.id}.Tab.TButton' if module.id == module_id else 'Tab.TButton')
         self.stream = (self.channel / 'startup.txt').open('w', encoding='utf-8')
         try:
             import win32job
@@ -429,8 +466,6 @@ class HolodoriApp:
                 env={**os.environ, 'PYTHONUTF8': '1', 'PYTHONIOENCODING': 'utf-8'})
             win32job.AssignProcessToJobObject(self.job, int(self.process._handle))
         except Exception as error:
-            # pywintypes.error is not an OSError. Retain a failed child until
-            # it has exited, including one whose job assignment failed.
             self._startup_error = str(error)
             self._session_draining = True
             if self.process is not None and self.process.poll() is None:
@@ -472,11 +507,6 @@ class HolodoriApp:
     def _read_status(self):
         status = read_json(self.channel / 'status.json', {})
         self.last_status = status
-        gap = status.get('layout', {}).get('card_gap')
-        if isinstance(gap, int) and gap >= 0 and hasattr(self, 'shared_card'):
-            if getattr(self, '_card_gap', None) != gap:
-                self.shared_card.pack_configure(pady=(0, gap))
-                self._card_gap = gap
         if status.get('snapshot'):
             self.snapshots[self.active] = status['snapshot']
         return status
@@ -490,8 +520,6 @@ class HolodoriApp:
                 self.job, win32job.JobObjectBasicAccountingInformation)['ActiveProcesses']
             if count:
                 if not self._job_termination_requested:
-                    # Original normal close waits for workers. Processes still
-                    # alive after GUI exit are orphaned module descendants.
                     win32job.TerminateJobObject(self.job, 1)
                     self._job_termination_requested = True
                 self.note.configure(text=LABELS[self.language.get()][6])
@@ -500,7 +528,6 @@ class HolodoriApp:
             self.job = None
             return True
         except Exception as error:
-            # Block replacement until cleanup is verified, and report once.
             if not self._cleanup_error_reported:
                 self._cleanup_error_reported = True
                 self.fail(f'Unable to finish closing the module process tree: {error}')
@@ -542,8 +569,6 @@ class HolodoriApp:
                 self.note.configure(text=LABELS[self.language.get()][6])
             code = self.process.poll()
             if code is not None:
-                # Preserve a final snapshot written between the first status
-                # read and process exit.
                 self._finished_status = self._read_status()
                 self._finished_code = code
                 self._close_stream()

@@ -1,4 +1,3 @@
-"""Validated global shortcuts for Collect Cooking."""
 from holodori.physical_keys import (
     NAMED_KEYS,
     StartHotkey,

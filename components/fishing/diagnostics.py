@@ -1,5 +1,3 @@
-"""Bounded local diagnostics; image encoding never runs on the control thread."""
-
 from holodori.diagnostic_io import diagnostic_zip, encode_jpeg
 from collections import deque
 from pathlib import Path
@@ -17,7 +15,6 @@ TRACE_LIMIT = 4 * 1024 * 1024
 
 
 def compact_jpeg(frame):
-    """Keep diagnostic UI readable at up to 1280px, with a hard byte limit."""
     h, w = frame.shape[:2]
     scale = min(1., 1280/w)
     small = cv2.resize(frame, (round(w*scale), round(h*scale)), interpolation=cv2.INTER_AREA) if scale < 1 else frame
@@ -27,8 +24,6 @@ def compact_jpeg(frame):
             raise OSError('JPEG encoding failed')
         if encoded.nbytes <= IMAGE_LIMIT:
             return encoded.tobytes(), small.shape[:2], quality
-    # High-entropy screenshots may still exceed the budget. Only diagnostic
-    # copies shrink; analyze() continues to use the original captured frame.
     while encoded.nbytes > IMAGE_LIMIT:
         h, w = small.shape[:2]
         small = cv2.resize(small, (max(1, round(w*.8)), max(1, round(h*.8))), interpolation=cv2.INTER_AREA)
@@ -39,11 +34,6 @@ def compact_jpeg(frame):
 
 
 def cleanup_archived_files(archive_path):
-    """Delete only byte-identical diagnostic originals after ZIP validation.
-
-    Changed files, unrelated files and optional recordings remain untouched.
-    Validate every original before deleting any, including historical sessions.
-    """
     archive_path = Path(archive_path).resolve()
     directory = archive_path.parent
     originals = []
@@ -69,12 +59,6 @@ def cleanup_archived_files(archive_path):
 
 
 class DiagnosticWriter:
-    """At most three pending frames; coalesce latest and discard old evidence.
-
-    Callers transfer ownership of a captured frame (never mutate it later).
-    Annotation, resizing, encoding and disk writes all happen in this worker.
-    close() is called after releasing mouse input and closing the trace.
-    """
     def __init__(self, directory, annotate=None):
         self.directory = Path(directory)
         self.directory.mkdir(parents=True, exist_ok=True)
@@ -162,7 +146,6 @@ class DiagnosticWriter:
             'live_success_claim': False,
         }
         (self.directory/'diagnostics.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding='utf-8')
-        # An explicit file list excludes arbitrary files and optional large video.
         paths = [*self._retained, self.directory/'latest.jpg',
                  self.directory/'trace.previous.csv', self.directory/'trace.csv',
                  self.directory/'diagnostics.json', self.directory/'startup.log']
@@ -173,7 +156,6 @@ class DiagnosticWriter:
             for path in paths:
                 if path.is_file():
                     archive.write(path, path.name)
-        # Validate before atomic publication, then remove the packed originals.
         with zipfile.ZipFile(temporary) as archive:
             if archive.testzip() is not None:
                 raise OSError('Diagnostic ZIP failed CRC validation; originals retained')
@@ -188,7 +170,6 @@ class DiagnosticWriter:
 
 
 class BoundedTrace:
-    """Keep the most recent two segments, each with its own CSV header."""
     def __init__(self, directory, header):
         self.path = Path(directory)/'trace.csv'
         self.header = header

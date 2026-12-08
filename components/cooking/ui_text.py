@@ -1,4 +1,3 @@
-"""Localized Cooking interface and automatic model loading."""
 UI = {
     '繁體中文': {
         'instructions': '先進入食材妙廚房遊戲，再點擊「開始」',
@@ -35,7 +34,6 @@ UI = {
     },
 }
 
-# The game names below match LangClientCommon clientId 691271528243200.
 UI['日本語'] = dict(
     close='閉じる',
     instructions='先に「そろえてクッキング」を開き、「開始」をクリック',

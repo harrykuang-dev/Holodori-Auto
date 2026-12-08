@@ -1,5 +1,3 @@
-"""Common JPEG, ZIP, and path-scrubbing primitives for per-feature diagnostics."""
-
 import os
 from pathlib import Path
 import re

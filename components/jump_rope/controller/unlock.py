@@ -1,4 +1,3 @@
-"""Release an arc guard only after observed air and confirmed landing."""
 from .floor import FloorLatchPolicy
 
 

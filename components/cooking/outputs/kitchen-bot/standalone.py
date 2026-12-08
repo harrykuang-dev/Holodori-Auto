@@ -1,8 +1,3 @@
-"""User-launched local player with continuous recording and fast frame access.
-
-F8 starts/pauses, Escape exits. Never clicks while another window has focus.
---replay checks recorded images without creating a capture or input adapter.
-"""
 from image_io import read_image
 import os,argparse,ctypes as C,json,queue,threading,time,hashlib,shutil
 from ctypes import wintypes as W
@@ -98,8 +93,6 @@ class Desktop:
             return False
         cursor_started=time.monotonic()
         move_cursor(point,user32=self.u)
-        # Unity samples its pointer during the game loop. Give it a render
-        # frame to see the move before the button-down arrives.
         time.sleep(.025)
         if self.should_stop() or not self.capture_rect_current(capture_rect):return False
         if not point_belongs_to_window(self.hwnd, point):
@@ -174,9 +167,6 @@ def play(args,model,autostart=False,status_callback=None):
                 if paused:time.sleep(.05);continue
                 packet=recording.frame_after(fresh_after)
                 if packet is None:
-                    # Desktop Duplication can remain silent while an order or
-                    # result dialog is visible. Only these stationary screens
-                    # may proceed without a new source timestamp.
                     packet=recording.latest_packet()
                     if packet is None or (last_click_timestamp is not None and packet[0]<=last_click_timestamp):
                         continue
@@ -337,7 +327,6 @@ def main(model=None,status_callback=None):
     else:
         session=args.output/('session-'+str(int(time.time()*1000)));session.mkdir(parents=True,exist_ok=True);results=[]
         source=Path(__file__).resolve().parent;fingerprints={}
-        # UI templates affect decisions just as source code and weights do.
         for file in sorted(list(source.glob('*.py'))+list(source.rglob('*.png'))):
             relative=file.relative_to(source).as_posix()
             if diagnostics.mode()=='legacy':
@@ -363,8 +352,6 @@ def main(model=None,status_callback=None):
         print('Ready. Focus the game at its results, kitchen menu, or Order screen, then press F8. Escape exits.',flush=True)
         if args.wait_for_focus:
             if status_callback:status_callback('waiting_focus')
-            # Model loading needs no game window. Only an explicit start request
-            # enters this loop or creates the native game adapter.
             while True:
                 stop_file=os.environ.get('COOKING_STOP_FILE')
                 if stop_file and Path(stop_file).exists():return

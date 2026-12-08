@@ -1,4 +1,3 @@
-"""3×4 and 4×4 Raft Chess native search using packed bitboards, 2-bucket TT, PVS, and Numba."""
 from __future__ import annotations
 
 from collections import Counter
@@ -48,16 +47,15 @@ from solver import KING_ADVANCE, MATERIAL, MATE, Move, destinations
 UNRANKED = MATE + 1
 MAX_ACTIONS = 16 * (8 + 5)
 ACTION_MASK = 511
-MAX_DEPTH = 127  # The transposition table reserves seven bits for the horizon.
+MAX_DEPTH = 127
 MATE_THRESHOLD = MATE - MAX_DEPTH - 2
-TT_BUCKETS = 1 << 19  # 524,288 buckets × 2 slots = 1,048,576 entries (~22 MB)
+TT_BUCKETS = 1 << 19
 TT_SLOTS = TT_BUCKETS * 2
 
 PIECE_VALUES = np.array(MATERIAL, dtype=np.int64)
 KING_VALUES = np.array(KING_ADVANCE, dtype=np.int64)
 POPCOUNT16 = np.array([bin(i).count("1") for i in range(65536)], dtype=np.int8)
 
-# Indexed by [row_idx (0=3x4, 1=4x4), side (0=Blue, 1=Orange), kind (1..5), square (0..15)]
 STEPS = np.full((2, 2, 6, 16, 8), -1, dtype=np.int8)
 ATTACKS = np.zeros((2, 2, 6, 16), dtype=np.uint32)
 for _row_idx, _rows in enumerate((3, 4)):
@@ -114,7 +112,6 @@ def _hand_shift(side, kind):
 
 
 def encode(position):
-    """Encode a canonical 3×4 or 4×4 Position as board, meta (turn+hands+rows), and king squares."""
     n = len(position.board)
     if n not in (12, 16) or position.turn not in (1, -1):
         raise ValueError("Expected a 3x4 or 4x4 Raft position with a valid turn")
@@ -355,7 +352,6 @@ def _expired_py(deadline):
 def _visit(root_board, root_meta, row_idx, root_blue, root_orange, root_rem, root_ply, root_alpha, root_beta,
            history, path, table, tt_gen, scratch, killers, hist_heur,
            clock, deadline_ms, abort_flag, clock_addr, stack):
-    """Iterative explicit-stack PVS search (cache-safe under Numba on Windows x64)."""
     (s_board, s_meta, s_bking, s_oking, s_rem, s_ply, s_alpha, s_beta,
      s_orig_alpha, s_best, s_best_action, s_legal, s_idx, s_attempt,
      s_count, s_slot0, s_stage) = stack
@@ -466,7 +462,6 @@ def _visit(root_board, root_meta, row_idx, root_blue, root_orange, root_rem, roo
                 returning = False
                 continue
 
-            # Store into 2-bucket TT when clean (not repetition-tainted and not an exact-0 draw score).
             if s_count[sp] == 0 and best != 0 and best_action >= 0:
                 rem = s_rem[sp]
                 bound = 0 if best <= s_orig_alpha[sp] else 2 if best >= beta else 1
@@ -721,7 +716,6 @@ def _iterations(board, meta, row_idx, blue, orange,
         for index in range(legal):
             action = actions[index] & ACTION_MASK
             child, child_meta, child_blue, child_orange = _child(board, meta, blue, orange, action)
-            # Single _visit call site with Aspiration (index==0) + equality-preserving PVS (index>0).
             use_aspiration = (depth >= 4 and index == 0 and best != UNRANKED and abs(best) < MATE_THRESHOLD)
             if depth == 1:
                 c_alpha, c_beta = -MATE, MATE
@@ -950,7 +944,6 @@ def _new_table(slots):
 
 
 class _TTPool:
-    """Thread-safe persistent transposition table reused across turns of a match."""
 
     def __init__(self, slots=TT_SLOTS):
         self.slots = slots
@@ -984,12 +977,10 @@ _WARMED = False
 
 
 def reset_transposition_table():
-    """O(1) generation bump to logically clear the shared transposition table."""
     _DEFAULT_TT.reset()
 
 
 def warmup():
-    """Compile or load the cached zero-GIL native entry point used by production searches."""
     global _WARMED
     if _WARMED:
         return
@@ -1013,7 +1004,6 @@ def warmup():
 
 def search_detailed(position, history=(), *, deadline, max_depth=MAX_DEPTH,
                     soft_seconds=0.0, abort_flag=None, reset_tt=None, table=None):
-    """Run native iterative-deepening search and return (outcome, plies_or_depth, moves, nodes, raw_score)."""
     board, meta, blue, orange = encode(position)
     row_idx = 1 if len(position.board) == 16 else 0
     previous = Counter(history)
@@ -1066,7 +1056,6 @@ def search_detailed(position, history=(), *, deadline, max_depth=MAX_DEPTH,
 
 
 def search(position, history, *, deadline, max_depth=MAX_DEPTH, soft_seconds=0.0, abort_flag=None, reset_tt=None):
-    """Return (outcome, proof plies or searched depth, moves) by the deadline."""
     outcome, depth, moves, _nodes, _score = search_detailed(
         position, history, deadline=deadline, max_depth=max_depth,
         soft_seconds=soft_seconds, abort_flag=abort_flag, reset_tt=reset_tt,

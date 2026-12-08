@@ -1,4 +1,3 @@
-"""Small numeric HUD reader and confirmed per-round score limit; no input."""
 from pathlib import Path
 import math
 import cv2

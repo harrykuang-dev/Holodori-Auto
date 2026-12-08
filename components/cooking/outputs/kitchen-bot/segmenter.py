@@ -1,4 +1,3 @@
-"""Small local semantic model; predicts visible ingredient pixels, not hidden items."""
 import torch
 from torch import nn
 import torch.nn.functional as F

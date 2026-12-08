@@ -1,4 +1,3 @@
-"""Opt-in GUI contracts with fake sessions; never controls the game."""
 from types import SimpleNamespace
 import threading
 from unittest.mock import Mock, patch
@@ -12,16 +11,12 @@ pytestmark = pytest.mark.gui
 
 @pytest.fixture(autouse=True)
 def fake_global_listener(monkeypatch):
-    # GUI tests must not register real desktop shortcuts or start a controller.
     monkeypatch.setattr(main_ui,'GlobalHotkey',lambda *_:SimpleNamespace(
         start=Mock(), configure=Mock(), close=Mock()))
 
 
 @pytest.fixture(scope='module')
 def tk_runtime():
-    # Repeated Tk() interpreters in one process intermittently lose Tcl's
-    # library loader on this Python/Tk build. The app creates one interpreter;
-    # use the same lifecycle here, with an isolated Toplevel for each case.
     root = tk.Tk()
     root.withdraw()
     yield root
@@ -55,7 +50,6 @@ def test_translated_controls_fit_at_supported_dpis(dpi, root):
             app.apply_language()
             root.update()
             assert app.start_button.winfo_height() == app.stop_button.winfo_height()
-            # An odd available pixel count splits equally with a 1px remainder.
             assert abs(app.start_button.winfo_width() - app.stop_button.winfo_width()) <= 1
             assert app.log.winfo_height() >= 40
             assert app.log.winfo_rooty()+app.log.winfo_height() <= root.winfo_rooty()+root.winfo_height()
@@ -229,7 +223,6 @@ def test_minimum_window_keeps_translated_log_visible(dpi,root):
             app._reveal_widget(app.logs)
             root.update()
             assert app.logs.winfo_rooty()+app.logs.winfo_height() <= root.winfo_rooty()+root.winfo_height()
-            # A short screen can scroll to the footer rather than clip it.
             app._reveal_widget(app.version_label)
             root.update()
             assert app.version_label.winfo_rooty()+app.version_label.winfo_height() <= root.winfo_rooty()+root.winfo_height()

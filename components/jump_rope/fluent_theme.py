@@ -1,5 +1,3 @@
-"""Cached rounded surfaces for native, keyboard-accessible ttk widgets."""
-
 from itertools import count
 import tkinter as tk
 from PIL import Image, ImageDraw, ImageTk
@@ -11,7 +9,6 @@ _instances = count()
 
 
 class FluentEntry(tk.Entry):
-    """A flat native entry whose readonly surface remains white on Windows."""
     def __init__(self, master, **kwargs):
         super().__init__(master, background=SURFACE, readonlybackground=SURFACE,
                          disabledbackground='#F0F0F0', foreground=TEXT,
@@ -26,7 +23,6 @@ class FluentEntry(tk.Entry):
 
 
 class FluentTimingSlider(tk.Canvas):
-    """Continuous timing control with five labelled reference marks."""
 
     def __init__(self, master, *, variable, px, on_change):
         self.variable, self.px, self.on_change = variable, px, on_change

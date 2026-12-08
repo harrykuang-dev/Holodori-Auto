@@ -1,4 +1,3 @@
-"""Exact old HUD checks sharing one resize for the same immutable capture."""
 import cv2
 import numpy as np
 from vision import RoundGate
@@ -13,8 +12,6 @@ class SharedRoundGate(RoundGate):
 
     @classmethod
     def normalized(cls,frame):
-        # DXGI grabs use copy=True: each fresh capture owns a new ndarray.
-        # Hold a strong source reference so object IDs cannot be reused.
         if frame is not cls._source:
             cls._source=frame
             cls._normalized=cv2.resize(frame,(960,540))
@@ -64,7 +61,6 @@ class SharedRoundGate(RoundGate):
 
 
 class EventRoundGate(SharedRoundGate):
-    """Same immutable-frame cache as the tested full-frame controller."""
     _checked_frame=None
     _answers={}
     @classmethod

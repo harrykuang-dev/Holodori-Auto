@@ -1,5 +1,3 @@
-"""Complete on-disk event logs with bounded, opt-in game screenshots."""
-
 from holodori.diagnostic_io import diagnostic_zip, encode_jpeg, scrub_user_paths
 from holodori.storage import write_bytes
 from collections import Counter, OrderedDict
@@ -44,7 +42,6 @@ def open_log(path):
 
 
 def save_frame(path, frame):
-    """Return True if handled, including disabled mode; legacy uses its writer."""
     if mode() == 'legacy':return False
     if _active is not None:_active.offer_frame(path, frame)
     return True
@@ -71,8 +68,6 @@ class Store:
         self.details.update(python=platform.python_version(), system=platform.platform(),
                             processor=platform.processor(), started_at=time.time())
         self.root.mkdir(parents=True,exist_ok=True)
-        # Append every record to disk immediately, including across game boundaries.
-        # Keep these files after packaging so an interrupted run is recoverable.
         self.trace_file=(self.root/'trace.jsonl').open('ab')
         self.event_file=(self.root/'inputs.jsonl').open('ab')
         self.round_file=(self.root/'round-results.jsonl').open('ab')
@@ -139,7 +134,6 @@ class Store:
         if priority==2:
             self.save_final(path,frame)
             return
-        # Keep occasional regular frames and failed-motion evidence, not every inference.
         now=time.monotonic()
         if not priority and now-self.last_regular<2:
             self.dropped['sampled_frames']+=1;return
@@ -183,7 +177,6 @@ class Store:
             finally:self.jobs.task_done()
 
     def save_final(self,path,frame):
-        """Save result evidence, subject to the same oldest-first media budget."""
         import cv2
         original=[frame.shape[1],frame.shape[0]]
         ratio=min(1,1536/max(original))
@@ -262,7 +255,6 @@ class Store:
                             dropped=dict(self.dropped),actions=dict(self.counts),wait_reasons=dict(self.waits),
                             per_food=self.labels)
         entries={}
-        # Whitelist only runtime metadata; source, weights, settings and old media are excluded.
         metadata_budget=1_000_000
         for path in sorted(self.root.rglob('*.json')):
             if path.name not in ('summary.json','version.json','capture-profile.json','model-check.json','result-check.json'):continue
@@ -275,9 +267,6 @@ class Store:
             with log.open('rb') as stream:
                 stream.seek(max(0,log.stat().st_size-128_000))
                 entries['launcher-tail.txt']=self.scrub(stream.read().decode('utf8','replace')).encode('utf8')
-        # A final screenshot is evidence only; round-results remains complete
-        # even when its referenced image has been evicted. The index lists only
-        # retained files and is authoritative for screenshot availability.
         for name in (*self.images,*self.final_images):
             self.media_order.setdefault(name,0)
         pending=self.root/'diagnostic.pending'
@@ -298,7 +287,6 @@ class Store:
                 for name,(data,info) in self.images.items():
                     archive.writestr(index[name]['file'],data)
                 for name,data in entries.items():archive.writestr(name,data)
-            # Check the CLOSED ZIP, including central directory and metadata.
             if pending.stat().st_size<=MAX_ARCHIVE_BYTES:
                 pending.replace(output)
                 self.archives=[output]
@@ -311,8 +299,6 @@ class Store:
                     removed+=self.final_images[name]['bytes'] if name in self.final_images else len(self.images[name][0])
                     self.remove_image(name)
                 continue
-            # Text can exceed the limit too. Preserve all bytes on disk and in
-            # independent, valid ZIP volumes rather than truncate any records.
             return self.split_text_archives(output,pending,entries)
 
     def split_text_archives(self,output,pending,entries):
@@ -342,8 +328,6 @@ class Store:
         staged=[];archive=None;estimate=22
         try:
             for name,data in pieces():
-                # zlib includes six more bytes than ZIP's raw DEFLATE; include
-                # both ZIP headers, UTF-8 names and generous per-entry reserve.
                 cost=len(zlib.compress(data,6))+256+2*len(name.encode('utf8'))
                 if cost+22>limit:raise ValueError('Diagnostic ZIP limit too small')
                 if archive is None or estimate+cost>limit:

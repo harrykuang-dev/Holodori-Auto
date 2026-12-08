@@ -1,4 +1,3 @@
-"""Render the test UI with disabled global shortcuts and a fake session."""
 import argparse
 import ctypes
 from pathlib import Path

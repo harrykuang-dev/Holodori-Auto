@@ -1,4 +1,3 @@
-"""Optional regression against the user's September 21 recording."""
 import os
 import unittest
 import cv2

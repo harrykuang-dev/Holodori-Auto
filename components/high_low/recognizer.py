@@ -11,7 +11,6 @@ from poker_core import JOKER_ID, card_id
 
 
 def read_template_image(path: str | Path, flags: int) -> np.ndarray:
-    """Read a template from a Windows path that may contain Chinese characters."""
     image = read_image(path, flags)
     if image is not None:
         return image
@@ -36,12 +35,6 @@ class RecognizedCard:
 
 
 class CardRecognizer:
-    """Hololive Dreams 2560x1440 card recognizer.
-
-    The recognizer first verifies that five *face-up white cards* are visible.
-    This prevents the betting screen, card backs, menus, and animations from
-    being interpreted as playable cards.
-    """
 
     def __init__(self, template_dir: str | Path):
         template_dir = Path(template_dir)
@@ -67,20 +60,11 @@ class CardRecognizer:
     def _foreground_mask(crop: np.ndarray) -> np.ndarray:
         hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
         _, s, v = cv2.split(hsv)
-        # Black glyphs, or saturated red glyphs.
         mask = ((v < 155) | ((s > 85) & (v < 250))).astype(np.uint8) * 255
         return cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))
 
     @staticmethod
     def _remove_top_left_border_noise(mask: np.ndarray) -> np.ndarray:
-        """Remove a small rounded-card-border fragment from the rank crop.
-
-        At 1080p the antialiased top-left card border can enter the rank crop as
-        a separate component touching both the top and left edges.  Including
-        that fragment expands the normalization box and can make digits such as
-        9 resemble another rank.  Real rank glyphs are inset from both edges, so
-        only small components touching both edges are discarded.
-        """
         binary = (mask > 0).astype(np.uint8)
         count, labels, stats, _ = cv2.connectedComponentsWithStats(binary, 8)
         if count <= 1:
@@ -155,7 +139,6 @@ class CardRecognizer:
 
     @staticmethod
     def _fallback_rects(width: int, height: int) -> list[tuple[int, int, int, int]]:
-        # Normalized coordinates measured from the 2560x1440 gameplay screen.
         starts = (0.0752, 0.2524, 0.4297, 0.6069, 0.7837)
         return [
             (round(xn * width), round(0.3162 * height), round(0.1426 * width), round(0.3606 * height))
@@ -164,14 +147,6 @@ class CardRecognizer:
 
     @staticmethod
     def _card_face_score(screen: np.ndarray, rect: tuple[int, int, int, int]) -> float:
-        """Score whether a fixed card slot contains a face-up card.
-
-        The old detector averaged most of the card interior. Character cards can
-        contain large dark illustrations, and HDR/screen-capture colour changes
-        can lower the apparent white level. This version samples the mostly blank
-        *edge ring* and bottom strip of the card. Face-up cards are neutral and
-        bright there; the purple card backs are saturated in the same regions.
-        """
         x, y, w, h = rect
         sh, sw = screen.shape[:2]
         x0 = max(0, x)
@@ -194,14 +169,10 @@ class CardRecognizer:
         edge_ring = inside & ~artwork
         bottom_strip = (xn > 0.08) & (xn < 0.80) & (yn > 0.84) & (yn < 0.95)
 
-        # Saturation is the strongest separator. The lower value threshold also
-        # tolerates HDR/ICC capture differences where white may appear grey.
         neutral_bright = (sat < 90) & (val > 155)
         ring_ratio = float(neutral_bright[edge_ring].mean()) if edge_ring.any() else 0.0
         bottom_ratio = float(neutral_bright[bottom_strip].mean()) if bottom_strip.any() else 0.0
 
-        # Retain a small contribution from the whole inner area. This helps when
-        # the capture is slightly shifted while keeping card backs near zero.
         inner = (xn > 0.06) & (xn < 0.94) & (yn > 0.06) & (yn < 0.94)
         inner_ratio = float(neutral_bright[inner].mean()) if inner.any() else 0.0
         return 0.62 * ring_ratio + 0.28 * bottom_ratio + 0.10 * inner_ratio
@@ -218,21 +189,11 @@ class CardRecognizer:
         if len(scores) != 5:
             return False, 0.0, scores
         average = float(sum(scores) / len(scores))
-        # The edge-ring score has a very large gap between face-up cards and the
-        # purple betting-screen backs. Keep the threshold permissive enough for
-        # HDR capture and character artwork, while still rejecting card backs.
         valid = min(scores) >= 0.46 and average >= 0.64
         return valid, average, scores
 
     @staticmethod
     def selection_phase_score(screen: np.ndarray) -> tuple[bool, float, tuple[float, float, float, float]]:
-        """Detect the purple outlined action button used on the hold-selection screen.
-
-        This is intentionally visual and language-independent. The result / payout
-        screen still shows five face-up cards, but it does not show this large
-        rounded purple button. Requiring the button prevents the final revealed
-        hand from being treated as a new decision hand.
-        """
         height, width = screen.shape[:2]
         x0, x1 = int(0.39 * width), int(0.61 * width)
         y0, y1 = int(0.755 * height), int(0.855 * height)
@@ -263,8 +224,6 @@ class CardRecognizer:
 
         p_w, p_h, p_a = best_component(purple)
         w_w, w_h, w_a = best_component(white)
-        # The actual button forms one wide purple component and one wide white
-        # border component. Result screens contain only small text/coin shapes.
         valid = p_w >= 0.66 and p_h >= 0.48 and p_a >= 0.22 and w_w >= 0.66 and w_h >= 0.45
         score = min(1.0, 0.30 * p_w + 0.20 * p_h + 0.25 * min(1.0, p_a / 0.45) + 0.15 * w_w + 0.10 * w_h)
         return valid, float(score), (float(p_w), float(p_h), float(w_w), float(w_h))
@@ -295,9 +254,6 @@ class CardRecognizer:
             if valid:
                 return rects
 
-        # Only use fixed coordinates when they also contain five white card faces.
-        # The old version returned these coordinates unconditionally, which caused
-        # the purple betting screen to be misread as five cards.
         fallback = self._fallback_rects(width, height)
         valid, _, _ = self.hold_screen_score(screen, fallback)
         return fallback if valid else []
@@ -328,7 +284,6 @@ class CardRecognizer:
         second_rank_score = rank_scores[1][0] if len(rank_scores) > 1 else 0.0
         rank_margin = float(rank_score - second_rank_score)
 
-        # Check joker only when ordinary-rank confidence is weak.
         corner = card[0 : int(0.25 * h), 0 : int(0.25 * w)]
         joker_corner_mask = self._normalize(self._foreground_mask(corner))
         joker_corner_score = self._shape_score(joker_corner_mask, self.joker_corner)
@@ -348,8 +303,6 @@ class CardRecognizer:
         if red:
             d_score = max(self._shape_score(suit_binary, t) for t in self.suit_templates["D"])
             h_score = max(self._shape_score(suit_binary, t) for t in self.suit_templates["H"])
-            # Template similarity is more reliable than a single width sample.
-            # Use geometry only as a tiebreaker for nearly equal scores.
             if abs(h_score - d_score) >= 0.025:
                 suit = "H" if h_score > d_score else "D"
             else:

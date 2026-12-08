@@ -1,5 +1,3 @@
-"""Recognize solo game screens from controls, artwork geometry, and color."""
-
 from functools import cache
 
 import cv2
@@ -54,7 +52,6 @@ def reward_ring():
 
 
 def cleared_card(frame, x):
-    # The completion badge can appear while the reward checkmarks are still animating.
     b, g, r = bgr(frame[129:177, x-94:x+94])
     gold = (b < 123) & (g > 156) & (r > 166) & (g-b > 53) & (r-b > 64)
     outline = (b > 140) & (b-r > 77) & (b-g > 53) & (g < 150)
@@ -71,7 +68,6 @@ def cleared_card(frame, x):
 
 
 def active_card(frame, x):
-    # The bright card remains visible beside its reward icons, even with a different label.
     b, g, r = bgr(frame[247:334, x-160:x-112])
     face = ((r > 194) & (g > 226) & (b > 232)).mean() > .70
     return face and blue_button(frame[721:755, x-105:x+104])
@@ -89,7 +85,6 @@ def level_menu(frame):
 
 
 def replay_card_ready(frame):
-    """True when a cleared center card is playable and the next card on the right is already unlocked."""
     x, _ = CLICK["stage_start"]
     return (isinstance(frame, np.ndarray)
             and level_menu(frame) and active_card(frame, x) and cleared_card(frame, x)
@@ -120,7 +115,6 @@ def refill_screen(frame):
     flame = ((g > 138) & (g-r > 25) & (g-b > 8)).mean() > .32
     if not (summary and flame and blue_button(frame[304:379, 1028:1119], .17)):
         return None
-    # At the default quantity the slider knob is at the left end of the track.
     one_item = white(frame[575:598, 1100:1124], .80)
     ready = white(frame[816:856, 992:1170], .68) and blue_button(frame[816:856, 1258:1475], .70)
     return "refill" if one_item and ready else "refill_panel"
@@ -135,7 +129,6 @@ def challenge_continue(frame):
             and blue_button(frame[370:560, 830:887], .12)
             and blue_button(frame[391:492, 940:1051], .20)):
         return None
-    # Only check the color of the cost on the card. Its label varies by language.
     cost = frame[269:301, 632:683]
     b, g, r = bgr(cost)
     red = (r > 187) & (g < 112) & (b < 105) & (r - b > 110) & (r - g > 105)
@@ -150,8 +143,6 @@ def event_next(frame):
     if not (hammer(frame) and white(frame[41:100, 1515:1595], .43)
             and blue_button(frame[805:854, 1280:1525], .60)):
         return False
-    # Next has a filled arrow; the lobby's check mark is a thinner component.
-    # The search area leaves room for the arrow to shift with the label length.
     glyphs = (frame[810:848, 1235:1400].min(axis=2) > 215).astype(np.uint8)
     _, _, components, _ = cv2.connectedComponentsWithStats(glyphs)
     return any(18 <= w <= 31 and 14 <= h <= 26 and .42 <= area/(w*h) <= .72
@@ -159,7 +150,6 @@ def event_next(frame):
 
 
 def result_confirmation(frame):
-    # The checkmark stays the same across languages and reward layouts.
     glyphs = (frame[808:852, 1230:1470].min(axis=2) > 220).astype(np.uint8)
     _, labels, components, _ = cv2.connectedComponentsWithStats(glyphs)
     for label, (x, y, w, h, area) in enumerate(components[1:], 1):
@@ -190,7 +180,6 @@ def result_screen(frame):
 
 
 def hub(frame):
-    # The globe and stamina icon distinguish this control from the result button.
     b, g, r = bgr(frame[748:779, 1347:1401])
     stamina_icon = ((g > 140) & (g-r > 22) & (g-b > 12)).sum() > 100
     return (white(frame[798:829, 72:130], .19)

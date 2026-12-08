@@ -1,4 +1,3 @@
-"""Verify product code and resources without game access."""
 import argparse,hashlib,json,marshal
 from pathlib import Path
 from PyInstaller.archive.readers import CArchiveReader

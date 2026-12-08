@@ -1,4 +1,3 @@
-"""Only recognize the kitchen's bottom-right Next/OK/Play control."""
 import cv2,numpy as np
 import diagnostic_store as diagnostics
 

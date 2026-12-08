@@ -1,4 +1,3 @@
-"""A blocked native UI call must not hang smoke checks indefinitely."""
 from contextlib import redirect_stdout
 from io import StringIO
 import json

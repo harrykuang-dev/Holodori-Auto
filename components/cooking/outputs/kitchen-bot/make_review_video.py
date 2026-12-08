@@ -1,8 +1,3 @@
-"""Build a timestamped review video from the bot's existing decision frames.
-
-This is a reconstruction of captured observations, not a high-FPS source video.
-It performs no screen capture/input and adds no work to the live decision loop.
-"""
 from image_io import read_image
 import argparse,json
 from pathlib import Path

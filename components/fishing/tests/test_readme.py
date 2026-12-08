@@ -1,4 +1,3 @@
-"""Validate the six user guides and their navigation without network access."""
 import re
 import unittest
 from pathlib import Path

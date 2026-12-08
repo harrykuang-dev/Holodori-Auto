@@ -1,5 +1,3 @@
-"""Cached Fluent surfaces with native ttk input and keyboard behavior."""
-
 from holodori.tk_theme import BG, BORDER, CARD_BORDER, FluentTheme as BaseFluentTheme, MUTED, SURFACE, TEXT
 
 ACCENT, HOVER, PRESSED, ACCENT_TEXT = '#72B6E8', '#62A9DC', '#529ACD', '#102C40'

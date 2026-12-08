@@ -1,4 +1,3 @@
-"""Package the generated transparent jump-rope symbol as a Windows icon."""
 from pathlib import Path
 from PIL import Image
 
@@ -7,7 +6,6 @@ def main():
     directory = Path(__file__).resolve().parents[1] / 'assets'
     with Image.open(directory / 'jump-rope-source.png') as source:
         logo = source.convert('RGBA')
-    # Preserve artwork and alpha; remove empty padding for small-icon legibility.
     bounds = logo.getchannel('A').point(lambda alpha: 255 if alpha >= 128 else 0).getbbox()
     if bounds is None:
         raise ValueError('Icon source contains no visible pixels')

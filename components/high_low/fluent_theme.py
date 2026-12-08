@@ -1,5 +1,3 @@
-"""Fluent-style surfaces rendered with native, keyboard-accessible ttk controls."""
-
 import tkinter as tk
 from tkinter import ttk
 

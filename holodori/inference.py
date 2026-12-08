@@ -1,4 +1,3 @@
-"""Shared TensorRT engine caching and DirectML session creation."""
 from __future__ import annotations
 
 import hashlib
@@ -30,7 +29,6 @@ def build_or_load_trt_engine(
     rebuild=False,
     on_build=None,
 ):
-    """Load a verified cached TensorRT engine or build and atomically persist one."""
     onnx_path = Path(onnx_path)
     cache_file = Path(cache_file)
     sidecar_file = Path(sidecar_file)
@@ -118,7 +116,6 @@ def create_directml_session(
     disable_metacommands=None,
     missing_provider_message='DirectML initialization failed; refusing CPU inference',
 ):
-    """Create an ONNX Runtime DirectML session with CUDA mask isolation."""
     import onnxruntime as ort
 
     options = ort.SessionOptions()
@@ -144,8 +141,6 @@ def create_directml_session(
     if allow_cpu_fallback_in_providers:
         providers.append('CPUExecutionProvider')
 
-    # DirectML selects DXGI adapters, not CUDA ordinals. On tested NVIDIA
-    # drivers, CUDA_VISIBLE_DEVICES=-1 crashes native DML session creation.
     cuda_mask = os.environ.pop('CUDA_VISIBLE_DEVICES', None)
     try:
         session = ort.InferenceSession(str(model_path), sess_options=options, providers=providers)
