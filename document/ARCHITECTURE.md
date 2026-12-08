@@ -16,9 +16,9 @@ components/puka_puka/   Raft Chess
 
 The program runs one feature at a time and embeds its Tk window as a Windows child window. During a switch it waits for the active feature to close and for its Windows Job to become empty before starting the next feature. The job's kill-on-close flag ends any remaining feature processes if the main program exits unexpectedly. This boundary also isolates libraries with the same Python module name and releases capture, input and GPU resources when leaving a feature.
 
-The shared preferences file at `%LOCALAPPDATA%\HolodoriAuto\settings.json` stores `language`, `start_key` and `stop_key`. The first launch can adopt existing High & Low preferences. Defaults are Traditional Chinese, `F8` and `INSERT`. Feature statistics, records, preferences and engine caches keep their existing storage locations. During shortcut capture the active feature suspends its shortcut listener. Modifier-only presses are ignored. In Tk events `0x20000` represents Alt and `0x8` is a lock-state bit.
+The shared preferences file at `%LOCALAPPDATA%\HolodoriAuto\settings.json` stores `language`, `start_key` and `stop_key`. The first launch can adopt existing High & Low preferences. Defaults are Traditional Chinese, `F8` and `Insert`. Feature statistics, records, preferences and engine caches keep their existing storage locations. During shortcut capture the active feature suspends its shortcut listener. Modifier-only presses are ignored. In Tk events `0x20000` represents Alt and `0x8` is a lock-state bit.
 
-The host records the embedded feature's starting window size and minimum size, then applies them when the first feature is ready. Later tab changes preserve manual resizing and maximization. The version in the lower-left corner opens the Holodori-Auto repository. The program's own window sizing and each feature's game-window capture are separate responsibilities.
+The host records the embedded feature's starting window size and minimum size, then applies them when the first feature is ready. Later tab changes preserve manual resizing and maximization. While a feature loads or closes, the host keeps the last tab selection and opens it after the child process exits. The version in the lower-left corner opens the Holodori-Auto repository.
 
 All five features capture the game client through continuous DXGI Desktop Duplication in `holodori/capture.py`. The game must be in the foreground, with its full client area visible on one display. Jump Rope uses the primary display and keeps its own capture rate and missing-frame policy. Static menus can read the latest image repeatedly. Timing-sensitive decisions can require a new DXGI timestamp, for example to sample motion or verify a change after a click.
 
@@ -59,13 +59,15 @@ python -m unittest discover -s tests -v
 python tools/check_models_runtime.py --report work/source-model-runtime.json
 python tools/smoke_test.py --report work/source-ui.json
 python main.py --check-raft-search-only --report work/source-raft-search.json
+python main.py --check-raft-vision-only --report work/source-raft-vision.json
 python tools/verify_bundle.py dist/Holodori-Auto/Holodori-Auto.exe --report work/packaged-contents.json
 python tools/check_models_runtime.py --executable dist/Holodori-Auto/Holodori-Auto.exe --report work/packaged-model-runtime.json
 python tools/smoke_test.py --executable dist/Holodori-Auto/Holodori-Auto.exe --report work/packaged-ui.json
 .\dist\Holodori-Auto\Holodori-Auto.exe --check-raft-search-only --report work/packaged-raft-search.json
+.\dist\Holodori-Auto\Holodori-Auto.exe --check-raft-vision-only --report work/packaged-raft-vision.json
 ```
 
-The Raft Chess check verifies a forced win and the longest survival in a forced loss using fixed 4×4 positions. It runs offline without capturing or clicking the game.
+The Raft Chess search check verifies a forced win and the longest survival in a forced loss using fixed 4×4 positions. The vision check loads the bundled ONNX model and checks output for both board sizes with synthetic images. Both run offline without game input.
 
 The UI checks cover all five features with temporary preferences and without game input. GitHub Actions retries a native Tk event-loop watchdog timeout in a fresh process. Assertions and exhausted retries fail the workflow. Run the GPU preflights on supported hardware. For example, `python main.py --check-jump-model-only --backend directml --report work/jump-directml.json` uses synthetic pixels without opening the game.
 
@@ -73,10 +75,10 @@ The UI checks cover all five features with temporary preferences and without gam
 
 Holodori-Auto 的五個功能都在 `components/` 維護，共用 `main.py` 入口、導覽、語言、快捷鍵與 Windows 建置。程式一次使用一個功能程序。切換前等待既有功能和 Windows Job 內的程序關閉，以釋放畫面擷取、輸入及 GPU 資源。共用設定存於 `%LOCALAPPDATA%\HolodoriAuto\settings.json`，現有紀錄、功能設定與模型快取沿用原路徑。
 
-程式啟動時依顯示器 DPI 和首個功能的預設大小配置視窗。切換功能時保留使用者手動調整的大小與最大化狀態。點擊左下角的版本號可開啟 Holodori-Auto 倉庫。
+程式啟動時依顯示器 DPI 和首個功能的預設大小配置視窗。切換功能時保留使用者手動調整的大小與最大化狀態。功能載入或關閉期間，程式會保留最後選取的分頁，等子程序結束後再開啟。點擊左下角的版本號可開啟 Holodori-Auto 倉庫。
 
 五個功能都透過 `holodori/capture.py` 使用 DXGI 持續擷取遊戲客戶區。遊戲須保持在前景，客戶區完整顯示於同一台螢幕。跳繩使用主螢幕，沿用自己的擷取頻率與缺幀判定。靜態選單可以重讀最新畫面，動作取樣或點擊後的確認則可要求更新的 DXGI 時間戳。
 
 標準版提供 DirectML。NVIDIA 使用者可另外安裝 TensorRT 元件到執行檔旁的 `accelerators/tensorrt/`。跳繩需要相容的硬體 GPU。料理可回退至 CPU。兩個功能共用加速元件，各自保留模型和快取。料理模型由 `tools/fetch_models.py` 下載並按大小、SHA-256 與 manifest 核對。
 
-請用上方命令執行單元測試、模型預檢與五個功能的原始碼及可攜版介面檢查。測試會使用暫存設定，介面檢查不操作遊戲。`--check-raft-search-only` 使用固定的 4×4 盤面離線驗證強制勝法與必敗時能撐最久的走法。來源提交與開發流程收錄於[來源紀錄](SOURCE-ORIGINS.json)及[維護文件](UPDATING.md)。
+請用上方命令執行單元測試、模型預檢與五個功能的原始碼及可攜版介面檢查。測試會使用暫存設定，介面檢查不操作遊戲。`--check-raft-search-only` 使用固定的 4×4 盤面離線驗證強制勝法與必敗時能撐最久的走法。`--check-raft-vision-only` 載入內建 ONNX 模型，以合成畫面驗證兩種棋盤尺寸的輸出。來源提交與開發流程收錄於[來源紀錄](SOURCE-ORIGINS.json)及[維護文件](UPDATING.md)。
