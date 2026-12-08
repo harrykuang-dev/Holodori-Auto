@@ -49,11 +49,11 @@ def language_enabled(app):
     return app.can_edit_language()
 
 
-def hide_shared_controls(app):
+def hide_shared_controls(app, chrome=None):
     widgets = tuple(widget for name in ('language_label', 'language_choice')
                     if (widget := getattr(app, name, None)) is not None)
     widgets += shortcut_widgets(app)
-    widgets += chrome_widgets(app)
+    widgets += chrome_widgets(app) if chrome is None else chrome
     for name in ('form_rows', 'form_labels'):
         rows = getattr(app, name, None)
         if isinstance(rows, list):
@@ -87,7 +87,8 @@ def normalize_embedded_layout(app):
             controls.configure(height=height)
         if controls.grid_propagate():
             controls.grid_propagate(False)
-        controls.rowconfigure(0, weight=1)
+        if controls.rowconfigure(0, 'weight') != 1:
+            controls.rowconfigure(0, weight=1)
         for button in (start, stop):
             if set(button.grid_info()['sticky']) != set('nsew'):
                 button.grid_configure(sticky='nsew')
@@ -434,8 +435,9 @@ class EmbeddedSession:
         self.hide_job = None
         self.capture_active = False
         self.capture_target = 'start'
+        self.chrome = chrome_widgets(app)
         root.report_callback_exception = self.callback_error
-        hide_shared_controls(app)
+        hide_shared_controls(app, self.chrome)
         if hasattr(root, 'bind'):
             root.bind('<Configure>', self.schedule_hide_language, add='+')
         self.publish('ready')
@@ -443,16 +445,16 @@ class EmbeddedSession:
 
     def language_status(self):
         variable = language_variable(self.app)
-        hidden = hide_shared_controls(self.app)
+        hidden = hide_shared_controls(self.app, self.chrome)
         return dict(language=variable.get() if variable is not None else None,
                     language_enabled=language_enabled(self.app),
                     language_selector_hidden=language_selector_hidden(self.app),
                     shared_controls_hidden=hidden,
-                    embedded_chrome_hidden=all(not widget.winfo_manager() for widget in chrome_widgets(self.app)),
+                    embedded_chrome_hidden=all(not widget.winfo_manager() for widget in self.chrome),
                     shortcuts_enabled=shortcuts_enabled(self.app, shared_capture=self.capture_active),
                     capture_active=self.capture_active,
                     window_defaults=getattr(self.app, '_holodori_window_defaults', {}),
-                    layout=embedded_layout(self.app),
+                    layout=embedded_layout(self.app) if self.smoke else {},
                     **shortcut_values(self.app), **intro_status(self.app))
 
     def publish(self, state, **extra):
@@ -473,7 +475,7 @@ class EmbeddedSession:
     def finish_hide_language(self):
         self.hide_job = None
         if not self.closing:
-            hide_shared_controls(self.app)
+            hide_shared_controls(self.app, self.chrome)
 
     def publish_permission_change(self):
         language = self.language_status()

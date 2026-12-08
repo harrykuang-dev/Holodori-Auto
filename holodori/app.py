@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from functools import lru_cache
 import os
 from pathlib import Path
 import subprocess
@@ -217,6 +218,8 @@ class HolodoriApp:
                 button.configure(image=icon, compound='top')
             self.buttons[module.id] = button
         self._tab_width = None
+        self._tab_measure = lru_cache(maxsize=256)(
+            tkfont.nametofont(self.theme.font('body'), root=root).measure)
         self.navigation.bind('<Configure>', self.wrap_tab_labels)
         self.navigation.pack_configure(before=self.shared_card, padx=self.px(PAGE_MARGIN), pady=(self.px(10), self.px(8)))
         self.body = tk.Frame(root, bg=BG)
@@ -279,9 +282,11 @@ class HolodoriApp:
         if event is not None and self._tab_width == (cell_width, language):
             return
         self._tab_width = (cell_width, language)
-        measure = tkfont.nametofont(self.theme.font('body'), root=self.root).measure
         for index, module in enumerate(MODULES):
-            self.buttons[module.id].configure(text=wrap_tab_text(tab_label(language, module, index), measure, cell_width))
+            button = self.buttons[module.id]
+            text = wrap_tab_text(tab_label(language, module, index), self._tab_measure, cell_width)
+            if str(button.cget('text')) != text:
+                button.configure(text=text)
 
     def translate(self):
         labels = LABELS[self.language.get()]
@@ -305,7 +310,7 @@ class HolodoriApp:
                 field.configure(height=height)
 
     def apply_settings(self, candidate, *, language_only=False):
-        if self.pending_settings or not self.ready:
+        if self.pending_settings or self.waiting_switch or not self.ready:
             self.language.set(self.settings['language'])
             return
         self.translate()
@@ -317,7 +322,8 @@ class HolodoriApp:
         self.update_shared_controls()
 
     def begin_capture(self, target):
-        if not self.ready or self.pending_settings or not self.last_status.get('shortcuts_enabled', False):
+        if (not self.ready or self.pending_settings or self.waiting_switch
+                or not self.last_status.get('shortcuts_enabled', False)):
             return 'break'
         self.capture_target, self.capture_ready = target, False
         self.request('capture', enabled=True, target=target)
@@ -371,11 +377,13 @@ class HolodoriApp:
         if not hasattr(self,'language_choice'):
             return
         editable = self.ready and not self.closing and not self.pending_settings and not self.waiting_switch
-        self.language_choice.configure(state='readonly' if editable and self.last_status.get('language_enabled',False)
-                                       and not self.capture_target else 'disabled')
+        language = 'readonly' if editable and self.last_status.get('language_enabled') and not self.capture_target else 'disabled'
+        shortcut = 'readonly' if self.capture_target or editable and self.last_status.get('shortcuts_enabled') else 'disabled'
+        if str(self.language_choice.cget('state')) != language:
+            self.language_choice.configure(state=language)
         for entry in self.shortcut_entries.values():
-            entry.configure(state='readonly' if editable and self.last_status.get('shortcuts_enabled',False)
-                            or self.capture_target else 'disabled')
+            if str(entry.cget('state')) != shortcut:
+                entry.configure(state=shortcut)
 
     def accept_settings_status(self, status):
         if self.capture_request == status.get('request') and status.get('capture_active'):
@@ -401,22 +409,36 @@ class HolodoriApp:
         write_json(self.channel / 'command.json', dict(request=self.sequence, action=action, **extra))
 
     def select(self, module_id):
-        if self.closing or self.pending or self.waiting_switch or getattr(self,'pending_settings',None):
+        if self.closing:
+            return
+        if self.waiting_switch:
+            self.pending = module_id
+            self.show_selection(module_id)
             return
         if getattr(self,'capture_target',None):
             self.clear_capture()
         if self.process is not None or self.job is not None or self._session_draining:
-            if self.process is not None and self.process.poll() is None:
-                if module_id == self.active or not self.ready:
-                    return
-                self.pending = module_id
-                self.waiting_switch = True
-                self.request('deactivate')
-                return
-            self.pending = module_id
-            self.waiting_switch = True
+            running = self.process is not None and self.process.poll() is None
+            self.pending = None if running and module_id == self.active else module_id
+            self.show_selection(module_id)
+            self.request_switch()
         else:
             self.launch(module_id)
+
+    def request_switch(self):
+        if (self.closing or not self.pending or self.waiting_switch
+                or getattr(self, 'pending_settings', None)):
+            return
+        self.waiting_switch = True
+        self.update_shared_controls()
+        if self.process is not None and self.process.poll() is None:
+            self.request('deactivate')
+
+    def show_selection(self, module_id):
+        for candidate, button in self.buttons.items():
+            style = f'{candidate}.Tab.TButton' if candidate == module_id else 'Tab.TButton'
+            if str(button.cget('style')) != style:
+                button.configure(style=style)
 
     def launch(self, module_id):
         if self.process is not None or self.job is not None or self._session_draining:
@@ -446,9 +468,7 @@ class HolodoriApp:
         self.progress.configure(text=LABELS[self.language.get()][4], fg=BY_ID[module_id].status_color)
         self.language_choice.configure(style=f'{module_id}.TCombobox')
         self.note.configure(text='')
-        for module in MODULES:
-            self.buttons[module.id].configure(
-                style=f'{module.id}.Tab.TButton' if module.id == module_id else 'Tab.TButton')
+        self.show_selection(module_id)
         self.stream = (self.channel / 'startup.txt').open('w', encoding='utf-8')
         try:
             import win32job
@@ -554,16 +574,25 @@ class HolodoriApp:
             status = self._read_status()
             if hasattr(self,'pending_settings'):
                 self.accept_settings_status(status)
+            self.request_switch()
             state = status.get('state')
-            if state == 'blocked' and self.waiting_switch:
+            if (state == 'blocked' and self.waiting_switch and not self.closing
+                    and status.get('request') == self.sequence):
                 self.pending = None
                 self.waiting_switch = False
-                self.note.configure(text=LABELS[self.language.get()][5])
-            elif state == 'ready' and not self.closing and not self.waiting_switch and not self._session_draining:
                 self.apply_window_defaults(status)
                 self.ready = True
                 self.placeholder.lower()
-                self.note.configure(text='')
+                self.show_selection(self.active)
+                self.update_shared_controls()
+                self.note.configure(text=LABELS[self.language.get()][5])
+            elif state == 'ready' and not self.closing and not self.waiting_switch and not self._session_draining:
+                if not self.ready:
+                    self.apply_window_defaults(status)
+                    self.ready = True
+                    self.placeholder.lower()
+                    self.note.configure(text='')
+                    self.update_shared_controls()
             elif state == 'closing':
                 self.ready = False
                 self.note.configure(text=LABELS[self.language.get()][6])

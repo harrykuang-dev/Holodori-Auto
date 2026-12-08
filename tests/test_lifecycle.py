@@ -6,7 +6,7 @@ import unittest
 from unittest import mock
 
 from holodori.app import ERROR_COLOR, HolodoriApp
-from holodori.channel import write_json
+from holodori.channel import read_json, write_json
 from holodori.modules import BY_ID, MODULES
 
 
@@ -78,6 +78,9 @@ class LifecycleTests(unittest.TestCase):
         self.app._startup_error = None
         self.app.language = mock.Mock(get=mock.Mock(return_value="English"))
         self.app.language_choice = mock.Mock()
+        self.app.pending_settings = None
+        self.app.capture_target = self.app.capture_request = None
+        self.app.shortcut_entries = {}
         self.app.note, self.app.progress, self.app.placeholder, self.app.reload = (
             mock.Mock(), mock.Mock(), mock.Mock(), mock.Mock()
         )
@@ -123,6 +126,50 @@ class LifecycleTests(unittest.TestCase):
         self.app.select("jump_rope")
         self.app.launch.assert_not_called()
         self.assertEqual(self.app.pending, "jump_rope")
+
+    def test_latest_tab_selected_while_loading_opens_after_previous_child_exits(self):
+        previous = self.app.process = FakeProcess()
+        self.app.job = FakeJob(active=1)
+        self.app.launch = mock.Mock()
+
+        self.app.select("high_low")
+        self.app.select("fishing")
+        self.assertEqual(read_json(self.app.channel / "command.json", {}),
+                         {"request": 1, "action": "deactivate"})
+        self.app.buttons["fishing"].configure.assert_called_with(style="fishing.Tab.TButton")
+        self.app.launch.assert_not_called()
+
+        previous.code = 0
+        self.app.poll()
+        self.app.launch.assert_not_called()
+        self.app.job.active = 0
+        self.app.poll()
+        self.app.launch.assert_called_once_with("fishing")
+
+    def test_stale_refusal_cannot_drop_a_new_switch_request(self):
+        self.app.process = FakeProcess()
+        self.app.ready = True
+        self.app.sequence = 3
+        self.app.select("fishing")
+        write_json(self.app.channel / "status.json", {"state": "blocked", "request": 3})
+        self.app.poll()
+        self.assertEqual(self.app.pending, "fishing")
+        write_json(self.app.channel / "status.json", {"state": "blocked", "request": 4})
+        self.app.poll()
+        self.assertIsNone(self.app.pending)
+        self.assertEqual(self.app.active, "cooking")
+        self.app.buttons["cooking"].configure.assert_called_with(style="cooking.Tab.TButton")
+
+    def test_settings_acknowledgement_precedes_deactivation(self):
+        self.app.process = FakeProcess()
+        self.app.pending_settings = (1, {})
+        self.app.sequence = 1
+        self.app.select("high_low")
+        self.assertFalse((self.app.channel / "command.json").exists())
+        self.app.pending_settings = None
+        self.app.request_switch()
+        self.assertEqual(read_json(self.app.channel / "command.json", {}),
+                         {"request": 2, "action": "deactivate"})
 
     def test_host_close_waits_for_residual_workers(self):
         job = self.app.job = FakeJob(active=1)

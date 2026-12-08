@@ -363,6 +363,20 @@ def exercise(*, executable: Path | None, timeout: float, screenshot: Path | None
                            **{kind: field.winfo_height() for kind, field in app.shortcut_frames.items()}}
                 assert len(set(heights.values())) == 1, f'Shared control heights differ: {heights}'
                 report['shared_control_heights'] = heights
+                launch = app.launch
+                def launch_and_switch(module):
+                    launch(module)
+                    if module == 'fishing':
+                        assert not app.ready and app.process is not None
+                        processes.append(app.process)
+                        app.buttons['jump_rope'].invoke()
+                        app.buttons['cooking'].invoke()
+
+                with patch.object(app, 'launch', side_effect=launch_and_switch):
+                    app.buttons['fishing'].invoke()
+                    ready('cooking')
+                assert processes[-2].poll() == 0
+                report['switch_while_loading'] = True
                 if screenshot:
                     from PIL import ImageGrab
                     settled = time.monotonic() + 0.6

@@ -168,12 +168,38 @@ def build_developer_help_dialog(
     return dialog
 
 
-def paint_photo(root, keepalive, size, unit, painter):
+def paint_photo(root, keepalive, size, unit, painter, *, tile=None):
     canvas = Image.new('RGBA', tuple(dimension * 4 for dimension in size))
     painter(ImageDraw.Draw(canvas), canvas.size, unit * 4)
-    photo = ImageTk.PhotoImage(canvas.resize(size, Image.Resampling.LANCZOS), master=root)
+    image = canvas.resize(size, Image.Resampling.LANCZOS)
+    if tile is not None:
+        image = extend_tile(image, tile)
+    photo = ImageTk.PhotoImage(image, master=root)
     keepalive.append(photo)
     return photo
+
+
+def extend_tile(image, size):
+    width, height = image.size
+    new_width, new_height = size
+    if new_width > width:
+        middle = width // 2
+        expanded = Image.new(image.mode, (new_width, height))
+        expanded.paste(image.crop((0, 0, middle, height)), (0, 0))
+        expanded.paste(image.crop((middle, 0, middle + 1, height)).resize(
+            (new_width - width, height), Image.Resampling.NEAREST), (middle, 0))
+        expanded.paste(image.crop((middle, 0, width, height)), (new_width - width + middle, 0))
+        image = expanded
+        width = new_width
+    if new_height > height:
+        middle = height // 2
+        expanded = Image.new(image.mode, (width, new_height))
+        expanded.paste(image.crop((0, 0, width, middle)), (0, 0))
+        expanded.paste(image.crop((0, middle, width, middle + 1)).resize(
+            (width, new_height - height), Image.Resampling.NEAREST), (0, middle))
+        expanded.paste(image.crop((0, middle, width, height)), (0, new_height - height + middle))
+        image = expanded
+    return image
 
 
 def center_dialog(root, dialog):
@@ -376,10 +402,11 @@ class FluentTheme:
             self.style.layout(name, layout)
             self.style.configure(name, **self.configs[name])
 
-    def raster(self, size, painter):
+    def raster(self, size, painter, *, tile_span=None):
         dimensions = tuple(max(1, self.px(n)) for n in size)
         unit = self._unit if self._unit is not None else self.px(1)
-        return paint_photo(self.root, self.images, dimensions, unit, painter)
+        tile = tuple(self.px(n) for n in tile_span) if tile_span else None
+        return paint_photo(self.root, self.images, dimensions, unit, painter, tile=tile)
 
     def rounded(self, fill, border, radius, background, size=None):
         size = size or (240, self.field_height)
@@ -391,7 +418,8 @@ class FluentTheme:
             draw.rounded_rectangle((edge / 2, edge / 2, dimensions[0] - edge / 2, dimensions[1] - edge / 2),
                                    radius=round(radius * unit), fill=fill, outline=border, width=edge)
 
-        return self.raster(size, paint)
+        tile_span = (640, 160) if size == (48, 48) or size[0] >= 240 else None
+        return self.raster(size, paint, tile_span=tile_span)
 
     def _create_element(self, name, image, *states, border, width, height, padding=None):
         full = f'{self.prefix}.{name}' if self.prefix else name
