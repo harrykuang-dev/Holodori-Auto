@@ -526,7 +526,7 @@ class PukaPukaApp:
         recorder = None
         if diagnostics:
             from diagnostics import RaftDiagnosticsRecorder
-            recorder = RaftDiagnosticsRecorder()
+            recorder = RaftDiagnosticsRecorder(async_snapshots=True)
         status = 'completed'
         error_text = None
         try:

@@ -1,4 +1,4 @@
-from holodori.diagnostic_io import diagnostic_zip, encode_jpeg, scrub_user_paths
+from holodori.diagnostic_io import diagnostic_zip, encode_jpeg, lower_thread_priority, scrub_user_paths
 from holodori.storage import write_bytes
 from collections import Counter, OrderedDict
 import io
@@ -23,6 +23,10 @@ def mode():
     return os.environ.get('COOKING_DIAGNOSTICS', 'legacy')
 
 
+def active():
+    return _active is not None or mode() == 'legacy'
+
+
 class Log(io.TextIOBase):
     def __init__(self, path):
         self.path = path
@@ -32,6 +36,9 @@ class Log(io.TextIOBase):
     def write(self, text):
         if _active is not None:_active.log(self.path, text)
         return len(text)
+
+    def write_record(self, row):
+        if _active is not None:_active.log_record(self.path, row)
 
     def flush(self):pass
 
@@ -64,6 +71,8 @@ def configure(root, enabled, **details):
 class Store:
     def __init__(self, root, details=None):
         self.root = Path(root).resolve()
+        self._root_str = str(self.root)
+        self._root_posix = self.root.as_posix()
         self.details = dict(details or {})
         self.details.update(python=platform.python_version(), system=platform.platform(),
                             processor=platform.processor(), started_at=time.time())
@@ -80,6 +89,13 @@ class Store:
         self.thread = threading.Thread(target=self.encode, daemon=True);self.thread.start()
 
     def relative(self, path):
+        raw = str(path)
+        prefix = self._root_str
+        if raw.startswith(prefix) and (len(raw) == len(prefix) or raw[len(prefix)] in ('\\', '/')):
+            return raw[len(prefix):].lstrip('\\/').replace('\\', '/')
+        posix = self._root_posix
+        if raw.startswith(posix) and (len(raw) == len(posix) or raw[len(posix)] == '/'):
+            return raw[len(posix):].lstrip('/')
         try:return Path(path).resolve().relative_to(self.root).as_posix()
         except ValueError:return Path(path).name
 
@@ -97,35 +113,38 @@ class Store:
             if not line:continue
             try:row=json.loads(line)
             except ValueError:row={'message':line}
-            stream=self.relative(path)
-            data=json.dumps(self.scrub({'stream':stream,'data':row}),ensure_ascii=False,separators=(',',':')).encode('utf8')+b'\n'
-            critical=Path(path).name=='inputs.jsonl' or 'transitions' in stream
-            with self.lock:
-                if self.closed:raise ValueError('Diagnostic store is closed')
-                target=self.event_file if critical else self.trace_file
-                target.write(data);target.flush()
-                attr='event_size' if critical else 'trace_size'
-                setattr(self,attr,getattr(self,attr)+len(data))
-                action=row.get('action') or {}
+            self.log_record(path, row)
+
+    def log_record(self, path, row):
+        stream=self.relative(path)
+        data=json.dumps(self.scrub({'stream':stream,'data':row}),ensure_ascii=False,separators=(',',':')).encode('utf8')+b'\n'
+        critical=Path(path).name=='inputs.jsonl' or 'transitions' in stream
+        with self.lock:
+            if self.closed:raise ValueError('Diagnostic store is closed')
+            target=self.event_file if critical else self.trace_file
+            target.write(data);target.flush()
+            attr='event_size' if critical else 'trace_size'
+            setattr(self,attr,getattr(self,attr)+len(data))
+            action=row.get('action') or {}
+            if action:
+                kind=action.get('kind','unknown');self.counts[kind]+=1
+                if kind=='wait':self.waits[action.get('reason','unknown')]+=1
+                label=action.get('label')
+                if label:
+                    metric=self.labels.setdefault(label,{'decisions':0,'analysis_ms':0})
+                    metric['decisions']+=1;metric['analysis_ms']+=row.get('analysis_ms',0)
+            game=next((part for part in stream.split('/') if part.startswith('standalone-')),None)
+            if game:
+                stats=self.game_stats.setdefault(game,{'actions':Counter(),'wait_reasons':Counter(),'inputs':Counter(),'timings':{}})
                 if action:
-                    kind=action.get('kind','unknown');self.counts[kind]+=1
-                    if kind=='wait':self.waits[action.get('reason','unknown')]+=1
-                    label=action.get('label')
-                    if label:
-                        metric=self.labels.setdefault(label,{'decisions':0,'analysis_ms':0})
-                        metric['decisions']+=1;metric['analysis_ms']+=row.get('analysis_ms',0)
-                game=next((part for part in Path(stream).parts if part.startswith('standalone-')),None)
-                if game:
-                    stats=self.game_stats.setdefault(game,{'actions':Counter(),'wait_reasons':Counter(),'inputs':Counter(),'timings':{}})
-                    if action:
-                        stats['actions'][action.get('kind','unknown')]+=1
-                        if action.get('kind')=='wait':stats['wait_reasons'][action.get('reason','unknown')]+=1
-                        timing={'analysis_ms':row.get('analysis_ms'),**row.get('timing_diagnostics',{})}
-                        for key,value in timing.items():
-                            if key.endswith('_ms') and isinstance(value,(int,float)):
-                                stats['timings'].setdefault(key,[]).append(value)
-                    elif row.get('kind') and ('input_started' in row or row.get('followup')):
-                        stats['inputs'][row['kind']]+=1
+                    stats['actions'][action.get('kind','unknown')]+=1
+                    if action.get('kind')=='wait':stats['wait_reasons'][action.get('reason','unknown')]+=1
+                    timing={'analysis_ms':row.get('analysis_ms'),**row.get('timing_diagnostics',{})}
+                    for key,value in timing.items():
+                        if key.endswith('_ms') and isinstance(value,(int,float)):
+                            stats['timings'].setdefault(key,[]).append(value)
+                elif row.get('kind') and ('input_started' in row or row.get('followup')):
+                    stats['inputs'][row['kind']]+=1
 
     def offer_frame(self, path, frame):
         if self.closed:return
@@ -138,16 +157,18 @@ class Store:
         if not priority and now-self.last_regular<2:
             self.dropped['sampled_frames']+=1;return
         if not priority:self.last_regular=now
-        try:self.jobs.put_nowait((self.relative(path),frame.copy(),priority,now))
+        rel=self.relative(path)
+        try:self.jobs.put_nowait((rel,frame,priority,now))
         except queue.Full:
             self.dropped['image_queue_full']+=1
             if priority:
                 try:self.jobs.get_nowait();self.jobs.task_done()
                 except queue.Empty:pass
-                try:self.jobs.put_nowait((self.relative(path),frame.copy(),priority,now))
+                try:self.jobs.put_nowait((rel,frame,priority,now))
                 except queue.Full:pass
 
     def encode(self):
+        lower_thread_priority()
         import cv2
         while True:
             item=self.jobs.get()
@@ -156,13 +177,13 @@ class Store:
                 name,frame,priority,captured_at=item
                 original=[frame.shape[1],frame.shape[0]]
                 ratio=min(1,1536/max(original))
-                if ratio<1:frame=cv2.resize(frame,None,fx=ratio,fy=ratio,interpolation=cv2.INTER_AREA)
+                if ratio<1:frame=cv2.resize(frame,None,fx=ratio,fy=ratio,interpolation=cv2.INTER_LINEAR)
                 for quality in (82,70,55):
                     ok,data=encode_jpeg(frame, quality)
                     if not ok:raise ValueError('JPEG encoder unavailable')
                     if len(data)<=MAX_IMAGE_BYTES:break
                 if len(data)>MAX_IMAGE_BYTES:
-                    frame=cv2.resize(frame,None,fx=.65,fy=.65,interpolation=cv2.INTER_AREA)
+                    frame=cv2.resize(frame,None,fx=.65,fy=.65,interpolation=cv2.INTER_LINEAR)
                     ok,data=encode_jpeg(frame, 65)
                 if not ok or len(data)>MAX_IMAGE_BYTES:
                     self.dropped['oversized_images']+=1;continue
@@ -180,7 +201,7 @@ class Store:
         import cv2
         original=[frame.shape[1],frame.shape[0]]
         ratio=min(1,1536/max(original))
-        if ratio<1:frame=cv2.resize(frame,None,fx=ratio,fy=ratio,interpolation=cv2.INTER_AREA)
+        if ratio<1:frame=cv2.resize(frame,None,fx=ratio,fy=ratio,interpolation=cv2.INTER_LINEAR)
         ok,data=encode_jpeg(frame, 92)
         if not ok:raise RuntimeError('Final result screenshot encoding failed')
         name=self.relative(path);saved='round-screenshots/'+name+'.jpg'

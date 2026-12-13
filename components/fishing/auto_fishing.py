@@ -422,6 +422,7 @@ def run(
             if diagnostics and (d.scene != previous_scene or bite or rearm or now-last_evidence > 5.):
                 diagnostics.submit(f"{frame_count:08d}_{d.scene}.jpg",frame,d)
                 last_evidence = now
+                last_debug = now
             previous_scene = d.scene
             if debug_dir:
                 if getattr(args,'record',False) and video is None:
@@ -429,7 +430,7 @@ def run(
                                             args.fps,(width,height))
                 if video and video.isOpened():
                     video.write(frame)
-                if now-last_debug>.5:
+                if now-last_debug>2.:
                     diagnostics.submit('latest.jpg',frame,d)
                     last_debug = now
             if trace_file:
@@ -443,7 +444,7 @@ def run(
                                  f"{int(bool(win32api.GetAsyncKeyState(win32con.VK_LBUTTON)&0x8000))},{int(rearm)},"
                                  f"{diagnostics.write_ms:.2f},{diagnostics.dropped},"
                                  f"{mouse.input_down_count},{mouse.input_move_count}\n")
-                if frame_count%30==0:
+                if frame_count%120==0:
                     trace_file.flush()
             frame_count += 1
             remaining = frame_period-(time.perf_counter()-loop_started)

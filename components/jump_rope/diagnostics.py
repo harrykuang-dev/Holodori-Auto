@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from holodori.diagnostic_io import encode_jpeg
+from holodori.diagnostic_io import encode_jpeg, lower_thread_priority
 
 from collections import Counter, defaultdict, deque
 from contextlib import nullcontext
@@ -147,6 +147,7 @@ class RoundDiagnostics:
         return markers
 
     def _encode(self):
+        lower_thread_priority()
         try:
             with nullcontext():
                 last = None
@@ -162,12 +163,16 @@ class RoundDiagnostics:
                     frame, entry, columns = item
                     with self._queue_lock:
                         self._queue_bytes -= frame.nbytes + (columns.nbytes if columns is not None else 0)
-                    frame = cv2.resize(frame, (960, 540))
+                    if frame.shape[:2] != (540, 960):
+                        frame = cv2.resize(frame, (960, 540))
                     self.last_t = entry['t']
                     entry['observation'] = self.frames
                     self.frames += 1
-                    green = cv2.inRange(cv2.cvtColor(frame[200:222], cv2.COLOR_BGR2HSV), (35, 100, 130), (85, 255, 255))
-                    hearts = sum(np.count_nonzero(green[:, x:x+22]) >= 60 for x in (71, 96, 120)) if entry.get('hud') else None
+                    if entry.get('hud'):
+                        green = cv2.inRange(cv2.cvtColor(frame[200:222, 71:142], cv2.COLOR_BGR2HSV), (35, 100, 130), (85, 255, 255))
+                        hearts = sum(np.count_nonzero(green[:, x:x+22]) >= 60 for x in (0, 25, 49))
+                    else:
+                        hearts = None
                     entry['hearts'] = int(hearts) if hearts is not None else None
                     entry['player_markers'] = self._markers(frame) if entry.get('hud') else []
                     state = (entry.get('phase'), entry.get('hud'), entry.get('ready'))

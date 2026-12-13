@@ -1,4 +1,4 @@
-from holodori.diagnostic_io import diagnostic_zip, encode_jpeg
+from holodori.diagnostic_io import diagnostic_zip, encode_jpeg, lower_thread_priority
 from collections import deque
 from pathlib import Path
 import json
@@ -17,7 +17,7 @@ TRACE_LIMIT = 4 * 1024 * 1024
 def compact_jpeg(frame):
     h, w = frame.shape[:2]
     scale = min(1., 1280/w)
-    small = cv2.resize(frame, (round(w*scale), round(h*scale)), interpolation=cv2.INTER_AREA) if scale < 1 else frame
+    small = cv2.resize(frame, (round(w*scale), round(h*scale)), interpolation=cv2.INTER_LINEAR) if scale < 1 else frame
     for quality in (82, 72, 62, 50, 38):
         ok, encoded = encode_jpeg(small, quality)
         if not ok:
@@ -26,7 +26,7 @@ def compact_jpeg(frame):
             return encoded.tobytes(), small.shape[:2], quality
     while encoded.nbytes > IMAGE_LIMIT:
         h, w = small.shape[:2]
-        small = cv2.resize(small, (max(1, round(w*.8)), max(1, round(h*.8))), interpolation=cv2.INTER_AREA)
+        small = cv2.resize(small, (max(1, round(w*.8)), max(1, round(h*.8))), interpolation=cv2.INTER_LINEAR)
         ok, encoded = encode_jpeg(small, 50)
         if not ok:
             raise OSError('JPEG encoding failed')
@@ -95,6 +95,7 @@ class DiagnosticWriter:
         return True
 
     def _work(self):
+        lower_thread_priority()
         try:
             while True:
                 with self._condition:
@@ -155,7 +156,8 @@ class DiagnosticWriter:
         with diagnostic_zip(temporary) as archive:
             for path in paths:
                 if path.is_file():
-                    archive.write(path, path.name)
+                    archive.write(path, path.name,
+                                  compress_type=zipfile.ZIP_STORED if path.suffix == '.jpg' else zipfile.ZIP_DEFLATED)
         with zipfile.ZipFile(temporary) as archive:
             if archive.testzip() is not None:
                 raise OSError('Diagnostic ZIP failed CRC validation; originals retained')
@@ -173,23 +175,39 @@ class BoundedTrace:
     def __init__(self, directory, header):
         self.path = Path(directory)/'trace.csv'
         self.header = header
-        self._file = self.path.open('w', encoding='utf-8', newline='')
+        self._header_bytes = len(header.encode('utf-8'))
+        self._file = self.path.open('w', encoding='utf-8', newline='', buffering=65536)
         self._file.write(header)
-        self._bytes = len(header.encode('utf-8'))
+        self._bytes = self._header_bytes
+        self._buffer = []
+        self._buffer_bytes = 0
+
+    def _drain(self):
+        if not self._buffer:
+            return
+        self._file.write(''.join(self._buffer))
+        self._bytes += self._buffer_bytes
+        self._buffer.clear()
+        self._buffer_bytes = 0
 
     def write(self, line):
         size = len(line.encode('utf-8'))
-        if self._bytes+size > TRACE_LIMIT:
+        if self._bytes + self._buffer_bytes + size > TRACE_LIMIT:
+            self._drain()
             self._file.close()
             self.path.replace(self.path.with_name('trace.previous.csv'))
-            self._file = self.path.open('w', encoding='utf-8', newline='')
+            self._file = self.path.open('w', encoding='utf-8', newline='', buffering=65536)
             self._file.write(self.header)
-            self._bytes = len(self.header.encode('utf-8'))
-        self._file.write(line)
-        self._bytes += size
+            self._bytes = self._header_bytes
+        self._buffer.append(line)
+        self._buffer_bytes += size
+        if self._buffer_bytes >= 16384:
+            self._drain()
 
     def flush(self):
+        self._drain()
         self._file.flush()
 
     def close(self):
+        self._drain()
         self._file.close()

@@ -1,6 +1,5 @@
 from holodori.windows import client_geometry, client_to_screen, mouse_button, move_cursor
 from collections import deque
-from dataclasses import asdict
 import ctypes,logging,threading,time
 import cv2
 import win32api,win32gui
@@ -145,14 +144,14 @@ class JumpRopeBot(WindowController):
                 source_size=observed_size;allowed=gate.observe(frame)
                 if gate.finished:
                     self.stop_reason='round_finished';self.reset_evidence('round_finished')
-                    if recorder:recorder.add(frame,(stamp-began)/1e9,hud=False,
+                    if recorder:recorder.add(self.gate_type.normalized(frame) if frame.size else frame,(stamp-began)/1e9,hud=False,
                         telemetry=dict(phase='result',frame_id=self.frame_id,capture_ns=stamp))
                     break
                 if self.gate_type.gameplay_visible(frame):navigator.seal()
                 if not allowed:
                     self.reset_evidence('not_gameplay')
                     if recorder:
-                        recorder.add(frame,(stamp-began)/1e9,hud=False,
+                        recorder.add(self.gate_type.normalized(frame) if frame.size else frame,(stamp-began)/1e9,hud=False,
                             telemetry=dict(phase='prepare',frame_id=self.frame_id,capture_ns=stamp,
                                 source_size=list(frame.shape[1::-1]),screen=screen.identify(frame)))
                     if self.round_started_at is None and not navigator.finished:
@@ -187,7 +186,7 @@ class JumpRopeBot(WindowController):
                         self.reset_evidence('score_limit_reached');self.score_limit_reached=True
                         self.score_notify(self.confirmed_score)
                     if self.score_limit_reached:
-                        if recorder:recorder.add(frame,(stamp-began)/1e9,hud=True,
+                        if recorder:recorder.add(self.gate_type.normalized(frame),(stamp-began)/1e9,hud=True,
                             telemetry=dict(phase='score_limit_wait',frame_id=self.frame_id,capture_ns=stamp,
                                 confirmed_stop_score=self.confirmed_score,score_limit=self.config.score_limit,decision='score_limit_reached'))
                         self._sleep(.01);continue
@@ -200,10 +199,10 @@ class JumpRopeBot(WindowController):
                 if recorder:
                     scale=[960/w,540/h,960/w,540/h]
                     scaled=lambda box:None if box is None else [a*b for a,b in zip(box,scale)]
-                    recorder.add(frame,(stamp-began)/1e9,hud=True,ready=decision.ready,candidate=decision.jump,clicked=sent,
+                    recorder.add(self.gate_type.normalized(frame),(stamp-began)/1e9,hud=True,ready=decision.ready,candidate=decision.jump,clicked=sent,
                         input_elapsed=(self.last_tap_at-began/1e9) if sent else None,
                         telemetry=dict(phase='round',frame_id=self.frame_id,capture_ns=received,presentation_ns=presentation,
-                            policy=asdict(decision),decision=decision.reason,diagnostic=dict(self.control.last_diagnostic),
+                            policy=dict(decision.__dict__),decision=decision.reason,diagnostic=dict(self.control.last_diagnostic),
                             source_size=[w,h],capture_begin_ns=capture_begin,capture_ms=(received-capture_begin)/1e6,
                             model_timings_ms=getattr(prediction,'timings_ms',{}),
                             confirmed_score=self.confirmed_score,score_limit=self.config.score_limit,

@@ -153,6 +153,11 @@ def play(args,model,autostart=False,status_callback=None):
     if status_callback:status_callback('running' if autostart else 'paused')
     try:
         with diagnostics.open_log(directory/'decisions.jsonl') as log, diagnostics.open_log(directory/'inputs.jsonl') as inputs:
+            def write_log(stream, row):
+                if hasattr(stream, 'write_record'):
+                    stream.write_record(row)
+                else:
+                    stream.write(json.dumps(row)+'\n');stream.flush()
             while True:
                 if desktop.should_stop():break
                 if desktop.should_toggle():
@@ -184,6 +189,9 @@ def play(args,model,autostart=False,status_callback=None):
                 followup_base=None
                 click_point=(action.get('x'),action.get('y'))
                 click_stamp=stamp
+                diag_on=diagnostics.active()
+                pending_saves=[]
+                pending_baseline_followup=None
                 decision_profile={'capture':recording.packet_profile(stamp),'frame_age_after_analysis_ms':(time.monotonic()-stamp)*1000,'perception_ms':(perception_completed-begin)*1000,'planner_and_supplement_ms':(planning_completed-perception_completed)*1000}
                 if action['kind']=='food':
                     latest_wait_started=time.perf_counter()
@@ -205,21 +213,23 @@ def play(args,model,autostart=False,status_callback=None):
                             decision_profile['latest_capture']=recording.packet_profile(latest[0])
                         action=chosen['action'];click_point=chosen['point'];planner.planned=chosen['planned']
                         click_stamp=latest[0]
-                        validation_file=str((directory/f'frame-{number:05}-validated.jpg').resolve())
-                        writer.save(Path(validation_file),latest[1])
-                        if action['kind']=='wait' and action.get('motion_attempts') and time.monotonic()-last_lossless>=args.diagnostic_lossless_interval:
-                            last_lossless=time.monotonic()
-                            old_lossless=directory/f'frame-{number:05}-diagnostic-old.png'
-                            new_lossless=directory/f'frame-{number:05}-diagnostic-latest.png'
-                            writer.save(old_lossless,frame);writer.save(new_lossless,latest[1])
-                            decision_profile['lossless_frames']={'old':str(old_lossless.resolve()),'latest':str(new_lossless.resolve())}
-                        for attempt in action.get('motion_attempts',[]):
-                            if attempt.get('validation'):attempt['validation']['frame']=validation_file
+                        if diag_on:
+                            validation_path=directory/f'frame-{number:05}-validated.jpg'
+                            pending_saves.append((validation_path,latest[1]))
+                            if action['kind']=='wait' and action.get('motion_attempts') and time.monotonic()-last_lossless>=args.diagnostic_lossless_interval:
+                                last_lossless=time.monotonic()
+                                old_lossless=directory/f'frame-{number:05}-diagnostic-old.png'
+                                new_lossless=directory/f'frame-{number:05}-diagnostic-latest.png'
+                                pending_saves.append((old_lossless,frame));pending_saves.append((new_lossless,latest[1]))
+                                decision_profile['lossless_frames']={'old':str(old_lossless),'latest':str(new_lossless)}
+                            for attempt in action.get('motion_attempts',[]):
+                                if attempt.get('validation'):attempt['validation']['frame']=str(validation_path)
                         if action['kind']=='food':
                             followup=None if planner.bursting or action.get('source') in ['supplement','local_relocation'] else select_followup(action,perception,planner.inventory)
                             if followup:
                                 tracked_followup=adjusted_point(frame,stamp,latest[1],latest[0],(followup['x'],followup['y']),lead=0)
-                                inputs.write(json.dumps({'decision':number,'kind':'followup_check','stage':'baseline_tracking','accepted':tracked_followup is not None,'label':followup['label'],'point':[followup['x'],followup['y']],'frame_age_ms':round((latest[0]-stamp)*1000),'at':round(time.time()*1000)})+'\n');inputs.flush()
+                                if diag_on:
+                                    pending_baseline_followup={'decision':number,'kind':'followup_check','stage':'baseline_tracking','accepted':tracked_followup is not None,'label':followup['label'],'point':[followup['x'],followup['y']],'frame_age_ms':round((latest[0]-stamp)*1000),'at':round(time.time()*1000)}
                                 if tracked_followup is not None:followup_base=(latest[0],latest[1],tracked_followup)
                     else:
                         action={'kind':'wait','reason':'latest frame unavailable'};planner.planned=None
@@ -236,10 +246,19 @@ def play(args,model,autostart=False,status_callback=None):
                     action['shuffle_guard']=shuffle_guard
                     if allowed:click_stamp=shuffle_packet[0]
                     else:action={'kind':'wait','reason':'minimum shuffle interval or button not ready','shuffle_guard':shuffle_guard}
-                file=directory/f'frame-{number:05}.jpg';writer.save(file,frame)
-                log.write(json.dumps({'frame':str(file.resolve()),'at':round(time.time()*1000),'action':action,'status':planner.status(),'perception':perception,'analysis_ms':round((time.monotonic()-begin)*1000),'timing_diagnostics':decision_profile})+'\n');log.flush()
-                if time.monotonic()-last_report>5:print(json.dumps(planner.status()),flush=True);last_report=time.monotonic()
+                analysis_ms=round((time.monotonic()-begin)*1000)
+                decision_at=round(time.time()*1000)
+                status_snapshot=planner.status()
+                file=directory/f'frame-{number:05}.jpg'
+                def flush_decision_diag():
+                    if not diag_on:return
+                    for save_path,save_img in pending_saves:writer.save(save_path,save_img)
+                    writer.save(file,frame)
+                    write_log(log,{'frame':str(file),'at':decision_at,'action':action,'status':status_snapshot,'perception':perception,'analysis_ms':analysis_ms,'timing_diagnostics':decision_profile})
+                    if pending_baseline_followup is not None:write_log(inputs,pending_baseline_followup)
+                if time.monotonic()-last_report>5:print(json.dumps(status_snapshot),flush=True);last_report=time.monotonic()
                 if action['kind']=='stop':
+                    flush_decision_diag()
                     natural_end=perception.get('phase') in ['burst','ending','results']
                     print('Gameplay ended or unrecognized screen; stopped.',flush=True)
                     time.sleep(2)
@@ -250,36 +269,46 @@ def play(args,model,autostart=False,status_callback=None):
                         final_phase=model.screen_state.classify(final_canonical)['phase']
                         natural_end=natural_end or final_phase in ['burst','ending','results']
                     break
-                if not desktop.focused():paused=True;continue
-                if action['kind']=='wait':fresh_after=time.monotonic()+.10;continue
+                if not desktop.focused():flush_decision_diag();paused=True;continue
+                if action['kind']=='wait':flush_decision_diag();fresh_after=time.monotonic()+.10;continue
                 if action.get('source')=='local_relocation' and time.monotonic()-latest[0]>.15:
-                    inputs.write(json.dumps({'decision':number,'kind':'relocation_dispatch_rejected','reason':'capture age exceeded 150ms','at':round(time.time()*1000)})+'\n');inputs.flush()
+                    flush_decision_diag()
+                    if diag_on:write_log(inputs,{'decision':number,'kind':'relocation_dispatch_rejected','reason':'capture age exceeded 150ms','at':round(time.time()*1000)})
                     planner.planned=None;fresh_after=time.monotonic();continue
                 input_started=time.monotonic()
                 if not desktop.click(*click_point,capture_rect=recording.packet_rect(click_stamp)):
-                    paused=True;continue
+                    flush_decision_diag();paused=True;continue
                 last_click_timestamp=desktop.last_click_profile['mouse_down_dispatch_started']
                 input_completed=time.monotonic()
                 if action['kind']=='shuffle':planner.shuffle_at=desktop.last_click_profile['mouse_down_dispatch_started']
-                inputs.write(json.dumps({'decision':number,'kind':action['kind'],'label':action.get('label'),'point':list(click_point),'at':round(time.time()*1000),'native_input_diagnostics':desktop.last_click_profile,'latest_frame_age_at_mouse_down_ms':(desktop.last_click_profile['mouse_down_dispatch_started']-latest[0])*1000 if action['kind']=='food' and latest else None,'input_started':input_started,'input_completed':input_completed,'input_ms':(input_completed-input_started)*1000,'frame_age_at_input_start_ms':(input_started-stamp)*1000,'latest_frame_age_at_input_start_ms':(input_started-latest[0])*1000 if action['kind']=='food' and latest else None})+'\n');inputs.flush()
+                flush_decision_diag()
+                if diag_on:
+                    write_log(inputs,{'decision':number,'kind':action['kind'],'label':action.get('label'),'point':list(click_point),'at':round(time.time()*1000),'native_input_diagnostics':desktop.last_click_profile,'latest_frame_age_at_mouse_down_ms':(desktop.last_click_profile['mouse_down_dispatch_started']-latest[0])*1000 if action['kind']=='food' and latest else None,'input_started':input_started,'input_completed':input_completed,'input_ms':(input_completed-input_started)*1000,'frame_age_at_input_start_ms':(input_started-stamp)*1000,'latest_frame_age_at_input_start_ms':(input_started-latest[0])*1000 if action['kind']=='food' and latest else None})
                 if action['kind']=='food':
                     planner.commit()
                     if followup_base and desktop.focused():
                         packet2=recording.frame_after(time.monotonic()+.07,timeout=.15)
                         if packet2:
                             point2=adjusted_point(followup_base[1],followup_base[0],packet2[1],packet2[0],followup_base[2],lead=time.monotonic()-packet2[0]+.06,max_extrapolation=8)
-                            inputs.write(json.dumps({'decision':number,'kind':'followup_check','stage':'tracking','accepted':point2 is not None,'frame_age_ms':round((packet2[0]-followup_base[0])*1000)})+'\n');inputs.flush()
+                            followup_track_row={'decision':number,'kind':'followup_check','stage':'tracking','accepted':point2 is not None,'frame_age_ms':round((packet2[0]-followup_base[0])*1000)}
                             if point2 is not None:
                                 canonical2,top2,scale2=model.normalize(packet2[1]);cx2=round(point2[0]/scale2);cy2=round((point2[1]-top2)/scale2)
                                 state2=model.screen_state.classify(canonical2)
                                 crop2=canonical2[max(0,cy2-32):min(864,cy2+32),max(0,cx2-32):min(1536,cx2+32)]
                                 check2=model.point_classifier.classify([crop2])[0] if model.point_classifier and crop2.size else {}
-                                inputs.write(json.dumps({'decision':number,'kind':'followup_check','stage':'classification','phase':state2['phase'],'order':state2['order'],'expected':action['label'],'prediction':check2})+'\n');inputs.flush()
+                                followup_class_row={'decision':number,'kind':'followup_check','stage':'classification','phase':state2['phase'],'order':state2['order'],'expected':action['label'],'prediction':check2}
+                                clicked2=False
                                 if state2['phase']=='playing' and state2['order']==planner.order and check2.get('label')==action['label'] and check2.get('score',0)>=.995:
-                                    file2=directory/f'frame-{number:05}-followup.jpg';writer.save(file2,packet2[1])
-                                    if desktop.click(*point2,capture_rect=recording.packet_rect(packet2[0])):
-                                        last_click_timestamp=desktop.last_click_profile['mouse_down_dispatch_started']
-                                        inputs.write(json.dumps({'decision':number,'kind':'food','label':action['label'],'point':list(point2),'followup':True,'frame':str(file2.resolve()),'at':round(time.time()*1000)})+'\n');inputs.flush()
+                                    clicked2=desktop.click(*point2,capture_rect=recording.packet_rect(packet2[0]))
+                                    if clicked2:last_click_timestamp=desktop.last_click_profile['mouse_down_dispatch_started']
+                                if diag_on:
+                                    write_log(inputs,followup_track_row)
+                                    write_log(inputs,followup_class_row)
+                                    if clicked2:
+                                        file2=directory/f'frame-{number:05}-followup.jpg';writer.save(file2,packet2[1])
+                                        write_log(inputs,{'decision':number,'kind':'food','label':action['label'],'point':list(point2),'followup':True,'frame':str(file2),'at':round(time.time()*1000)})
+                            elif diag_on:
+                                write_log(inputs,followup_track_row)
                 fresh_after=time.monotonic()+(.20 if action['kind']=='food' else .80)
     finally:
         from result_reader import collect_result

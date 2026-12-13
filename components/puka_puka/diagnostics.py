@@ -6,15 +6,17 @@ from datetime import datetime
 import json
 import os
 from pathlib import Path
+import queue
 import re
 import shutil
 import threading
 import time
+import zipfile
 
 import cv2
 import numpy as np
 
-from holodori.diagnostic_io import diagnostic_zip, encode_jpeg, scrub_user_paths, verify_zip
+from holodori.diagnostic_io import diagnostic_zip, encode_jpeg, lower_thread_priority, scrub_user_paths, verify_zip
 from holodori.storage import write_bytes, write_json
 
 from board_model import MODEL_FILENAME, hat_box, model_sha256, warmup_board_model
@@ -122,9 +124,9 @@ def render_board_overlay(
     hands = inspection.get("hands") or [[], []]
 
     bar_h = 66
-    overlay = canvas.copy()
-    cv2.rectangle(overlay, (0, 0), (canvas.shape[1], bar_h), (18, 22, 28), -1)
-    cv2.addWeighted(overlay, 0.78, canvas, 0.22, 0, canvas)
+    bar = canvas[:bar_h]
+    dark_bar = np.full_like(bar, (18, 22, 28))
+    cv2.addWeighted(dark_bar, 0.78, bar, 0.22, 0, bar)
 
     status_parts = []
     if title:
@@ -227,9 +229,27 @@ def _serializable_inspection(inspection: dict) -> dict:
     return clean
 
 
+def _reuse_inspection(extra: dict | None, rows: int | None) -> dict | None:
+    if not isinstance(extra, dict):
+        return None
+    summary = extra.get("summary")
+    if not isinstance(summary, dict) or not summary.get("tiles"):
+        return None
+    return {
+        "rows": extra.get("rows") or rows,
+        "scene": extra.get("scene") or "board",
+        "ready": extra.get("ready", True),
+        "latency_ms": extra.get("latency_ms"),
+        "hands": extra.get("hands") or [[], []],
+        "full_inventory": extra.get("full_inventory"),
+        "error": extra.get("error"),
+        "summary": summary,
+    }
+
+
 class RaftDiagnosticsRecorder:
 
-    def __init__(self, base: Path | None = None, *, label: str = "session"):
+    def __init__(self, base: Path | None = None, *, label: str = "session", async_snapshots: bool = False):
         self.root = (base or diagnostics_root()).resolve()
         self.root.mkdir(parents=True, exist_ok=True)
         _prune_old_sessions(self.root)
@@ -237,7 +257,7 @@ class RaftDiagnosticsRecorder:
         self.directory = self.root / f"{label}-{stamp}"
         self.directory.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
-        self._ring: deque[tuple[float, bytes]] = deque(maxlen=RING_BUFFER_SIZE)
+        self._ring: deque[tuple[float, np.ndarray]] = deque(maxlen=RING_BUFFER_SIZE)
         self._last_ring_ts = 0.0
         self._last_snapshot_by_reason: dict[str, float] = {}
         self._last_reply_key: tuple | None = None
@@ -248,6 +268,15 @@ class RaftDiagnosticsRecorder:
         self.anomalies: list[dict] = []
         self.started_at = time.monotonic()
         self._events_path = self.directory / "events.jsonl"
+        self._event_buffer: list[str] = []
+        self._last_events_flush = self.started_at
+        self._closed = False
+        self._jobs: queue.Queue | None = None
+        self._worker: threading.Thread | None = None
+        if async_snapshots:
+            self._jobs = queue.Queue(maxsize=8)
+            self._worker = threading.Thread(target=self._work, name="puka-diagnostics", daemon=True)
+            self._worker.start()
         self.manifest = {
             "component": "puka_puka",
             "created_at": datetime.now().isoformat(timespec="seconds"),
@@ -256,6 +285,19 @@ class RaftDiagnosticsRecorder:
         }
         write_json(self.directory / "manifest.json", self.manifest, indent=2, newline=True)
 
+    def _work(self) -> None:
+        lower_thread_priority()
+        while True:
+            job = self._jobs.get()
+            try:
+                if job is None:
+                    return
+                self._write_snapshot(*job)
+            except Exception:
+                pass
+            finally:
+                self._jobs.task_done()
+
     def observe_frame(self, frame: np.ndarray, timestamp: float | None = None) -> None:
         if not isinstance(frame, np.ndarray) or frame.ndim != 3:
             return
@@ -263,10 +305,17 @@ class RaftDiagnosticsRecorder:
         with self._lock:
             if now - self._last_ring_ts < 0.22:
                 return
-            ok, encoded = encode_jpeg(frame, 82)
-            if ok:
-                self._ring.append((now, encoded.tobytes()))
-                self._last_ring_ts = now
+            self._ring.append((now, frame))
+            self._last_ring_ts = now
+
+    def _flush_events_locked(self) -> None:
+        if not self._event_buffer:
+            return
+        payload = "".join(self._event_buffer)
+        self._event_buffer.clear()
+        with self._events_path.open("a", encoding="utf-8") as stream:
+            stream.write(payload)
+        self._last_events_flush = time.monotonic()
 
     def event(self, kind: str, **payload) -> None:
         now = time.monotonic()
@@ -300,8 +349,9 @@ class RaftDiagnosticsRecorder:
         )
         with self._lock:
             self.event_count += 1
-            with self._events_path.open("a", encoding="utf-8") as stream:
-                stream.write(line + "\n")
+            self._event_buffer.append(line + "\n")
+            if len(self._event_buffer) >= 32 or now - self._last_events_flush >= 1.0:
+                self._flush_events_locked()
 
     def maybe_capture_low_confidence(
         self,
@@ -329,6 +379,66 @@ class RaftDiagnosticsRecorder:
             tag += "_lowmargin"
         return self.save_snapshot(tag, frame, rows=rows, extra=report, move_label=move_label, cooldown=2.5)
 
+    def _write_snapshot(
+        self,
+        snap_dir: Path,
+        snap_index: int,
+        reason: str,
+        frame: np.ndarray | None,
+        rows: int | None,
+        extra: dict | None,
+        move_label: str,
+        history: list[tuple[float, np.ndarray]],
+        now: float,
+    ) -> None:
+        snap_dir.mkdir(parents=True, exist_ok=True)
+        inspection = None
+        if isinstance(frame, np.ndarray) and frame.shape == (vision.HEIGHT, vision.WIDTH, 3):
+            ok, raw_jpg = encode_jpeg(frame, 92)
+            if ok:
+                write_bytes(snap_dir / "frame.jpg", raw_jpg.tobytes())
+            inspection = _reuse_inspection(extra, rows)
+            if inspection is None:
+                inspection = vision.inspect_frame(frame, rows=rows)
+            overlay = render_board_overlay(
+                frame,
+                inspection,
+                title=f"#{snap_index:03d} {reason}",
+                move_label=move_label,
+                candidates=(extra or {}).get("top_candidates"),
+            )
+            ok2, ov_jpg = encode_jpeg(overlay, 90)
+            if ok2:
+                write_bytes(snap_dir / "overlay.jpg", ov_jpg.tobytes())
+
+        for idx, (_ts, prev_item) in enumerate(history[-3:], 1):
+            if isinstance(prev_item, bytes):
+                write_bytes(snap_dir / f"prev-{idx}.jpg", prev_item)
+            elif isinstance(prev_item, np.ndarray) and prev_item.ndim == 3:
+                ok_prev, prev_jpg = encode_jpeg(prev_item, 82)
+                if ok_prev:
+                    write_bytes(snap_dir / f"prev-{idx}.jpg", prev_jpg.tobytes())
+
+        details = {
+            "snapshot": snap_index,
+            "reason": reason,
+            "elapsed_s": round(now - self.started_at, 3),
+            "timestamp": datetime.now().isoformat(timespec="milliseconds"),
+            "move_label": move_label,
+            "inspection": _serializable_inspection(inspection) if inspection else None,
+            "extra": scrub_user_paths(extra or {}, root=self.directory, match_windows_users=True),
+        }
+        write_json(snap_dir / "details.json", details, indent=2, newline=True)
+        with self._lock:
+            self.anomalies.append({
+                "snapshot": snap_index,
+                "folder": snap_dir.name,
+                "reason": reason,
+                "min_prob": (inspection or {}).get("summary", {}).get("min_prob") if inspection and inspection.get("summary") else None,
+                "error": (inspection or {}).get("error") if inspection else None,
+            })
+        self.event("snapshot_saved", snapshot=snap_index, folder=snap_dir.name, reason=reason)
+
     def save_snapshot(
         self,
         reason: str,
@@ -341,7 +451,7 @@ class RaftDiagnosticsRecorder:
     ) -> Path | None:
         now = time.monotonic()
         with self._lock:
-            if self.snapshot_count >= MAX_SNAPSHOTS_PER_SESSION:
+            if self._closed or self.snapshot_count >= MAX_SNAPSHOTS_PER_SESSION:
                 return None
             last = self._last_snapshot_by_reason.get(reason, -1e9)
             if now - last < cooldown:
@@ -353,49 +463,25 @@ class RaftDiagnosticsRecorder:
 
         safe_reason = "".join(ch if ch.isalnum() or ch in ("_", "-") else "_" for ch in reason)[:48]
         snap_dir = self.directory / f"snap-{snap_index:03d}-{safe_reason}"
-        snap_dir.mkdir(parents=True, exist_ok=True)
-
-        inspection = None
-        if isinstance(frame, np.ndarray) and frame.shape == (vision.HEIGHT, vision.WIDTH, 3):
-            ok, raw_jpg = encode_jpeg(frame, 92)
-            if ok:
-                write_bytes(snap_dir / "frame.jpg", raw_jpg.tobytes())
-            inspection = vision.inspect_frame(frame, rows=rows)
-            overlay = render_board_overlay(
-                frame,
-                inspection,
-                title=f"#{snap_index:03d} {reason}",
-                move_label=move_label,
-                candidates=(extra or {}).get("top_candidates"),
-            )
-            ok2, ov_jpg = encode_jpeg(overlay, 90)
-            if ok2:
-                write_bytes(snap_dir / "overlay.jpg", ov_jpg.tobytes())
-
-        for idx, (_ts, jpg_bytes) in enumerate(history[-3:], 1):
-            write_bytes(snap_dir / f"prev-{idx}.jpg", jpg_bytes)
-
-        details = {
-            "snapshot": snap_index,
-            "reason": reason,
-            "elapsed_s": round(now - self.started_at, 3),
-            "timestamp": datetime.now().isoformat(timespec="milliseconds"),
-            "move_label": move_label,
-            "inspection": _serializable_inspection(inspection) if inspection else None,
-            "extra": scrub_user_paths(extra or {}, root=self.directory, match_windows_users=True),
-        }
-        write_json(snap_dir / "details.json", details, indent=2, newline=True)
-        self.anomalies.append({
-            "snapshot": snap_index,
-            "folder": snap_dir.name,
-            "reason": reason,
-            "min_prob": (inspection or {}).get("summary", {}).get("min_prob") if inspection and inspection.get("summary") else None,
-            "error": (inspection or {}).get("error") if inspection else None,
-        })
-        self.event("snapshot_saved", snapshot=snap_index, folder=snap_dir.name, reason=reason)
+        job = (snap_dir, snap_index, reason, frame, rows, extra, move_label, history, now)
+        if self._worker is not None and self._jobs is not None:
+            try:
+                self._jobs.put_nowait(job)
+            except queue.Full:
+                return None
+            return snap_dir
+        self._write_snapshot(*job)
         return snap_dir
 
     def finalize(self, *, status: str = "completed", error: str | None = None) -> Path:
+        with self._lock:
+            self._closed = True
+        if self._worker is not None and self._jobs is not None:
+            self._jobs.put(None)
+            self._jobs.join()
+            self._worker.join(timeout=15)
+        with self._lock:
+            self._flush_events_locked()
         summary = {
             **self.manifest,
             "status": status,
@@ -416,7 +502,11 @@ class RaftDiagnosticsRecorder:
         with diagnostic_zip(archive_path) as bundle:
             for item in sorted(self.directory.rglob("*")):
                 if item.is_file() and item != archive_path:
-                    bundle.write(item, item.relative_to(self.directory).as_posix())
+                    bundle.write(
+                        item,
+                        item.relative_to(self.directory).as_posix(),
+                        compress_type=zipfile.ZIP_STORED if item.suffix.lower() == ".jpg" else zipfile.ZIP_DEFLATED,
+                    )
         verify_zip(archive_path)
         return archive_path
 

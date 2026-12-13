@@ -16,15 +16,28 @@ ISSUE_LIMIT = 20 * 1024**2
 
 
 def safe_value(value):
+    kind = type(value)
+    if value is None or kind is bool or kind is int:
+        return value
+    if kind is float:
+        return value if math.isfinite(value) else None
+    if kind is str:
+        if '\\' not in value and '/' not in value:
+            return value
+        return scrub_user_paths(value, user_placeholder='%USERPROFILE%')
+    if kind is list or kind is tuple:
+        return [safe_value(v) for v in value]
+    if kind is dict:
+        return {str(k): safe_value(v) for k, v in value.items()}
     if isinstance(value, dict):
         return {str(k): safe_value(v) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
         return [safe_value(v) for v in value]
-    if isinstance(value, float) and not math.isfinite(value):
-        return None
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
     if isinstance(value, (str, Path)):
         return scrub_user_paths(value, user_placeholder='%USERPROFILE%')
-    if value is None or isinstance(value, (bool, int, float)):
+    if isinstance(value, (bool, int)):
         return value
     if hasattr(value, 'item'):
         return safe_value(value.item())
@@ -58,14 +71,16 @@ class SessionDiagnostics:
         self.critical_limit, self.image_limit = critical_limit, image_limit
         self.error = None
         self._lock = threading.RLock()
-        self._compressed = zlib.compressobj(6, zlib.DEFLATED, -15)
+        self._compressed = zlib.compressobj(1, zlib.DEFLATED, -15)
         self._compressed_bytes = self._trace_bytes = self._critical_bytes = 0
         self._events = 0
+        self._pending = []
+        self._pending_bytes = 0
         self.omitted = Counter()
         self.images = {}
         self._image_bytes = 0
         self.closed = False
-        self._last_flush = 0.
+        self._last_flush = time.monotonic()
         header = dict(schema_version=3, app_version=(metadata or {}).get('app_version'),
                       created_at=datetime.now().astimezone().isoformat(),
                       session=metadata or {}, system=system or {},
@@ -108,18 +123,31 @@ class SessionDiagnostics:
                 self.omitted[kind] += 1
                 return False
             try:
-                self._append(text)
                 if trace:
                     self._trace_bytes += size
+                    self._pending.append(text)
+                    self._pending_bytes += size
+                    if self._pending_bytes >= 65536 or time.monotonic()-self._last_flush >= 1.:
+                        self._flush_pending()
                 else:
+                    self._flush_pending()
+                    self._append_texts([text])
                     self._critical_bytes += size
                 return True
             except Exception as error:
                 self.error = error
                 raise
 
-    def _append(self, text):
-        piece = (',\n' if self._events else '')+text
+    def _flush_pending(self):
+        if not self._pending:
+            return
+        texts = self._pending
+        self._pending = []
+        self._pending_bytes = 0
+        self._append_texts(texts)
+
+    def _append_texts(self, texts):
+        piece = (',\n' if self._events else '')+',\n'.join(texts)
         previous = self._end
         try:
             self._stream.seek(previous)
@@ -137,11 +165,14 @@ class SessionDiagnostics:
                 pass
             raise
         self._end = end
-        self._events += 1
+        self._events += len(texts)
         self._compressed_bytes += len(self._compressed.compress(piece.encode('utf-8')))
-        if time.monotonic()-self._last_flush >= .25:
-            self._stream.flush()
-            self._last_flush = time.monotonic()
+        self._stream.flush()
+        self._last_flush = time.monotonic()
+
+    def _append(self, text):
+        self._flush_pending()
+        self._append_texts([text])
 
     def image(self, path, data, *, priority=1):
         path = Path(path).resolve()
@@ -174,11 +205,19 @@ class SessionDiagnostics:
         with self._lock:
             if self.closed:
                 return
+            if self._pending and self.error is None:
+                try:
+                    self._flush_pending()
+                except Exception as error:
+                    self.error = error
+            else:
+                self._pending.clear()
+                self._pending_bytes = 0
             summary.update(omitted_records=dict(self.omitted), attachments=self.images,
                            retained_events=self._events, diagnostic_error=str(self.error) if self.error else None)
             try:
-                self._append(json.dumps(safe_value(dict(type='session_finished',
-                    monotonic_ns=time.perf_counter_ns(), **summary)), ensure_ascii=False, allow_nan=False))
+                self._append_texts([json.dumps(safe_value(dict(type='session_finished',
+                    monotonic_ns=time.perf_counter_ns(), **summary)), ensure_ascii=False, allow_nan=False)])
                 self._stream.flush()
                 os.fsync(self._stream.fileno())
             finally:
