@@ -564,6 +564,11 @@ class D3D11HDRConverter:
 
 
 class HDRDXGIDuplicator(DXGIDuplicator):
+    def release(self):
+        if self.duplicator is not None:
+            self.release_frame()
+            self.duplicator = None
+
     def _try_duplicate_output1(self, output_ptr, device):
         try:
             output5 = output_ptr.QueryInterface(IDXGIOutput5)
@@ -619,7 +624,7 @@ class HDRDXCamera(DXCamera):
         memory_width = memory_region[2] - memory_region[0]
         memory_height = memory_region[3] - memory_region[1]
         if self._stagesurf.width != memory_width or self._stagesurf.height != memory_height:
-            self._stagesurf.release()
+            self._clear_stage_surface()
             self._stagesurf.rebuild(output=self._output, device=self._device, dim=(memory_width, memory_height))
         if self._hdr_converter is None:
             self._hdr_converter = D3D11HDRConverter(self._device)
@@ -639,6 +644,13 @@ class HDRDXCamera(DXCamera):
             self._release_frame_if_early_release()
         return region[2] - region[0], region[3] - region[1]
 
+    def _clear_stage_surface(self):
+        if getattr(self, "_stagesurf", None) is not None and self._stagesurf.texture is not None:
+            self._stagesurf.width = 0
+            self._stagesurf.height = 0
+            self._stagesurf.texture = None
+            self._stagesurf.interface = None
+
     def _release_hdr_converter(self):
         converter, self._hdr_converter = self._hdr_converter, None
         self._sdr_scale_at = 0.0
@@ -647,8 +659,11 @@ class HDRDXCamera(DXCamera):
 
     def _release_recovery_resources(self):
         self._release_hdr_converter()
+        self._clear_stage_surface()
         super()._release_recovery_resources()
 
     def release(self):
-        super().release()
+        self.stop()
         self._release_hdr_converter()
+        self._clear_stage_surface()
+        super().release()
