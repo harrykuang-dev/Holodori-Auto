@@ -130,6 +130,18 @@ class HDRCaptureTests(unittest.TestCase):
 
         self.assertFalse(duplicator._try_duplicate_output1(FailingOutputPtr(), fake_device))
 
+        fallback_output = Mock()
+        fallback_output.output = Mock()
+        duplicator_env = object.__new__(HDRDXGIDuplicator)
+        duplicator_env.duplicator = ctypes.POINTER(IDXGIOutputDuplication)()
+        with (
+            patch('dxcam.core.dxgi_duplicator.ENABLE_DUPLICATE_OUTPUT1', False),
+            patch.object(duplicator_env, '_try_duplicate_output1', return_value=True) as try_dup1,
+        ):
+            duplicator_env._duplicate_output(fallback_output, fake_device)
+        try_dup1.assert_called_once_with(output_ptr=fallback_output.output, device=fake_device)
+        fallback_output.output.DuplicateOutput.assert_not_called()
+
     def test_gpu_hdr_converter_restores_sdr_colors_across_white_levels_and_crop_offsets(self):
         from dxcam.core.device import Device
         from dxcam.util.io import enum_dxgi_adapters
@@ -337,6 +349,165 @@ class HDRCaptureTests(unittest.TestCase):
         if frame is not None:
             self.assertEqual(frame.shape, (128, 128, 3))
             self.assertEqual(frame.dtype, np.uint8)
+
+    def test_all_four_developer_mode_diagnostic_images_preserve_hdr_restored_colors(self):
+        from contextlib import contextmanager
+        import tempfile
+        import zipfile
+        from dxcam.core.device import Device
+        from dxcam.util.io import enum_dxgi_adapters
+        from holodori.hdr_capture import D3D11_BIND_SHADER_RESOURCE, D3D11HDRConverter
+
+        width, height = 1626, 915
+        quadrants = (
+            ((0.20, 0.40, 0.15, 0.40), np.array([210, 168, 92], dtype=np.uint8)),
+            ((0.20, 0.40, 0.60, 0.85), np.array([104, 186, 118], dtype=np.uint8)),
+            ((0.60, 0.85, 0.15, 0.40), np.array([96, 154, 214], dtype=np.uint8)),
+            ((0.60, 0.85, 0.60, 0.85), np.array([184, 118, 172], dtype=np.uint8)),
+        )
+        sdr_bgr = np.full((height, width, 3), (156, 162, 168), dtype=np.uint8)
+        for (y0, y1, x0, x1), bgr in quadrants:
+            sdr_bgr[round(height * y0) : round(height * y1), round(width * x0) : round(width * x1)] = bgr
+
+        hdr_scale = 3.0
+        scaled_linear = _srgb_to_linear(sdr_bgr[:, :, ::-1]) * hdr_scale
+        bug_clipped_bgr = _linear_to_srgb_u8(scaled_linear)[:, :, ::-1]
+        self.assertGreater(float((bug_clipped_bgr >= 250).all(axis=2).mean()), 0.50)
+
+        device = Device(enum_dxgi_adapters()[0])
+        converter = D3D11HDRConverter(device)
+        self.addCleanup(converter.release)
+        desktop = np.zeros((height + 40, width + 40, 4), dtype=np.float16)
+        desktop[20 : 20 + height, 20 : 20 + width, :3] = scaled_linear.astype(np.float16)
+        desktop[:, :, 3] = np.float16(1.0)
+        src_tex, src_desc = _make_fp16_gpu_texture(converter, desktop, D3D11_BIND_SHADER_RESOURCE)
+        staging = _make_bgra_staging_texture(converter, width, height)
+        converter.convert(src_tex, src_desc, 20, 20, width, height, hdr_scale, staging)
+        fixed_bgr = _readback_bgr(staging, width, height)
+
+        def assert_matches_sdr(label, image, *, check_white=True):
+            self.assertIsNotNone(image, label)
+            ih, iw = image.shape[:2]
+            if check_white:
+                self.assertLess(float((image >= 250).all(axis=2).mean()), 0.02, label)
+            for (y0, y1, x0, x1), expected in quadrants:
+                patch = image[round(ih * (y0 + 0.04)) : round(ih * (y1 - 0.04)), round(iw * (x0 + 0.04)) : round(iw * (x1 - 0.04))]
+                actual = np.median(patch.reshape(-1, 3), axis=0)
+                self.assertLessEqual(float(np.abs(actual - expected).max()), 4.0, f'{label} actual={actual} expected={expected}')
+
+        @contextmanager
+        def isolated_component(component_dir):
+            saved_modules = dict(sys.modules)
+            saved_path = list(sys.path)
+            sys.path.insert(0, str(component_dir))
+            for conflict in (
+                'app_locale', 'app_settings', 'auto_fishing', 'board_model', 'bot_control',
+                'bot_vision', 'diagnostic_store', 'diagnostics', 'session_diagnostics',
+                'shared_gate', 'solver', 'startup_trace', 'vision', 'win_window',
+            ):
+                sys.modules.pop(conflict, None)
+            try:
+                yield
+            finally:
+                sys.path[:] = saved_path
+                for name in list(sys.modules):
+                    if name not in saved_modules:
+                        sys.modules.pop(name, None)
+                sys.modules.update(saved_modules)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+
+            with isolated_component(ROOT / 'components' / 'fishing'):
+                import auto_fishing as fish_auto
+                import bot_vision as fish_vision
+                import diagnostics as fish_diag
+                fish_writer = fish_diag.DiagnosticWriter(tmp_path / 'fishing', annotate=fish_auto.annotate)
+                det = fish_vision.analyze(fixed_bgr, 'zh-TW')
+                fish_writer.submit('00000001_waiting.jpg', fixed_bgr, det)
+                fish_writer.submit('latest.jpg', fixed_bgr, det)
+                fish_zip = fish_writer.close()
+                with zipfile.ZipFile(fish_zip) as zf:
+                    for entry in ('00000001_waiting.jpg', 'latest.jpg'):
+                        decoded = cv2.imdecode(np.frombuffer(zf.read(entry), np.uint8), cv2.IMREAD_COLOR)
+                        assert_matches_sdr(f'fishing:{entry}', decoded)
+
+            with isolated_component(ROOT / 'components' / 'jump_rope'):
+                import diagnostics as jr_diag
+                import shared_gate as jr_gate
+                jr_rec = jr_diag.RoundDiagnostics(tmp_path / 'jump_rope' / 'round-01', fixed_bgr)
+                try:
+                    norm = jr_gate.EventRoundGate.normalized(fixed_bgr)
+                    for idx in range(3):
+                        jr_rec.add(norm, idx * 0.02, phase='round', hud=False, ready=False, candidate=False, clicked=False, decision='hdr_ok')
+                    jr_rec.close(stop_reason='stopped')
+                    for rel in ('screenshots/000000-raw.jpg', 'screenshots/000000-rope.jpg', 'failure-window/000001.jpg'):
+                        decoded = cv2.imread(str(tmp_path / 'jump_rope' / 'round-01' / rel))
+                        assert_matches_sdr(f'jump_rope:{rel}', decoded, check_white=('rope' not in rel))
+                finally:
+                    jr_rec.session.close()
+
+            with isolated_component(ROOT / 'components' / 'cooking' / 'outputs' / 'kitchen-bot'):
+                import diagnostic_store as cook_store
+                cook_root = tmp_path / 'cooking'
+                store = cook_store.configure(cook_root, True, version='1.4.1')
+                try:
+                    cook_store.save_frame(cook_root / 'standalone-1' / 'frame-00001.jpg', fixed_bgr)
+                    cook_store.save_frame(cook_root / 'standalone-1' / 'final.jpg', fixed_bgr)
+                    cook_zip = store.finish()
+                finally:
+                    cook_store.configure(cook_root, False)
+                with zipfile.ZipFile(cook_zip) as zf:
+                    cook_jpgs = [n for n in zf.namelist() if n.endswith('.jpg')]
+                    self.assertEqual(len(cook_jpgs), 2)
+                    for entry in cook_jpgs:
+                        decoded = cv2.imdecode(np.frombuffer(zf.read(entry), np.uint8), cv2.IMREAD_COLOR)
+                        assert_matches_sdr(f'cooking:{entry}', decoded)
+
+            with isolated_component(ROOT / 'components' / 'puka_puka'):
+                import diagnostics as puka_diag
+                import vision as puka_vision
+                fake_inspection = {
+                    'rows': None,
+                    'scene': 'none',
+                    'ready': False,
+                    'latency_ms': 1.0,
+                    'hands': [[], []],
+                    'full_inventory': None,
+                    'error': None,
+                    'summary': None,
+                }
+                puka_rec = puka_diag.RaftDiagnosticsRecorder(base=tmp_path / 'puka', async_snapshots=True)
+                puka_rec.observe_frame(fixed_bgr, timestamp=1.0)
+                with patch.object(puka_vision, 'inspect_frame', return_value=fake_inspection):
+                    puka_rec.save_snapshot('hdr_check', fixed_bgr)
+                    puka_zip = puka_rec.finalize(status='completed')
+                with zipfile.ZipFile(puka_zip) as zf:
+                    for entry in ('snap-001-hdr_check/frame.jpg', 'snap-001-hdr_check/overlay.jpg', 'snap-001-hdr_check/prev-1.jpg'):
+                        decoded = cv2.imdecode(np.frombuffer(zf.read(entry), np.uint8), cv2.IMREAD_COLOR)
+                        assert_matches_sdr(f'puka:{entry}', decoded, check_white=('overlay' not in entry))
+
+                class FakeGameWindow:
+                    def __init__(self, _stop):
+                        pass
+
+                    def capture(self):
+                        return fixed_bgr
+
+                    def close(self):
+                        pass
+
+                with (
+                    patch.object(puka_diag, 'warmup_board_model'),
+                    patch.object(puka_diag, 'warmup_native_search'),
+                    patch.object(puka_vision, 'inspect_frame', return_value=fake_inspection),
+                    patch('win_window.GameWindow', FakeGameWindow),
+                ):
+                    live_res = puka_diag.capture_and_inspect_live(base=tmp_path / 'puka_live', save_files=True)
+                self.assertTrue(live_res['saved'])
+                for fname in ('frame.jpg', 'overlay.jpg'):
+                    decoded = cv2.imread(str(live_res['directory'] / fname))
+                    assert_matches_sdr(f'puka_live:{fname}', decoded, check_white=(fname == 'frame.jpg'))
 
 
 if __name__ == '__main__':

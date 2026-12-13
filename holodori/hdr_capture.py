@@ -564,6 +564,12 @@ class D3D11HDRConverter:
 
 
 class HDRDXGIDuplicator(DXGIDuplicator):
+    def _duplicate_output(self, output, device):
+        output_ptr = output.output
+        if self._try_duplicate_output1(output_ptr=output_ptr, device=device):
+            return
+        output_ptr.DuplicateOutput(device.device, ctypes.byref(self.duplicator))
+
     def release(self):
         if self.duplicator is not None:
             self.release_frame()
