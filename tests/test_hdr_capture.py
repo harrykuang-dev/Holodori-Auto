@@ -91,6 +91,8 @@ def _readback_bgr(staging_texture, width, height):
 
 class HDRCaptureTests(unittest.TestCase):
     def test_duplicator_requests_fp16_with_bgra8_fallback(self):
+        import comtypes
+        from dxcam._libs.dxgi import IDXGIOutputDuplication
         from holodori.hdr_capture import (
             DXGI_FORMAT_B8G8R8A8_UNORM,
             DXGI_FORMAT_R16G16B16A16_FLOAT,
@@ -98,7 +100,7 @@ class HDRCaptureTests(unittest.TestCase):
         )
 
         duplicator = object.__new__(HDRDXGIDuplicator)
-        duplicator.duplicator = None
+        duplicator.duplicator = ctypes.POINTER(IDXGIOutputDuplication)()
         captured_formats = []
 
         class FakeOutput5:
@@ -117,6 +119,16 @@ class HDRCaptureTests(unittest.TestCase):
             captured_formats,
             [DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_B8G8R8A8_UNORM],
         )
+
+        class FailingOutput5:
+            def DuplicateOutput1(self, *_args):
+                raise comtypes.COMError(-2005270524, 'unsupported', (None, None, None, 0, None))
+
+        class FailingOutputPtr:
+            def QueryInterface(self, _iface):
+                return FailingOutput5()
+
+        self.assertFalse(duplicator._try_duplicate_output1(FailingOutputPtr(), fake_device))
 
     def test_gpu_hdr_converter_restores_sdr_colors_across_white_levels_and_crop_offsets(self):
         from dxcam.core.device import Device

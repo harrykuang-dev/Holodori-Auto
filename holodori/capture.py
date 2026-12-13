@@ -54,10 +54,10 @@ def open_camera(rect, target_fps, primary_only):
     if primary_only and not info["Flags"] & 1:
         raise CaptureUnavailable("此模式需要遊戲完整位於主螢幕")
 
-    from dxcam import DXCamera
     from dxcam.core.device import Device
     from dxcam.core.output import Output
     from dxcam.util.io import enum_dxgi_adapters, enum_dxgi_outputs
+    from holodori.hdr_capture import HDRDXCamera
 
     for adapter in enum_dxgi_adapters():
         for raw_output in enum_dxgi_outputs(adapter):
@@ -66,8 +66,8 @@ def open_camera(rect, target_fps, primary_only):
                 continue
             device = Device(adapter)
             region = (x - left, y - top, x + width - left, y + height - top)
-            camera = DXCamera(output=output, device=device, region=region,
-                              output_color="BGR", max_buffer_len=2, backend="dxgi")
+            camera = HDRDXCamera(output=output, device=device, region=region,
+                                 output_color="BGR", max_buffer_len=2, backend="dxgi")
             try:
                 camera.start(region=region, target_fps=target_fps, video_mode=False)
             except Exception:
