@@ -1,5 +1,6 @@
+from holodori.settings import localize_capture_error, log_language
 from holodori.storage import write_json
-from holodori.tk_theme import CARD_GAP, CARD_PADDING, PAGE_MARGIN, center_dialog
+from holodori.tk_theme import CARD_GAP, CARD_PADDING, PAGE_MARGIN, center_dialog, wrap_dialog_text
 from holodori.windows import default_window_geometry, enable_dpi_awareness, window_dpi
 import ctypes
 enable_dpi_awareness()
@@ -14,7 +15,7 @@ import queue
 import threading
 import webbrowser
 import tkinter as tk
-from tkinter import ttk, messagebox
+from tkinter import font as tkfont, ttk, messagebox
 from PIL import Image, ImageTk
 from fluent_theme import FluentTheme, Tooltip, BG, TEXT, MUTED, ACCENT
 from app_locale import APP_VERSION, LANGUAGES, text, error_message
@@ -348,12 +349,13 @@ class HololiveBotUI:
         dialog.configure(bg=self.BG)
         panel=ttk.Frame(dialog,padding=self.px(20))
         panel.pack(fill='both',expand=True)
-        wrap=min(self.px(420),self.root.winfo_screenwidth()-self.px(80))
+        wrap=min(self.px(480),self.root.winfo_screenwidth()-self.px(80))
+        body_font=tkfont.nametofont(self.theme.base_font,root=self.root)
         for heading,body in (('legacy','legacy_help'),('phased','phased_help')):
             card=ttk.Frame(panel,style='Card.TFrame',padding=self.px(16))
             card.pack(fill='x',pady=(0,self.px(12)))
             ttk.Label(card,text=self.tr(heading),style='Card.TLabel',font=self.theme.font('section')).pack(anchor='w')
-            ttk.Label(card,text=self.tr(body),style='CardMuted.TLabel',wraplength=wrap,justify='left').pack(
+            ttk.Label(card,text=wrap_dialog_text(self.tr(body),body_font,wrap),style='CardMuted.TLabel',wraplength=0,justify='left').pack(
                 anchor='w',pady=(self.px(8),0))
         ttk.Button(panel,text=self.tr('close'),style='Primary.TButton',command=self.close_strategy_help).pack(anchor='e')
         dialog.protocol('WM_DELETE_WINDOW',self.close_strategy_help)
@@ -396,10 +398,16 @@ class HololiveBotUI:
         wins=self.stats['wins'] if self.stats['complete'] else f"≥{self.stats['wins']}"
         self.counts_label.configure(text=self.tr('counts',wins=wins,fails=self.stats['fails']))
 
+    def log_tr(self, message_key, **values):
+        lang = 'tw' if log_language(self.language.get()) == 'zh-TW' else 'en'
+        if 'detail' in values:
+            values = {**values, 'detail': localize_capture_error(values['detail'], lang)}
+        return text(lang, message_key, **values)
+
     def render_history(self):
         self.log.configure(state='normal')
         self.log.delete('1.0','end')
-        self.log.insert('end','\n'.join(self.tr(key,**values) for key,values in self.history))
+        self.log.insert('end','\n'.join(self.log_tr(key,**values) for key,values in self.history))
         self.log.see('end')
         self.log.configure(state='disabled')
 

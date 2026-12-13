@@ -11,6 +11,37 @@ from .physical_keys import NAMED_KEYS, canonical_hotkey, captured_hotkey, hotkey
 
 LANGUAGES = ('繁體中文', 'English', '日本語', '한국어', 'Indonesian', '简体中文')
 DEFAULT_SETTINGS = {'language': '繁體中文', 'start_key': 'F8', 'stop_key': 'Insert'}
+_CAPTURE_ERROR_EN = (
+    ('無法確認遊戲視窗是否在前景', 'Cannot confirm whether the game window is in the foreground'),
+    ('遊戲視窗已失去焦點、隱藏或關閉', 'Game window lost focus, is hidden, or closed'),
+    ('無法讀取遊戲客戶區', 'Cannot read game client area'),
+    ('遊戲視窗沒有可擷取的客戶區', 'Game window has no capturable client area'),
+    ('遊戲客戶區不在顯示器內', 'Game client area is outside any display'),
+    ('遊戲客戶區須完整位於同一台顯示器', 'Game client area must stay completely on one display'),
+    ('此模式需要遊戲完整位於主螢幕', 'This mode requires the game to be completely on the primary display'),
+    ('找不到遊戲所在螢幕的 DXGI 輸出', 'Could not find the DXGI output for the game display'),
+    ('無法釋放 DXGI 擷取', 'Cannot release DXGI capture'),
+    ('DXGI 擷取已關閉', 'DXGI capture is closed'),
+    ('已停止擷取', 'Capture stopped'),
+    ('無法啟動 DXGI 擷取：', 'Cannot start DXGI capture: '),
+    ('擷取期間遊戲視窗移動或縮放', 'Game window moved or resized during capture'),
+    ('DXGI 擷取已中斷', 'DXGI capture interrupted'),
+    ('DXGI 畫面尺寸或格式不吻合', 'DXGI frame size or format mismatch'),
+)
+
+
+def log_language(language: str | None) -> str:
+    return 'zh-TW' if language in ('繁體中文', '简体中文', 'zh-TW', 'zh-CN', 'tw', 'zh') else 'en'
+
+
+def localize_capture_error(message: str, language: str | None) -> str:
+    text = str(message)
+    if log_language(language) == 'zh-TW':
+        return text
+    for src, dst in _CAPTURE_ERROR_EN:
+        if src in text:
+            text = text.replace(src, dst)
+    return text
 
 
 def _data_root() -> Path:

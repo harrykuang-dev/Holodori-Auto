@@ -89,6 +89,164 @@ def _load_symbol_font(size_px):
     return ImageFont.load_default()
 
 
+_NO_LINE_START = frozenset('，。；：、！？）」』】》〉…·％%)]}.,;:!?')
+_NO_LINE_END = frozenset('（「『【《〈([“‘')
+
+
+def _is_cjk_breakable(ch):
+    code = ord(ch)
+    return (
+        0x3040 <= code <= 0x30FF
+        or 0x3400 <= code <= 0x4DBF
+        or 0x4E00 <= code <= 0x9FFF
+        or 0xF900 <= code <= 0xFAFF
+    )
+
+
+def _is_standalone_punct(text, index):
+    ch = text[index]
+    if ch in '.,':
+        prev_alnum = index > 0 and text[index - 1].isascii() and text[index - 1].isalnum()
+        next_alnum = index + 1 < len(text) and text[index + 1].isascii() and text[index + 1].isalnum()
+        return not (prev_alnum and next_alnum)
+    return ch in _NO_LINE_START or ch in _NO_LINE_END
+
+
+def _split_oversized_token(token, font, max_width):
+    if font.measure(token) <= max_width:
+        return [token]
+    parts = []
+    current = ''
+    for ch in token:
+        candidate = current + ch
+        if current and font.measure(candidate) > max_width:
+            parts.append(current)
+            current = ch
+        else:
+            current = candidate
+    if current:
+        parts.append(current)
+    return parts
+
+
+def _wrap_paragraph(text, font, max_width):
+    if not text or max_width <= 0:
+        return text
+    raw = []
+    index, length = 0, len(text)
+    while index < length:
+        ch = text[index]
+        if ch == ' ':
+            raw.append(('space', ' '))
+            index += 1
+        elif _is_cjk_breakable(ch):
+            raw.append(('cjk', ch))
+            index += 1
+        elif (ch in _NO_LINE_START or ch in _NO_LINE_END) and _is_standalone_punct(text, index):
+            raw.append(('punct', ch))
+            index += 1
+        else:
+            end = index + 1
+            while end < length:
+                nxt = text[end]
+                if nxt == ' ' or _is_cjk_breakable(nxt):
+                    break
+                if (nxt in _NO_LINE_START or nxt in _NO_LINE_END) and _is_standalone_punct(text, end):
+                    break
+                end += 1
+            raw.append(('word', text[index:end]))
+            index = end
+
+    units = []
+    pos = 0
+    while pos < len(raw):
+        kind, tok = raw[pos]
+        if kind == 'space':
+            units.append(('space', ' '))
+            pos += 1
+            continue
+        piece = tok
+        while piece[-1] in _NO_LINE_END and pos + 1 < len(raw) and raw[pos + 1][0] != 'space':
+            pos += 1
+            piece += raw[pos][1]
+        while pos + 1 < len(raw) and raw[pos + 1][0] != 'space' and raw[pos + 1][1] in _NO_LINE_START:
+            pos += 1
+            piece += raw[pos][1]
+        units.append(('atom', piece))
+        pos += 1
+
+    lines = []
+    current = ''
+    pending = ''
+    for kind, tok in units:
+        if kind == 'space':
+            if current:
+                pending = ' '
+            continue
+        candidate = current + pending + tok
+        if not current:
+            if font.measure(tok) <= max_width:
+                current = tok
+            else:
+                chunks = _split_oversized_token(tok, font, max_width)
+                lines.extend(chunks[:-1])
+                current = chunks[-1]
+            pending = ''
+        elif font.measure(candidate) <= max_width:
+            current = candidate
+            pending = ''
+        else:
+            lines.append(current)
+            if font.measure(tok) <= max_width:
+                current = tok
+            else:
+                chunks = _split_oversized_token(tok, font, max_width)
+                lines.extend(chunks[:-1])
+                current = chunks[-1]
+            pending = ''
+    if current:
+        lines.append(current)
+    return '\n'.join(lines)
+
+
+def wrap_dialog_text(text, font, max_width):
+    if not text:
+        return ''
+    return '\n'.join(_wrap_paragraph(line, font, max_width) if line else '' for line in str(text).split('\n'))
+
+
+def _wrap_link_text(text, font, max_width):
+    raw = str(text)
+    if not raw or max_width <= 0 or font.measure(raw) <= max_width:
+        return raw
+    tokens = []
+    start = 0
+    for index, ch in enumerate(raw):
+        if ch in ('\\', '/'):
+            tokens.append(raw[start:index + 1])
+            start = index + 1
+    if start < len(raw):
+        tokens.append(raw[start:])
+    lines = []
+    current = ''
+    for token in tokens:
+        candidate = current + token
+        if not current:
+            chunks = _split_oversized_token(token, font, max_width)
+            lines.extend(chunks[:-1])
+            current = chunks[-1]
+        elif font.measure(candidate) <= max_width:
+            current = candidate
+        else:
+            lines.append(current)
+            chunks = _split_oversized_token(token, font, max_width)
+            lines.extend(chunks[:-1])
+            current = chunks[-1]
+    if current:
+        lines.append(current)
+    return '\n'.join(lines)
+
+
 def build_developer_help_dialog(
     root,
     px,
@@ -108,7 +266,7 @@ def build_developer_help_dialog(
     on_close,
     link_color='#0067C0',
     close_style='Primary.TButton',
-    wrap_dp=440,
+    wrap_dp=480,
     icon_path=None,
     modal=False,
 ):
@@ -125,7 +283,10 @@ def build_developer_help_dialog(
             pass
     panel = ttk.Frame(dialog, name='panel', padding=px(20))
     panel.pack(fill='both', expand=True)
-    wrap = min(px(wrap_dp), root.winfo_screenwidth() - px(80))
+    max_wrap = max(px(280), root.winfo_screenwidth() - px(80))
+    body_font = tkfont.nametofont(theme.base_font, root=root)
+    link_font = tkfont.nametofont(theme.font('link'), root=root)
+    wrap = min(max(px(wrap_dp), link_font.measure(str(project_url)) + px(4)), max_wrap)
 
     def bind_link(widget, callback):
         for sequence in ('<Button-1>', '<Return>', '<space>'):
@@ -134,25 +295,34 @@ def build_developer_help_dialog(
     content = ttk.Frame(panel, name='content', style='Card.TFrame', padding=px(16))
     content.pack(fill='x', pady=(0, px(12)))
     ttk.Label(content, text=heading, style='Card.TLabel', font=theme.font('section')).pack(anchor='w', pady=(0, px(8)))
-    ttk.Label(content, name='body', text=body, style='CardMuted.TLabel', wraplength=wrap, justify='left').pack(anchor='w')
+    ttk.Label(
+        content, name='body', text=wrap_dialog_text(body, body_font, wrap),
+        style='CardMuted.TLabel', wraplength=0, justify='left',
+    ).pack(anchor='w')
     if folder_intro:
-        ttk.Label(content, text=folder_intro, style='CardMuted.TLabel', wraplength=wrap, justify='left').pack(anchor='w', pady=(px(10), 0))
+        ttk.Label(
+            content, text=wrap_dialog_text(folder_intro, body_font, wrap),
+            style='CardMuted.TLabel', wraplength=0, justify='left',
+        ).pack(anchor='w', pady=(px(10), 0))
     folder_link = ttk.Label(
-        content, name='diagnostic_link', text=str(folder_text), style='Card.TLabel',
+        content, name='diagnostic_link', text=_wrap_link_text(folder_text, link_font, wrap), style='Card.TLabel',
         foreground=link_color, font=theme.font('link'), cursor='hand2', takefocus=True,
-        wraplength=wrap, justify='left',
+        wraplength=0, justify='left',
     )
     folder_link.pack(anchor='w', pady=(px(4), 0))
     bind_link(folder_link, on_open_folder)
-    ttk.Label(content, name='details', text=detail, style='CardMuted.TLabel', wraplength=wrap, justify='left').pack(anchor='w', pady=(px(10), 0))
+    ttk.Label(
+        content, name='details', text=wrap_dialog_text(detail, body_font, wrap),
+        style='CardMuted.TLabel', wraplength=0, justify='left',
+    ).pack(anchor='w', pady=(px(10), 0))
 
     project = ttk.Frame(panel, name='project', style='Card.TFrame', padding=px(16))
     project.pack(fill='x', pady=(0, px(12)))
     ttk.Label(project, name='project_label', text=project_heading, style='Card.TLabel', font=theme.font('section')).pack(anchor='w', pady=(0, px(8)))
     project_link = ttk.Label(
-        project, name='project_link', text=project_url, style='Card.TLabel',
+        project, name='project_link', text=_wrap_link_text(project_url, link_font, wrap), style='Card.TLabel',
         foreground=link_color, font=theme.font('link'), cursor='hand2', takefocus=True,
-        wraplength=wrap, justify='left',
+        wraplength=0, justify='left',
     )
     project_link.pack(anchor='w')
     bind_link(project_link, on_open_project)

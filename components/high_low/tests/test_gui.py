@@ -245,9 +245,9 @@ class InterfaceTests(unittest.TestCase):
                 labels=[widget.cget('text')] if 'text' in widget.keys() else []
                 for child in widget.winfo_children(): labels.extend(label_texts(child))
                 return labels
-            labels=label_texts(dialog.winfo_children()[0])
-            self.assertIn(TEXT[code]['legacy_help'],labels)
-            self.assertIn(TEXT[code]['phased_help'],labels)
+            labels=[''.join(str(t).split()) for t in label_texts(dialog.winfo_children()[0])]
+            self.assertIn(''.join(TEXT[code]['legacy_help'].split()),labels)
+            self.assertIn(''.join(TEXT[code]['phased_help'].split()),labels)
             self.assertEqual(self.app.strategy.get(),1)
             self.assertFalse(self.app.start_hotkey.enabled)
             self.assertTrue(self.app.stop_hotkey.enabled)
@@ -287,4 +287,5 @@ class InterfaceTests(unittest.TestCase):
         for name,code in LANGUAGES.items():
             self.app.language.set(name)
             self.app.apply_language()
-            self.assertIn(TEXT[code]['error_settlement'],self.app.log.get('1.0','end'))
+            expected = 'tw' if code in ('tw', 'zh') else 'en'
+            self.assertIn(TEXT[expected]['error_settlement'],self.app.log.get('1.0','end'))

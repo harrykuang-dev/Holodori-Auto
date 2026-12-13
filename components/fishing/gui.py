@@ -16,6 +16,7 @@ from auto_fishing import enable_dpi_awareness, run
 from app_locale import GAME_LANGUAGES, text as tr
 from app_settings import (FishingCounter, parse_stop_hotkey, captured_hotkey, hotkeys_conflict,
                           load_shortcuts, save_shortcuts, validated_shortcuts)
+from holodori.settings import localize_capture_error, log_language
 from holodori.tk_theme import CARD_GAP, CARD_PADDING, build_developer_help_dialog, configure_ui_fonts
 from holodori.windows import default_window_geometry, window_dpi, window_work_area
 from fluent_theme import FluentTheme, BG, TEXT, MUTED, SURFACE
@@ -495,7 +496,6 @@ class FishingApp:
             close_text=tr(lang,'close_help'),
             on_close=self.close_developer_help,
             link_color=self.CYAN,
-            wrap_dp=420,
             icon_path=asset_path('fishing-hook.ico'),
             modal=True,
         )
@@ -577,6 +577,28 @@ class FishingApp:
                 self.messages.put((run_id,'done',None))
             return info
 
+    _LOG_STATE_KEYS = (
+        'waiting', 'tap', 'reeling', 'tracking_lost', 'ending',
+        'reward', 'reward_continue', 'encyclopedia', 'item_detail', 'action', 'result_continue',
+    )
+    _FISHING_ERROR_EN = (
+        ('找不到視窗：', 'Game window not found: '),
+        ('遊戲視窗沒有可擷取的客戶區域', 'Game window has no capturable client area'),
+        ('遊戲視窗位置已改變，請重新開始。', 'Game window moved or resized; please restart.'),
+        ('操作座標超出遊戲客戶區，已停止。', 'Click point is outside the game client area; stopped.'),
+        ('操作位置被其他視窗遮擋，已停止。', 'Click point is covered by another window; stopped.'),
+    )
+
+    @classmethod
+    def _localize_log_error(cls, value, lang):
+        text = localize_capture_error(value, lang)
+        if log_language(lang) == 'zh-TW':
+            return text
+        for src, dst in cls._FISHING_ERROR_EN:
+            if src in text:
+                text = text.replace(src, dst)
+        return text
+
     def _show_start(self,info):
         run_id,args,language_name,source = info
         if self._display_run_id == run_id:
@@ -587,10 +609,11 @@ class FishingApp:
         self.has_error = False
         self._set_controls(True)
         self._set_status(tr(args.language,'connecting'),self.CYAN)
-        self._append_log(tr(args.language,'started',language=language_name))
-        self._append_log(tr(args.language,'start_source',source=tr(args.language,'source_'+source),build=APP_BUILD))
+        log_lang = log_language(args.language)
+        self._append_log(tr(log_lang,'started',language=language_name))
+        self._append_log(tr(log_lang,'start_source',source=tr(log_lang,'source_'+source),build=APP_BUILD))
         if args.debug_dir:
-            self._append_log(tr(args.language,'diagnostic_path',path=args.debug_dir))
+            self._append_log(tr(log_lang,'diagnostic_path',path=args.debug_dir))
 
     def _set_controls(self,running):
         self._controls_running=running
@@ -638,13 +661,14 @@ class FishingApp:
         else:
             kind,value = item
         lang = self.session_args.language
+        log_lang = log_language(lang)
         if kind=='starting':
             self._show_start(value)
         elif kind=='hotkey_status':
             key,registered,error = value
             if parse_stop_hotkey(key) != parse_stop_hotkey(self.start_key.get()):
                 return
-            self._append_log(tr(self.language_code(),'hotkey_ready' if registered else 'hotkey_unavailable',hotkey=key,error=error))
+            self._append_log(tr(log_language(self.language_code()),'hotkey_ready' if registered else 'hotkey_unavailable',hotkey=key,error=error))
         elif kind=='settings_error':
             messagebox.showerror(tr(lang,'error'),value,parent=self.root)
         elif kind=='progress':
@@ -652,15 +676,18 @@ class FishingApp:
             self._refresh_count()
         elif kind=='log' and value:
             self._append_log(value)
-            prefix = tr(lang,'state_prefix')
-            if value.startswith(prefix): self._set_status(value[len(prefix):])
+            prefix = tr(log_lang,'state_prefix')
+            if value.startswith(prefix):
+                state_text = value[len(prefix):]
+                state_key = next((key for key in self._LOG_STATE_KEYS if tr(log_lang, key) == state_text), None)
+                self._set_status(tr(lang, state_key) if state_key else state_text)
             elif value in (
-                    tr(lang,'connected_window',title=self.session_args.window_title,language=lang),
-                    tr(lang,'connected_hotkey',title=self.session_args.window_title,language=lang,hotkey=self.session_args.stop_hotkey)):
+                    tr(log_lang,'connected_window',title=self.session_args.window_title,language=lang),
+                    tr(log_lang,'connected_hotkey',title=self.session_args.window_title,language=lang,hotkey=self.session_args.stop_hotkey)):
                 self._set_status(tr(lang,'waiting'))
         elif kind=='error':
             self.has_error = True
-            self._append_log(f'{tr(lang,"error")}: {value}')
+            self._append_log(f'{tr(log_lang,"error")}: {self._localize_log_error(value, log_lang)}')
             self._set_status(tr(lang,'error'),self.RED)
             if not self._closing: messagebox.showerror(tr(lang,'error_title'),value,parent=self.root)
         elif kind=='done':

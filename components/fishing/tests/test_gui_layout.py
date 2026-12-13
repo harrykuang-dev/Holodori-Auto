@@ -407,7 +407,7 @@ class LayoutTests(unittest.TestCase):
             link=dialog.nametowidget('panel.project.project_link')
             path_link=dialog.nametowidget('panel.content.diagnostic_link')
             self.assertIn('診斷資料位於：',body.cget('text'))
-            self.assertEqual(path_link.cget('text'),str(app.diagnostic_base()))
+            self.assertEqual(path_link.cget('text').replace('\n',''),str(app.diagnostic_base()))
             self.assertEqual(str(path_link.cget('cursor')),'hand2')
             with patch('gui.Path.mkdir') as mkdir,patch('gui.os.startfile') as explorer:
                 path_link.event_generate('<Button-1>',x=5,y=5)
@@ -430,7 +430,7 @@ class LayoutTests(unittest.TestCase):
                 path_link=dialog.nametowidget('panel.content.diagnostic_link')
                 self.assertTrue(path_link.bind('<Return>'))
                 self.assertTrue(path_link.bind('<space>'))
-                self.assertEqual(path_link.cget('text'),str(app.diagnostic_base()))
+                self.assertEqual(path_link.cget('text').replace('\n',''),str(app.diagnostic_base()))
                 dialog.destroy()
         finally:
             app._closing=True

@@ -189,16 +189,17 @@ class GuiConfigurationTests(unittest.TestCase):
             with self.subTest(language=language):
                 stop_event.clear()
                 messages = []
-                connected=text(language,'connected_window',title='hololive-Dreams',language=language)
+                log_lang = "zh-TW" if language in ("zh-TW", "zh-CN") else "en"
+                connected=text(log_lang,'connected_window',title='hololive-Dreams',language=language)
                 def receive(message):
                     messages.append(message)
                     if message==connected: stop_event.set()
                 with mock.patch.object(auto_fishing.sys, "stdout", None):
                     auto_fishing.run(FishingApp.bot_args(language),
                                      stop_event=stop_event, status_callback=receive)
-                self.assertEqual(messages[0], text(language, "connected_window",
+                self.assertEqual(messages[0], text(log_lang, "connected_window",
                                                    title="hololive-Dreams", language=language))
-                self.assertIn(text(language, "final_stop", frames=0, seconds=0.0,
+                self.assertIn(text(log_lang, "final_stop", frames=0, seconds=0.0,
                                    rounds=0, catches=0, streak=0).split("0.0")[0], messages[-1])
 
     def test_target_streak_stops_after_ten_confirmed_results(self):
@@ -225,8 +226,8 @@ class GuiConfigurationTests(unittest.TestCase):
             result = auto_fishing.run(args, status_callback=messages.append)
         self.assertEqual(result, 0)
         self.assertEqual(analyze.call_count, 29)
-        self.assertIn(text("ja", "target_reached", target=10), messages)
-        self.assertEqual(sum("釣果確認" in message for message in messages), 10)
+        self.assertIn(text("en", "target_reached", target=10), messages)
+        self.assertEqual(sum("Catch confirmed" in message for message in messages), 10)
 
 
 if __name__ == "__main__":

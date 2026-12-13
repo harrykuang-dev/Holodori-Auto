@@ -4,6 +4,7 @@ import argparse
 import ctypes
 import math
 from holodori.capture import ClientCapture, CaptureUnavailable
+from holodori.settings import log_language
 from holodori.windows import (
     activate_window,
     client_geometry,
@@ -198,8 +199,10 @@ def run(
     if not math.isfinite(args.fps) or args.fps <= 0:
         raise ValueError("fps must be positive and finite")
 
+    log_lang = 'zh-TW' if language == 'auto' else log_language(language)
+
     def msg(key: str, **values) -> str:
-        return tr(language, key, **values)
+        return tr(log_lang, key, **values)
 
     def emit(message: str) -> None:
         if status_callback:

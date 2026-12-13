@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import queue
+import re
 import shutil
 import subprocess
 import sys
@@ -13,6 +14,7 @@ from tkinter import messagebox, ttk
 import webbrowser
 from PIL import Image, ImageTk
 
+from holodori.settings import localize_capture_error, log_language
 from holodori.storage import write_json
 from holodori.tk_theme import CARD_GAP, CARD_PADDING, PAGE_MARGIN, build_developer_help_dialog
 from holodori.windows import default_window_geometry, enable_dpi_awareness, window_dpi
@@ -409,7 +411,6 @@ class CookingApp:
             on_open_project=lambda: webbrowser.open(PROJECT_URL),
             close_text=self.tr('close'),
             on_close=self.close_help,
-            wrap_dp=480,
         )
         self.set_controls()
         return self.help_dialog
@@ -491,6 +492,71 @@ class CookingApp:
         pending.replace(self.start_path)
         self.set_state('starting')
 
+    _WORKER_EXACT_TW = {
+        'Canceled before loading.': '載入前已取消。',
+        'Canceled during model loading.': '模型載入中已取消。',
+        'Canceled after loading.': '載入完成後已取消。',
+        'Canceled before starting.': '開始前已取消。',
+        'Model ready. Waiting for an explicit start request.': '模型已就緒，等待開始操作。',
+        'Canceled without starting the game.': '尚未開始遊戲即已取消。',
+        'Ready. Focus the game at its Order screen, then press F8. F8 pauses; Escape exits.': '已就緒。請切回遊戲點單畫面後按開始鍵；執行中按開始鍵暫停，按停止鍵結束。',
+        'Ready. Focus the game at its results, kitchen menu, or Order screen, then press F8. Escape exits.': '已就緒。請切回遊戲結算頁、廚房選單或點單畫面後按開始鍵，按停止鍵結束。',
+        'Continuing the next game automatically.': '自動進入下一局。',
+        'Paused': '已暫停',
+        'Running': '執行中',
+        'Run time limit reached': '已達執行時間上限。',
+        'Focus changed; paused. Return to game and press F8.': '視窗焦點已變更，已暫停。請切回遊戲後按開始鍵繼續。',
+        'Gameplay ended or unrecognized screen; stopped.': '本局已結束或畫面無法辨識，已停止。',
+        'Finished. Review final.jpg and game.mp4. Ten dishes are not assumed from the internal counter.': '本局已完成。',
+        'Session start canceled or game was not ready.': '開始已取消或遊戲畫面尚未就緒。',
+        'Automatic next-game transition stopped; inspect the game or focus.': '自動續局已停止，請檢查遊戲畫面或視窗焦點。',
+    }
+    _WORKER_PREFIX_TW = (
+        ('Loading Collect Cooking models… ', '正在載入料理模型… '),
+        ('Diagnostic archive failed: ', '診斷包建立失敗：'),
+        ('Recording/log directory: ', '記錄目錄：'),
+    )
+    _BATCH_RE = re.compile(r'^Fixed-version batch (\S+): (\d+) games\. Session: (.+)$')
+
+    def log_tr(self, key):
+        lang_name = '繁體中文' if log_language(self.language.get()) == 'zh-TW' else 'English'
+        return UI[lang_name][key]
+
+    def format_worker_log(self, text):
+        lang = log_language(self.language.get())
+        lines = []
+        for raw in text.splitlines():
+            if lang == 'en':
+                lines.append(localize_capture_error(raw, 'en'))
+                continue
+            stripped = raw.strip()
+            if stripped in self._WORKER_EXACT_TW:
+                lines.append(self._WORKER_EXACT_TW[stripped])
+                continue
+            matched = self._BATCH_RE.match(stripped)
+            if matched:
+                lines.append(f'批次 {matched.group(1)}：目標 {matched.group(2)} 局。目錄：{matched.group(3)}')
+                continue
+            converted = None
+            for prefix, zh_prefix in self._WORKER_PREFIX_TW:
+                if stripped.startswith(prefix):
+                    converted = zh_prefix + stripped[len(prefix):]
+                    break
+            if converted is not None:
+                lines.append(converted)
+            elif stripped.startswith('{') and stripped.endswith('}'):
+                try:
+                    payload = json.loads(stripped)
+                except ValueError:
+                    payload = None
+                if isinstance(payload, dict) and 'completed' in payload and 'steps' in payload:
+                    lines.append(f"進度：已完成 {payload['completed']} 道，已操作 {payload['steps']} 步")
+                else:
+                    lines.append(raw)
+            else:
+                lines.append(raw)
+        return '\n'.join(lines)
+
     def append(self, text):
         self.log.configure(state='normal')
         self.log.insert('end', text + '\n')
@@ -533,9 +599,9 @@ class CookingApp:
             elif event == 'stop':
                 self.stop()
             elif event == 'error':
-                self.append(value)
+                self.append(localize_capture_error(value, self.language.get()))
             elif event == 'hotkey_error':
-                self.append(self.tr('hotkey_error').format(key=value[0], error=value[1]))
+                self.append(self.log_tr('hotkey_error').format(key=value[0], error=value[1]))
         if self.child:
             try:
                 with self.log_path.open(encoding='utf8', errors='replace') as f:
@@ -543,7 +609,7 @@ class CookingApp:
                     text = f.read()
                     self.log_position = f.tell()
                 if text:
-                    self.append(text.rstrip())
+                    self.append(self.format_worker_log(text.rstrip()))
                 if self.state_path.exists() and not self.stop_path.exists():
                     state = json.loads(self.state_path.read_text(encoding='utf8'))
                     if state.get('revision') != self.state_revision:
@@ -567,7 +633,7 @@ class CookingApp:
                 if self.session_developer:
                     archives = list(self.session.glob('*.zip'))
                     if archives:
-                        self.append(self.tr('diagnostic_saved').format(path=archives[-1]))
+                        self.append(self.log_tr('diagnostic_saved').format(path=archives[-1]))
                 elif self.session.parent == Path(tempfile.gettempdir()) and self.session.name.startswith('cooking-run-'):
                     shutil.rmtree(self.session, ignore_errors=True)
                 self.set_state('finished' if code == 0 else 'error')

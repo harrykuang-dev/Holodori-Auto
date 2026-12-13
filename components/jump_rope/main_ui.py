@@ -9,6 +9,7 @@ from pathlib import Path
 import tkinter as tk
 from tkinter import messagebox, ttk
 from PIL import Image, ImageTk
+from holodori.settings import localize_capture_error, log_language
 from holodori.tk_theme import CARD_GAP, CARD_PADDING, PAGE_MARGIN, build_developer_help_dialog
 from holodori.windows import default_window_geometry, enable_dpi_awareness, window_dpi
 from fluent_theme import FluentTheme, FluentEntry, FluentTimingSlider, BG, TEXT, MUTED
@@ -84,11 +85,47 @@ class JumpRopeApp:
     def px(self, value):
         return round(value*self.scale)
 
+    _WORKER_LOG_EN = (
+        ('正在準備辨識模型', 'Preparing recognition model'),
+        ('執行已停止', 'Run stopped'),
+        ('診斷ZIP建立失敗；原始執行資料保留', 'Diagnostic ZIP creation failed; local files retained'),
+        ('正在為目前顯示卡準備模型；完成後才會開始操作', 'Preparing model for current GPU; automation starts when ready'),
+        ('TensorRT 無法使用，改用 DirectML：', 'TensorRT unavailable, falling back to DirectML: '),
+        ('辨識後端：', 'Inference backend: '),
+        ('DirectML 顯示卡：', 'DirectML GPU: '),
+        ('無法寫入焦點診斷；記錄保留至結束時打包', 'Cannot write focus diagnostics; kept for final packaging'),
+        ('遊戲失焦；前景視窗：', 'Game lost focus; foreground window: '),
+        ('；程序：', '; process: '),
+        ('；PID：', '; PID: '),
+        ('正在切回遊戲（', 'Returning to game ('),
+        ('切回遊戲次數已達上限，已停止', 'Focus recovery limit reached; stopped'),
+        ('自動跳繩已停止', 'Auto Jump Rope stopped'),
+        ('正在還原遊戲視窗', 'Restoring game window'),
+    )
+
     def tr(self, message_key, **values):
         return text(LANGUAGES[self.language.get()], message_key, **values)
 
     def reason(self, value):
         return self.tr('reason_'+value)
+
+    def log_tr(self, message_key, **values):
+        return text(log_language(self.language.get()), message_key, **values)
+
+    def log_reason(self, value):
+        return self.log_tr('reason_'+value)
+
+    def localize_log(self, value):
+        lang = log_language(self.language.get())
+        translated = localize_capture_error(value, lang)
+        if lang == 'zh-TW':
+            return translated
+        for src, dst in self._WORKER_LOG_EN:
+            if src in translated:
+                translated = translated.replace(src, dst)
+        if 'Returning to game (' in translated:
+            translated = translated.replace('）', ')')
+        return translated
 
     def _build(self):
         self.theme = FluentTheme(self.root, self.px)
@@ -459,7 +496,7 @@ class JumpRopeApp:
         self.set_controls(True)
         self.refresh_counts()
         self.status.configure(text=self.tr('running',index=1,target=config.rounds),foreground=self.STATUS_COLOR)
-        self.append_log(self.tr('session_start',target=config.rounds))
+        self.append_log(self.log_tr('session_start',target=config.rounds))
         self.worker = threading.Thread(target=self.run_session,name='jump-rope-session',daemon=True)
         self.worker.start()
 
@@ -482,32 +519,31 @@ class JumpRopeApp:
             while True:
                 kind,value = self.messages.get_nowait()
                 if kind == 'log':
-                    self.append_log(value)
+                    self.append_log(self.localize_log(value))
                 elif kind == 'diagnostics':
-                    self.append_log(self.tr('saved',path=value))
+                    self.append_log(self.log_tr('saved',path=value))
                 elif kind == 'packing':
                     self.status.configure(text=self.tr('packing',index=value),foreground=self.STATUS_COLOR)
                 elif kind == 'archive':
-                    self.append_log(self.tr('archive',path=value))
+                    self.append_log(self.log_tr('archive',path=value))
                 elif kind == 'diagnostic_error':
-                    self.append_log(self.tr('diagnostic_error',path=value['path'],error=value['error']))
+                    self.append_log(self.log_tr('diagnostic_error',path=value['path'],error=self.localize_log(value['error'])))
                 elif kind == 'start_hotkey':
                     if value == self._hotkey_generation:
                         self.start()
                 elif kind == 'hotkey_status':
                     if not value[1]:
-                        self.append_log(self.tr('hotkey_error',key=value[0]))
+                        self.append_log(self.log_tr('hotkey_error',key=value[0]))
                 elif kind == 'round':
                     self.status.configure(text=self.tr('running',index=value[0],target=value[1]),foreground=self.STATUS_COLOR)
                 elif kind == 'score_limit':
-                    message=self.tr('score_wait',score=value)
-                    self.status.configure(text=message,foreground=self.STATUS_COLOR)
-                    self.append_log(message)
+                    self.status.configure(text=self.tr('score_wait',score=value),foreground=self.STATUS_COLOR)
+                    self.append_log(self.log_tr('score_wait',score=value))
                 elif kind == 'round_done':
-                    self.append_log(self.tr('round_done',index=value[0],reason=self.reason(value[1]),count=value[2]))
+                    self.append_log(self.log_tr('round_done',index=value[0],reason=self.log_reason(value[1]),count=value[2]))
                 elif kind == 'error':
                     self.has_error = True
-                    self.append_log(f'{self.tr("error")}: {value}')
+                    self.append_log(f'{self.log_tr("error")}: {self.localize_log(value)}')
                     self.status.configure(text=f'{self.tr("error")}: {value}',foreground=self.ERROR_COLOR)
                 elif kind == 'done':
                     self.set_controls(False)
@@ -538,7 +574,6 @@ class JumpRopeApp:
             on_close=self.close_help,
             link_color=self.BLUE,
             close_style='Dialog.TButton',
-            wrap_dp=420,
             modal=True,
         )
 

@@ -13,6 +13,7 @@ import webbrowser
 from holodori.global_hotkey import GlobalHotkey
 from holodori.modules import BY_ID
 from holodori.physical_keys import canonical_hotkey, parse_stop_hotkey, shortcut_pressed
+from holodori.settings import localize_capture_error, log_language
 from holodori.tk_theme import BG, CARD_GAP, CARD_PADDING, FluentTheme, PAGE_MARGIN, SURFACE, build_developer_help_dialog
 from holodori.windows import default_window_geometry
 
@@ -117,6 +118,145 @@ TEXT_FIELDS = (
     'diagnostics', 'inspect_board', 'inspecting', 'diagnostics_saved',
     'developer_help_title', 'diagnostic_body', 'diagnostic_folder', 'diagnostic_detail', 'project', 'error',
 )
+
+
+_PUKA_SIMPLIFIED_TO_TW = (
+    ('队长', '隊長'), ('鲸鱼', '鯨魚'), ('绿龟', '綠龜'), ('金龟', '金龜'),
+    ('游戏窗口', '遊戲視窗'), ('游戏客户区', '遊戲客戶區'), ('实际为', '實際為'),
+    ('无法确认部署用的候补图标', '無法確認部署用的候補圖示'),
+    ('选中标记和合法落点', '選中標記和合法落點'),
+    ('无法确认', '無法確認'), ('无法读取前台窗口进程', '無法讀取前景視窗行程'),
+    ('无法验证前台窗口程序名', '無法驗證前景視窗程式名'),
+    ('无法验证前台窗口', '無法驗證前景視窗'),
+    ('位置或大小已变化', '位置或大小已變化'), ('已失去焦点', '已失去焦點'),
+    ('检测到鼠标按键已按下', '偵測到滑鼠按鍵已按下'),
+    ('落点被其他窗口挡住', '落點被其他視窗擋住'),
+    ('无法移动鼠标到落点', '無法移動滑鼠到落點'),
+    ('鼠标位置已变化', '滑鼠位置已變化'),
+    ('求解期间棋盘已变化', '求解期間棋盤已變化'),
+    ('画面尚未就绪', '畫面尚未就緒'),
+    ('部分在显示器外或跨越了显示器', '部分在顯示器外或跨越了顯示器'),
+)
+_PUKA_MOVE_EN = (
+    ('部署隊長', 'Drop King'), ('部署队长', 'Drop King'),
+    ('部署鯨魚', 'Drop Whale'), ('部署鲸鱼', 'Drop Whale'),
+    ('部署海豚', 'Drop Dolphin'),
+    ('部署綠龜', 'Drop Turtle'), ('部署绿龟', 'Drop Turtle'),
+    ('部署金龜', 'Drop Gold'), ('部署金龟', 'Drop Gold'),
+    ('→', ' -> '), ('×', ' x '),
+)
+_PUKA_CHANGE_EN = (
+    ('隊長', 'King'), ('队长', 'King'),
+    ('鯨魚', 'Whale'), ('鲸鱼', 'Whale'),
+    ('海豚', 'Dolphin'),
+    ('綠龜', 'Turtle'), ('绿龟', 'Turtle'),
+    ('金龜', 'Gold'), ('金龟', 'Gold'),
+    ('空', 'Empty'), ('，', ', '),
+)
+_PUKA_SOURCE_EN = {
+    '離線開局庫': 'offline book',
+    '离线开局库': 'offline book',
+    '原生搜尋': 'native search',
+    '原生搜索': 'native search',
+    '終局庫': 'tablebase',
+    '终局库': 'tablebase',
+}
+_PUKA_ERROR_EN = (
+    ('找到多個遊戲視窗，請先切到要使用的視窗，再按開始快捷鍵。', 'Multiple game windows found. Focus the target window and press the start shortcut.'),
+    ('找到多個遊戲視窗，請先開啟要使用的視窗。', 'Multiple game windows found. Activate the target window first.'),
+    ('找不到 hololive Dreams 遊戲視窗。', 'hololive Dreams game window not found.'),
+    ('無法恢復最小化的遊戲視窗。', 'Cannot restore the minimized game window.'),
+    ('Windows 未切換到遊戲，請手動切回後按開始快捷鍵。', 'Windows did not switch to the game. Focus it manually and press the start shortcut.'),
+    ('能量不足。可手動補充，或開啟「自動補充能量」後再開始。', 'Not enough energy. Refill manually or enable automatic energy refill.'),
+    ('補充後仍然需要能量，已停止本次入場。', 'Energy is still insufficient after refilling; stopped.'),
+    ('無法確認一瓶道具的補充選項。', 'Cannot confirm the single-item refill option.'),
+    ('遊戲視窗位置或大小已變化', 'Game window moved or resized'),
+    ('遊戲視窗已失去焦點', 'Game window lost focus'),
+    ('偵測到滑鼠按鍵已按下', 'Mouse button is already pressed'),
+    ('落點被其他視窗擋住', 'Click target is covered by another window'),
+    ('無法移動滑鼠到落點', 'Cannot move cursor to target'),
+    ('滑鼠位置已變化', 'Cursor moved unexpectedly'),
+    ('無法讀取前景視窗行程', 'Cannot read foreground window process'),
+    ('無法驗證前景視窗程式名', 'Cannot verify foreground window executable'),
+    ('無法驗證前景視窗', 'Cannot verify foreground window'),
+    ('無法確認部署用的候補圖示', 'Cannot confirm reserve icon for drop'),
+    ('已成功落子', 'move submitted'),
+    ('無法確認 ', 'Cannot confirm '),
+    (' 的選中標記和合法落點', ' selection highlight and legal target'),
+    ('等待新的遊戲畫面', 'Waiting for a fresh game frame'),
+    ('等待新的棋盤畫面', 'Waiting for a fresh board frame'),
+    ('等待對方完成落子', 'Waiting for opponent move'),
+    ('等待我方回合', 'Waiting for blue turn'),
+    ('等待提示移開後排棋帽', 'Waiting for banner to clear back row'),
+    ('尚未確認藍方回合與單人棋盤。', 'Solo board and blue turn not confirmed.'),
+    ('棋盤上應有雙方各一枚隊長', 'Expected one king for each side on board'),
+    ('尚未確認棋盤的浮台排數', 'Board row count not confirmed'),
+    ('尚未確認這個棋盤的浮台位置', 'Board tile layout not confirmed'),
+    ('棋盤排數已變化', 'Board row count changed'),
+    ('無法使用棋盤辨識模型', 'Board recognition model unavailable'),
+    ('未收到有效的棋盤畫面', 'Invalid board frame received'),
+    ('暫時無法從棋帽確認唯一的合法局面', 'Ambiguous legal reply from board hats'),
+    ('預期狀態為空', 'Reserve mismatch'),
+    ('求解期間棋盤已變化', 'Board changed during search'),
+    ('正在重新讀取棋盤', 'Re-reading board'),
+    ('尚未確認重新讀取的棋盤', 'Re-read board not confirmed'),
+    ('尚未確認候補棋子', 'Reserve pieces not confirmed'),
+    ('未能確認下一個遊戲畫面。', 'Next game screen not confirmed.'),
+    ('等待確認是否重玩已通關關卡。', 'Waiting to confirm stage replay.'),
+    ('等待目標點擊生效', 'Waiting for target click to take effect'),
+    ('畫面尚未就緒', 'Screen not ready'),
+    ('目前需要 16:9 遊戲客戶區，實際為 ', 'Requires a 16:9 game client area, got '),
+    ('遊戲視窗部分在顯示器外或跨越了顯示器', 'Game window is partially off-screen or spans displays'),
+)
+
+
+def _to_traditional(text):
+    out = str(text)
+    for src, dst in _PUKA_SIMPLIFIED_TO_TW:
+        if src in out:
+            out = out.replace(src, dst)
+    return out
+
+
+def _format_move_label(label, lang):
+    text = _to_traditional(label)
+    if lang == 'zh-TW':
+        return text
+    for src, dst in _PUKA_MOVE_EN:
+        if src in text:
+            text = text.replace(src, dst)
+    return text
+
+
+def _format_reply_changes(changes, lang):
+    text = _to_traditional(changes)
+    if lang == 'zh-TW':
+        return text
+    for src, dst in _PUKA_CHANGE_EN:
+        if src in text:
+            text = text.replace(src, dst)
+    return text
+
+
+def _format_puka_text(message, lang):
+    text = _to_traditional(message)
+    if lang == 'zh-TW':
+        return text
+    text = localize_capture_error(text, 'en')
+    for src, dst in _PUKA_ERROR_EN:
+        if src in text:
+            text = text.replace(src, dst)
+    for src, dst in _PUKA_MOVE_EN:
+        if src in text:
+            text = text.replace(src, dst)
+    return text
+
+
+def _format_source(source, lang):
+    text = _to_traditional(source)
+    if lang == 'zh-TW':
+        return text
+    return _PUKA_SOURCE_EN.get(text, text)
 
 
 def _diagnostics_root() -> Path:
@@ -367,6 +507,8 @@ class PukaPukaApp:
     def translate(self):
         language = self.language.get()
         self.text = dict(zip(TEXT_FIELDS, COPY[language]))
+        log_key = '繁體中文' if log_language(language) == 'zh-TW' else 'English'
+        self.log_text = dict(zip(TEXT_FIELDS, COPY[log_key]))
         self.limit_label.configure(text=self.text['limit'])
         self.refill_checkbox.configure(text=self.text['auto_refill'])
         self.diagnostics_checkbox.configure(text=self.text['diagnostics'])
@@ -393,21 +535,26 @@ class PukaPukaApp:
         self.stop_button.configure(state='normal' if active and not self.stop_event.is_set() else 'disabled')
 
     def log_event(self, event, *args):
-        if event in ('error', 'info'):
+        lang = log_language(self.language.get())
+        copy = getattr(self, 'log_text', self.text)
+        if event == 'info':
             message = args[0]
+        elif event == 'error':
+            message = _format_puka_text(args[0], lang)
         elif event == 'move':
             template = 'estimated_move' if args[1] is None else 'move'
-            message = self.text[template].format(moves=args[0], plies=args[2])
+            message = copy[template].format(moves=_format_move_label(args[0], lang), plies=args[2])
         elif event == 'shortcut_status':
-            message = self.text['shortcut_unavailable'].format(key=args[0])
+            message = copy['shortcut_unavailable'].format(key=args[0])
         elif event == 'completed':
-            message = self.text['progress'].format(done=args[0], target=args[1])
+            message = copy['progress'].format(done=args[0], target=args[1])
         elif event == 'reply':
-            message = f"{self.text['reply']}  {args[1]}".rstrip()
+            changes = _format_reply_changes(args[1], lang)
+            message = f"{copy['reply']}  {changes}".rstrip()
         elif event == 'diagnostics_saved':
-            message = self.text['diagnostics_saved'].format(path=args[0])
+            message = copy['diagnostics_saved'].format(path=args[0])
         else:
-            message = self.text[event]
+            message = copy[event]
 
         self.log.configure(state='normal')
         self.log.insert('end', message + '\n')
@@ -449,10 +596,11 @@ class PukaPukaApp:
                 or self.smoke or self.closing or self.help_dialog):
             return
         save_files = bool(self.diagnostics.get())
+        lang = log_language(self.language.get())
         self.log_event('inspecting')
         self.inspect_worker = Thread(
             target=self._run_inspect,
-            args=(save_files,),
+            args=(save_files, lang),
             name='puka-puka-inspect',
             daemon=True,
         )
@@ -461,18 +609,21 @@ class PukaPukaApp:
         self.inspect_worker.start()
         self.refresh()
 
-    def _run_inspect(self, save_files=False):
+    def _run_inspect(self, save_files=False, lang='zh-TW'):
+        tag = '[試算]' if lang == 'zh-TW' else '[Analyze]'
         try:
             self._await_warmup(self.stop_event.is_set)
             from diagnostics import capture_and_inspect_live, format_board_grid
 
             result = capture_and_inspect_live(self.stop_event.is_set, save_files=save_files)
         except Exception as error:
-            self.messages.put(('info', f"[Analyze] {error or type(error).__name__}"))
+            detail = _format_puka_text(str(error) or type(error).__name__, lang)
+            self.messages.put(('info', f"{tag} {detail}"))
             return
         insp = result['inspection']
         summary = insp.get('summary') or {}
-        parts = [f"[Analyze] scene={insp.get('scene') or 'none'}"]
+        scene_label = '場景' if lang == 'zh-TW' else 'scene'
+        parts = [f"{tag} {scene_label}={insp.get('scene') or 'none'}"]
         if insp.get('rows'):
             parts.append(f"{insp['rows']}x4")
         if insp.get('latency_ms') is not None:
@@ -481,15 +632,21 @@ class PukaPukaApp:
             parts.append(f"minP={summary['min_prob']:.4f}({summary['worst_square']})")
             parts.append(f"minM={summary['min_margin']:.4f}")
         if insp.get('error'):
-            parts.append(f"err={insp['error']}")
+            err_key = '錯誤' if lang == 'zh-TW' else 'err'
+            parts.append(f"{err_key}={_format_puka_text(insp['error'], lang)}")
             self.messages.put(('info', ' | '.join(parts)))
         elif insp.get('board') and insp.get('rows'):
             parts.append(f"inv={'OK' if insp.get('full_inventory') else 'BAD'}")
             self.messages.put(('info', ' | '.join(parts)))
-            self.messages.put(('info', format_board_grid(insp['board'], insp['rows'])))
+            self.messages.put(('info', format_board_grid(insp['board'], insp['rows'], lang=lang)))
             rec = result.get('recommendation')
             if rec:
-                self.messages.put(('info', f"[Analyze] {rec['move']} ({rec['source']}, depth={rec['depth']})"))
+                move_txt = _format_move_label(rec['move'], lang)
+                src_txt = _format_source(rec['source'], lang)
+                if lang == 'zh-TW':
+                    self.messages.put(('info', f"{tag} 建議走法：{move_txt}（{src_txt}，深度={rec['depth']}）"))
+                else:
+                    self.messages.put(('info', f"{tag} Move: {move_txt} ({src_txt}, depth={rec['depth']})"))
         else:
             self.messages.put(('info', ' | '.join(parts)))
         if save_files and result.get('overlay'):

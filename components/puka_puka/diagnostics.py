@@ -94,18 +94,22 @@ def piece_ascii(code: int | None) -> str:
     return ("+" if code > 0 else "-") + SHORT_NAMES[abs(code)]
 
 
+_ZH_TW_NAMES = ("", "隊長", "鯨魚", "海豚", "綠龜", "金龜")
+
+
 def piece_zh(code: int | None) -> str:
     if code is None:
         return "?"
     if code == 0:
         return "空"
-    return ("藍" if code > 0 else "橘") + NAMES[abs(code)]
+    return ("藍" if code > 0 else "橘") + _ZH_TW_NAMES[abs(code)]
 
 
-def format_board_grid(board, rows: int) -> str:
+def format_board_grid(board, rows: int, *, lang: str = "zh-TW") -> str:
+    fmt = piece_zh if lang == "zh-TW" else piece_ascii
     lines = []
     for r in range(rows):
-        cells = [f"{square(r * 4 + c)}:{piece_zh(board[r * 4 + c])}" for c in range(4)]
+        cells = [f"{square(r * 4 + c)}:{fmt(board[r * 4 + c])}" for c in range(4)]
         lines.append("  ".join(cells))
     return " | ".join(lines)
 
