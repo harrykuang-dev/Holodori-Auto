@@ -32,5 +32,5 @@
 
 - Use concise developer-facing documentation and short English commit subjects. Keep English and Traditional Chinese README content aligned, and keep `document/` technical docs synchronized with runtime changes.
 - After finishing and verifying changes on a working branch, commit and push the branch, build the frozen portable bundle, deploy it to the user's Downloads folder (`Holodori-Auto-v<version>`, preserving any existing `accelerators/` files) and replace the Desktop shortcut with `<version> (<short_sha>).lnk`.
-- Keep only the latest build package and shortcut across Desktop, Downloads and the workspace; delete older packages, old shortcuts and temporary `dist/`/`work/` build folders.
+- After every update, delete all older local build packages, archives and Desktop shortcuts, plus all temporary development junk across the workspace and machine (`dist/`, `work/` build folders, `.pytest_cache/`, temporary verification reports/logs, and leftover `%TEMP%` folders such as `cooking-run-*`, `holodori-*`, `holodor-smoke-*`, `raft_*`, `bundle_verify*`). Never delete user settings, daily records, `accelerators/` files, or legacy diagnostic directories.
 - Do not merge to `main` or publish a GitHub Release unless explicitly asked.
