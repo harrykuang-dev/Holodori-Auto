@@ -644,13 +644,21 @@ class FluentTheme:
               lightcolor=[('disabled', backdrop), ('pressed', backdrop), ('active', backdrop)],
               darkcolor=[('disabled', backdrop), ('pressed', backdrop), ('active', backdrop)])
 
-    def tab_button(self, name, fill, hover, pressed, focus_border, *, backdrop=BG):
-        normal = self.rounded(fill, fill, 6, backdrop, (48, 48))
-        hot = self.rounded(hover, hover, 6, backdrop, (48, 48))
-        down = self.rounded(pressed, pressed, 6, backdrop, (48, 48))
+    def tab_button(self, name, fill, hover, pressed, focus_border, *, border=None, backdrop=BG):
+        base_border = border or fill
+        normal = self.rounded(fill, base_border, 6, backdrop, (48, 48))
+        hot = self.rounded(hover, border or hover, 6, backdrop, (48, 48))
+        down = self.rounded(pressed, border or pressed, 6, backdrop, (48, 48))
         focused = self.rounded(fill, focus_border, 6, backdrop, (48, 48))
+        focused_hot = self.rounded(hover, focus_border, 6, backdrop, (48, 48))
+        focused_down = self.rounded(pressed, focus_border, 6, backdrop, (48, 48))
         elem = self._create_element(
-            f'{name}.tab', normal, ('pressed', down), ('active', hot), ('focus', focused),
+            f'{name}.tab', normal,
+            ('focus', 'pressed', focused_down),
+            ('focus', 'active', focused_hot),
+            ('pressed', down),
+            ('active', hot),
+            ('focus', focused),
             border=self.px(6), width=self.px(16), height=self.px(16),
             padding=(self.px(1), self.px(7)),
         )

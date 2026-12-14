@@ -82,7 +82,7 @@ def configure_tab_styles(theme):
     theme.tab_button('Tab', BG, '#EAEAEA', '#E0E0E0', '#B0B0B0')
     for module in MODULES:
         fill = SELECTED_BACKGROUNDS[module.id]
-        theme.tab_button(f'{module.id}.Tab', fill, fill, fill, module.accent)
+        theme.tab_button(f'{module.id}.Tab', fill, fill, fill, module.accent, border=module.accent)
 
 
 def configure_shared_field_colors(theme):

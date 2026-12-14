@@ -27,8 +27,9 @@ from poker_core import calculate_best, JOKER_ID
 from settlement import SettlementReader
 from reward_vision import read_challenge_number, read_result_number as read_result_digits
 from challenge_reward import ChallengeRewardReader
-from phased_strategy import PhasedStrategy
-from daily_accounting import (load_wins, read_record, write_record, empty_record,
+from phased_strategy import PhasedStrategy, infer_phased_stage
+from daily_accounting import (load_phased_adaptive, load_profit_baseline, load_wins,
+                              read_record, write_record, empty_record,
                               record_day, net_profit as calculate_net_profit)
 from user_storage import USER_DATA_DIR, prepare_user_data
 
@@ -402,6 +403,14 @@ def load_daily_wins(day=None):
     return load_wins(Path(DATA_FILE), day)
 
 
+def load_daily_baseline(day=None):
+    return load_profit_baseline(Path(DATA_FILE), day)
+
+
+def load_daily_adaptive(day=None):
+    return load_phased_adaptive(Path(DATA_FILE), day)
+
+
 def ensure_daily_data(day=None):
     path = Path(DATA_FILE)
     if path.exists():
@@ -415,15 +424,47 @@ def reset_daily_data(day=None):
     write_record(Path(DATA_FILE), empty_record(day))
 
 
-def save_daily_data(coins, fails, stage=None, wins=None, wins_complete=None, *, day=None):
+def calibrate_daily_data(coins, day=None):
+    if type(coins) is not int or coins < 0:
+        raise ValueError('Invalid calibrated coin total')
+    day = record_day() if day is None else day
+    if coins == 0:
+        write_record(Path(DATA_FILE), empty_record(day))
+        return
+    data = empty_record(day)
+    data.update(
+        coins=coins,
+        fails=0,
+        wins=0,
+        wins_complete=True,
+        phased_stage=infer_phased_stage(coins),
+        phased_adaptive=True,
+        profit_baseline=coins,
+    )
+    write_record(Path(DATA_FILE), data)
+
+
+def save_daily_data(coins, fails, stage=None, wins=None, wins_complete=None, *, baseline=None, adaptive=None, day=None):
     day = record_day() if day is None else day
     if stage is None:
         stage = load_daily_stage(day)
     previous_wins, previous_complete = load_daily_wins(day)
     wins = previous_wins if wins is None else wins
     wins_complete = previous_complete if wins_complete is None else wins_complete
+    if baseline is None:
+        baseline = load_daily_baseline(day)
+    if adaptive is None:
+        adaptive = load_daily_adaptive(day)
     data = empty_record(day)
-    data.update(coins=coins, fails=fails, phased_stage=stage, wins=wins, wins_complete=wins_complete)
+    data.update(
+        coins=coins,
+        fails=fails,
+        phased_stage=stage,
+        phased_adaptive=adaptive,
+        wins=wins,
+        wins_complete=wins_complete,
+        profit_baseline=baseline,
+    )
     write_record(Path(DATA_FILE), data)
 
 
@@ -439,31 +480,37 @@ def _play_loop(mode, notify):
     if mode not in ('legacy', 'phased'):
         raise ValueError('Unknown strategy mode')
     session_day = record_day()
-    phased = PhasedStrategy(load_daily_stage(session_day)) if mode == 'phased' else None
-    if phased is not None and phased.complete:
-        print('[三阶段] 今日三个目标均已完成，停止挂机。')
-        return
-    counter = HighLowCounter()
-    card_rec = CardRecognizer(TEMPLATE_DIR)
     daily_coins, daily_fails = load_daily_data(session_day)
     daily_wins, wins_complete = load_daily_wins(session_day)
-    net_profit = calculate_net_profit(daily_coins, daily_fails, daily_wins, wins_complete)
+    profit_baseline = 0 if daily_coins == 0 else load_daily_baseline(session_day)
+    phased_adaptive = False if daily_coins == 0 else load_daily_adaptive(session_day)
+    phased = PhasedStrategy(load_daily_stage(session_day), adaptive=phased_adaptive) if mode == 'phased' else None
+    net_profit = calculate_net_profit(daily_coins, daily_fails, daily_wins, wins_complete, profit_baseline)
     def emit(kind, **values):
         if notify is not None:
             notify(kind, values)
     def emit_stats():
         emit('stats', coins=daily_coins, fails=daily_fails, wins=daily_wins,
              profit=net_profit, complete=wins_complete, day=session_day)
+    if daily_coins >= 20000 or (phased is not None and phased.complete):
+        emit_stats()
+        emit('limit_reached')
+        print('[三阶段] 今日目标或上限已完成，停止挂机。')
+        return
+    counter = HighLowCounter()
+    card_rec = CardRecognizer(TEMPLATE_DIR)
     def refresh_record_day():
-        nonlocal session_day, daily_coins, daily_fails, daily_wins, wins_complete, net_profit
+        nonlocal session_day, daily_coins, daily_fails, daily_wins, wins_complete, net_profit, profit_baseline, phased_adaptive
         current_day = record_day()
         if current_day != session_day:
             session_day = current_day
-            daily_coins = daily_fails = daily_wins = net_profit = 0
+            daily_coins = daily_fails = daily_wins = net_profit = profit_baseline = 0
             wins_complete = True
+            phased_adaptive = False
             if phased is not None:
                 phased.stage = 0
-            save_daily_data(0, 0, 0, 0, True, day=session_day)
+                phased.adaptive = False
+            save_daily_data(0, 0, 0, 0, True, baseline=0, adaptive=False, day=session_day)
             emit_stats()
             emit('daily_reset')
     emit_stats()
@@ -728,7 +775,7 @@ def _play_loop(mode, notify):
             if not has_recorded_fail:
                 refresh_record_day()
                 daily_fails += 1
-                net_profit = calculate_net_profit(daily_coins, daily_fails, daily_wins, wins_complete)
+                net_profit = calculate_net_profit(daily_coins, daily_fails, daily_wins, wins_complete, profit_baseline)
                 save_daily_data(daily_coins, daily_fails, None, daily_wins, wins_complete, day=session_day)
                 emit_stats()
                 emit('failed')
@@ -757,12 +804,12 @@ def _play_loop(mode, notify):
                 refresh_record_day()
                 daily_coins += earned
                 daily_wins += 1
-                net_profit = calculate_net_profit(daily_coins, daily_fails, daily_wins, wins_complete)
+                net_profit = calculate_net_profit(daily_coins, daily_fails, daily_wins, wins_complete, profit_baseline)
                 print(
                     f"💰 成功入账: {earned} ! 当前总金币: {daily_coins} | 累计失败: {daily_fails} 次 | 今日净利润: {net_profit}")
 
                 if phased is not None:
-                    next_stage = phased.stage_after_credit(earned)
+                    next_stage = phased.stage_after_credit(earned, coins=daily_coins)
                     save_daily_data(daily_coins, daily_fails, next_stage, daily_wins, wins_complete, day=session_day)
                     phased.stage = next_stage
                 else:

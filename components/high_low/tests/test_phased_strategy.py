@@ -9,8 +9,8 @@ from unittest.mock import patch
 
 import numpy as np
 import auto_bot as bot
-from challenge_reward import ChallengeRewardReader, valid_next_reward
-from phased_strategy import PhasedStrategy
+from challenge_reward import PRIZES, ChallengeRewardReader, valid_next_reward
+from phased_strategy import PhasedStrategy, infer_phased_stage
 from settlement import SettlementReader
 
 
@@ -209,6 +209,64 @@ class StrategyTests(unittest.TestCase):
 
     def test_completed_stage_does_not_start_a_fourth_round(self):
         self.assertEqual(self.run_frames([('START_BET', 0)], stage=3), ([], []))
+
+    def test_adaptive_phased_calibration_never_crashes_across_all_coins_and_prizes(self):
+        for coins, expected_stage in (
+            (0, 0), (5000, 0), (7199, 0), (7200, 1), (12800, 1),
+            (19199, 1), (19200, 2), (19800, 2), (20000, 3), (32000, 3),
+        ):
+            self.assertEqual(infer_phased_stage(coins), expected_stage)
+        for coins in (500, 5000, 7200, 8000, 10000, 12800, 15000, 17500, 18400, 19000, 19200, 19800):
+            for base in PRIZES:
+                policy = PhasedStrategy(infer_phased_stage(coins), adaptive=True)
+                policy.start_round(base, coins)
+                action = policy.decide()
+                self.assertIn(action, ('challenge', 'cashout'))
+                if policy.stage == 1:
+                    self.assertIsNotNone(policy.target_wins)
+                    self.assertLess(coins + base * 2**policy.target_wins, 20000)
+
+    def test_adaptive_phased_multi_pad_from_mid_coins_reaches_final_max(self):
+        policy = PhasedStrategy(infer_phased_stage(8000), adaptive=True)
+        self.assertEqual(policy.stage, 1)
+        policy.start_round(400, 8000)
+        self.assertEqual(policy.target_wins, 4)
+        self.assertEqual(policy.stage_after_credit(6400, coins=14400), 1)
+        policy.stage = 1
+        policy.reset_round()
+        policy.start_round(200, 14400)
+        self.assertEqual(policy.target_wins, 4)
+        self.assertEqual(policy.stage_after_credit(3200, coins=17600), 1)
+        policy.stage = 1
+        policy.reset_round()
+        policy.start_round(400, 17600)
+        self.assertEqual(policy.target_wins, 2)
+        self.assertEqual(policy.stage_after_credit(1600, coins=19200), 2)
+        policy.stage = 2
+        policy.reset_round()
+        policy.start_round(400, 19200)
+        self.assertIsNone(policy.target_wins)
+        self.assertEqual(policy.decide(), 'challenge')
+        self.assertEqual(policy.stage_after_credit(12800, coins=32000), 3)
+
+    def test_calibrated_limit_reached_stops_immediately_for_both_strategies(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'daily_coins.json'
+            with patch.object(bot, 'DATA_FILE', path), \
+                 patch.object(bot, 'find_game_window', return_value=None), \
+                 patch.object(bot, 'capture_game_window', side_effect=AssertionError('should not capture')):
+                bot.calibrate_daily_data(20000)
+                for mode in ('legacy', 'phased'):
+                    events = []
+                    bot.bot_running = True
+                    try:
+                        with contextlib.redirect_stdout(io.StringIO()):
+                            bot.auto_play_loop(mode, notify=lambda kind, values: events.append((kind, values)))
+                    finally:
+                        bot.bot_running = False
+                    self.assertEqual([kind for kind, _ in events], ['stats', 'limit_reached'])
+                    self.assertEqual(events[0][1]['coins'], 20000)
+                    self.assertEqual(events[0][1]['profit'], 0)
 
 
 if __name__ == '__main__':

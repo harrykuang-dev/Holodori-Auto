@@ -17,7 +17,7 @@ import webbrowser
 import tkinter as tk
 from tkinter import font as tkfont, ttk, messagebox
 from PIL import Image, ImageTk
-from fluent_theme import FluentTheme, Tooltip, BG, TEXT, MUTED, ACCENT
+from fluent_theme import FluentTheme, Tooltip, BG, BORDER, SURFACE, TEXT, MUTED, ACCENT
 from app_locale import APP_VERSION, LANGUAGES, text, error_message
 from daily_accounting import net_profit, record_day
 from holodori.global_hotkey import GlobalHotkey
@@ -41,6 +41,7 @@ class HololiveBotUI:
         self.messages = queue.Queue(maxsize=256)
         self.closing = self.running = self.stopping = self.has_error = False
         self.reset_confirming = False
+        self.calibrate_dialog = None
         self.help_dialog = None
         self.capture_target = None
         self.generation = 0
@@ -94,8 +95,9 @@ class HololiveBotUI:
         auto_bot.ensure_daily_data(day)
         coins, fails = auto_bot.load_daily_data(day)
         wins, complete = auto_bot.load_daily_wins(day)
+        baseline = 0 if coins == 0 else auto_bot.load_daily_baseline(day)
         return dict(coins=coins, fails=fails, wins=wins, complete=complete,
-                    profit=net_profit(coins, fails, wins, complete), day=day)
+                    profit=net_profit(coins, fails, wins, complete, baseline), day=day)
 
     @staticmethod
     def load_settings():
@@ -122,6 +124,7 @@ class HololiveBotUI:
 
     def build(self):
         self.theme=FluentTheme(self.root,self.px)
+        self.theme.button('CardAction',SURFACE,'#F5F5F5','#EBEBEB',TEXT,BORDER,backdrop=SURFACE)
         self.compact=None
         self._resize_job=None
         self._wrap_width=None
@@ -162,7 +165,7 @@ class HololiveBotUI:
         form.grid(row=4,column=0,sticky='ew',pady=(0,self.px(CARD_GAP)))
         form.columnconfigure(1,weight=1)
         self.form_rows=[]
-        for row,name in enumerate(('language_label','strategy_label','start_key_label','stop_key_label')):
+        for row,name in ((0,'language_label'),(1,'strategy_label'),(3,'start_key_label'),(4,'stop_key_label')):
             parent=form
             if name=='strategy_label':
                 parent=ttk.Frame(form,style='Surface.TFrame')
@@ -192,8 +195,11 @@ class HololiveBotUI:
         self.strategy_buttons[0].grid(row=0,column=0,sticky='w')
         self.strategy_buttons[1].grid(row=0,column=1,sticky='w',padx=(self.px(12),0))
         strategy_row.bind('<Configure>',self.layout_strategies)
+        self.reset_button=ttk.Button(form,text=self.tr('reset'),style='CardAction.TButton',command=self.reset_daily_stats)
+        self.reset_button.grid(row=2,column=0,columnspan=2,sticky='ew',pady=(self.px(10),0))
+        self.calibrate_button=self.reset_button
         self.field_frames={}
-        for row,kind,variable in ((2,'start',self.start_display),(3,'stop',self.stop_display)):
+        for row,kind,variable in ((3,'start',self.start_display),(4,'stop',self.stop_display)):
             field=ttk.Frame(form,style='Field.TFrame',padding=(self.px(8),self.px(5)))
             field.grid(row=row,column=1,sticky='ew')
             entry=tk.Entry(field,textvariable=variable,state='readonly',width=12,
@@ -228,16 +234,11 @@ class HololiveBotUI:
         self.log.configure(yscrollcommand=scroll.set)
         scroll.pack(side='right',fill='y',padx=(self.px(8),0))
         self.log.pack(fill='both',expand=True)
-        footer=ttk.Frame(main)
-        footer.grid(row=7,column=0,sticky='ew',pady=(self.px(8),0))
-        footer.columnconfigure(0,weight=1)
-        self.version_label=ttk.Label(footer,text=f'v{APP_VERSION}',style='Muted.TLabel',
+        self.version_label=ttk.Label(main,text=f'v{APP_VERSION}',style='Muted.TLabel',
                                    cursor='hand2',takefocus=True)
-        self.version_label.grid(row=0,column=0,sticky='w')
+        self.version_label.grid(row=7,column=0,sticky='w',pady=(self.px(8),0))
         for sequence in ('<Button-1>','<Return>','<space>'):
             self.version_label.bind(sequence,self.open_repository)
-        self.reset_button=ttk.Button(footer,text=self.tr('reset'),style='Subtle.TButton',command=self.reset_daily_stats)
-        self.reset_button.grid(row=0,column=1,sticky='e')
         main.bind('<Configure>',self.schedule_resize)
         self.viewport.bind('<Configure>',self.schedule_resize)
         self.root.bind('<MouseWheel>',self.scroll_page,add='+')
@@ -387,6 +388,7 @@ class HololiveBotUI:
 
     def change_language(self,_event=None):
         self.close_strategy_help()
+        self.close_calibrate_dialog()
         self.end_capture()
         self.apply_language()
         self.save_settings()
@@ -469,7 +471,7 @@ class HololiveBotUI:
     def set_controls(self):
         self.start_button.configure(state='disabled' if self.running or self.help_dialog is not None or self.reset_confirming or self.closing else 'normal')
         self.stop_button.configure(state='normal' if self.running and not self.stopping else 'disabled')
-        self.reset_button.configure(state='disabled' if self.running or self.reset_confirming or self.closing else 'normal')
+        self.reset_button.configure(state='disabled' if self.running or self.help_dialog is not None or self.reset_confirming or self.closing else 'normal')
         for button in self.strategy_buttons:
             button.configure(state='disabled' if self.running else 'normal')
         for widget in (self.start_entry,self.stop_entry):
@@ -517,27 +519,122 @@ class HololiveBotUI:
             self.status.configure(text=self.tr(self.state_key),foreground=ACCENT)
             self.set_controls()
 
+    @staticmethod
+    def parse_calibrated_coins(raw):
+        cleaned = str(raw).strip().replace(',', '').replace('，', '')
+        if not cleaned or not cleaned.isascii() or not cleaned.isdecimal():
+            raise ValueError('Invalid coin count')
+        value = int(cleaned)
+        if not 0 <= value <= 999999:
+            raise ValueError('Coin count out of range')
+        return value
+
+    def apply_calibrated_coins(self, coins):
+        auto_bot.calibrate_daily_data(coins)
+        self.stats = self.read_stats()
+        self.ledger_day = self.stats['day']
+        self.refresh_stats()
+        self.history = []
+        if coins == 0:
+            self.record('daily_reset')
+        else:
+            self.record('daily_calibrated', coins=coins)
+
+    def close_calibrate_dialog(self):
+        if self.calibrate_dialog is not None:
+            if self.calibrate_dialog.winfo_exists():
+                self.calibrate_dialog.destroy()
+            self.calibrate_dialog = None
+        self.reset_confirming = False
+        if not self.closing:
+            self.set_controls()
+
     def reset_daily_stats(self):
         if self.closing or self.running or self.reset_confirming or (self.worker and self.worker.is_alive()):
             return
+        if self.calibrate_dialog is not None and self.calibrate_dialog.winfo_exists():
+            self.calibrate_dialog.lift()
+            return self.calibrate_dialog
         self.end_capture()
-        self.reset_confirming=True
+        self.reset_confirming = True
         self.set_controls()
-        try:
-            confirmed=messagebox.askyesno(self.tr('reset'),self.tr('reset_confirm'),
-                                         parent=self.root,icon='warning',default='no')
-            if confirmed and not self.closing:
-                auto_bot.reset_daily_data()
-                self.stats=self.read_stats()
-                self.ledger_day=self.stats['day']
-                self.refresh_stats()
-                self.history=[]
-                self.record('daily_reset')
-        except OSError:
-            messagebox.showerror(self.tr('error'),self.tr('reset_error'),parent=self.root)
-        finally:
-            self.reset_confirming=False
-            self.set_controls()
+        dialog = tk.Toplevel(self.root)
+        dialog.withdraw()
+        self.calibrate_dialog = dialog
+        dialog.title(self.tr('calibrate_title'))
+        dialog.transient(self.root)
+        dialog.resizable(False, False)
+        dialog.configure(bg=self.BG)
+        panel = ttk.Frame(dialog, padding=self.px(20))
+        panel.pack(fill='both', expand=True)
+        wrap = min(self.px(420), self.root.winfo_screenwidth() - self.px(80))
+        body_font = tkfont.nametofont(self.theme.base_font, root=self.root)
+        card = ttk.Frame(panel, style='Card.TFrame', padding=self.px(16))
+        card.pack(fill='x', pady=(0, self.px(12)))
+        card.columnconfigure(1, weight=1)
+        ttk.Label(card, text=self.tr('calibrate_title'), style='Card.TLabel',
+                  font=self.theme.font('section')).grid(row=0, column=0, columnspan=2, sticky='w')
+        ttk.Label(card, text=wrap_dialog_text(self.tr('calibrate_desc'), body_font, wrap),
+                  style='CardMuted.TLabel', wraplength=0, justify='left').grid(
+            row=1, column=0, columnspan=2, sticky='w', pady=(self.px(8), self.px(12)))
+        ttk.Label(card, text=self.tr('calibrate_label'), style='Card.TLabel').grid(
+            row=2, column=0, sticky='w', padx=(0, self.px(16)))
+        value_var = tk.StringVar(dialog, '0')
+        field = ttk.Frame(card, style='Field.TFrame', padding=(self.px(8), self.px(5)))
+        field.grid(row=2, column=1, sticky='ew')
+        entry = tk.Entry(field, textvariable=value_var, width=16,
+                         background='white', foreground=self.TEXT, insertbackground=self.TEXT,
+                         selectbackground=ACCENT, selectforeground='white',
+                         relief='flat', borderwidth=0, highlightthickness=0)
+        entry.pack(fill='x', expand=True)
+        entry.bind('<FocusIn>', lambda _e: field.configure(style='FocusField.TFrame'))
+        entry.bind('<FocusOut>', lambda _e: field.configure(style='Field.TFrame'))
+        error_label = ttk.Label(card, text='', style='Card.TLabel', foreground='#B42318', justify='left')
+        error_label.grid(row=3, column=0, columnspan=2, sticky='w', pady=(self.px(8), 0))
+        error_label.grid_remove()
+
+        def submit(_event=None):
+            try:
+                coins = self.parse_calibrated_coins(value_var.get())
+            except ValueError:
+                error_label.configure(text=self.tr('calibrate_invalid'))
+                error_label.grid()
+                entry.focus_set()
+                entry.select_range(0, 'end')
+                return 'break'
+            try:
+                self.apply_calibrated_coins(coins)
+            except OSError:
+                messagebox.showerror(self.tr('error'), self.tr('reset_error'), parent=dialog)
+                return 'break'
+            self.close_calibrate_dialog()
+            return 'break'
+
+        actions = ttk.Frame(panel)
+        actions.pack(fill='x')
+        actions.columnconfigure(0, weight=1)
+        cancel_btn = ttk.Button(actions, text=self.tr('calibrate_cancel'), style='Secondary.TButton',
+                                command=self.close_calibrate_dialog)
+        cancel_btn.grid(row=0, column=1, padx=(0, self.px(8)))
+        confirm_btn = ttk.Button(actions, text=self.tr('calibrate_confirm'), style='Primary.TButton',
+                                 command=submit)
+        confirm_btn.grid(row=0, column=2)
+        dialog._value_var = value_var
+        dialog._entry = entry
+        dialog._error_label = error_label
+        dialog._confirm_button = confirm_btn
+        dialog._cancel_button = cancel_btn
+        dialog.protocol('WM_DELETE_WINDOW', self.close_calibrate_dialog)
+        dialog.bind('<Escape>', lambda _e: self.close_calibrate_dialog())
+        entry.bind('<Return>', submit)
+        self.center_dialog(dialog)
+        dialog.grab_set()
+        entry.focus_set()
+        entry.select_range(0, 'end')
+        entry.icursor('end')
+        return dialog
+
+    calibrate_daily_stats = reset_daily_stats
 
     def refresh_record_day(self):
         if (not self.running and not self.reset_confirming and not self.closing
@@ -567,6 +664,7 @@ class HololiveBotUI:
                     self.status.configure(text=self.tr(self.state_key),foreground=ACCENT)
                 elif kind=='credit': self.record('credit',amount=values['amount'])
                 elif kind=='failed': self.record('failed')
+                elif kind=='limit_reached': self.record('limit_reached')
                 elif kind=='daily_reset':
                     self.history=[]
                     self.record('daily_reset')
@@ -590,6 +688,7 @@ class HololiveBotUI:
     def close(self):
         if self.closing: return
         self.closing=True
+        self.close_calibrate_dialog()
         self.save_settings()
         self.stop()
         self.start_hotkey.close()

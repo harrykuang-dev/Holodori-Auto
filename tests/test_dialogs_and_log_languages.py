@@ -1,6 +1,7 @@
 from contextlib import contextmanager
 import importlib.util
 from pathlib import Path
+import re
 import sys
 import tkinter as tk
 from tkinter import font as tkfont
@@ -155,20 +156,49 @@ class DialogTypographyAndLogLanguageTests(unittest.TestCase):
                     else:
                         self.assertIn('Game window lost focus', err)
 
+                    self.assertIn('無法還原遊戲視窗', localize_capture_error('無法還原遊戲視窗，請手動切回遊戲後重新開始。', '繁體中文'))
+                    self.assertIn('Cannot restore', localize_capture_error('無法還原遊戲視窗，請手動切回遊戲後重新開始。', 'English'))
+                    self.assertIn('診斷包驗證失敗', localize_capture_error('Diagnostic ZIP verification failed', '繁體中文'))
+                    self.assertEqual(app.log_tr('daily_calibrated', coins=12800), hl_locale.text(expected, 'daily_calibrated', coins=12800))
+                    self.assertEqual(app.log_tr('limit_reached'), hl_locale.text(expected, 'limit_reached'))
+                    fs_key, fs_params = hl_locale.error_message('Mouse fail-safe triggered at the upper-left corner')
+                    self.assertEqual(fs_key, 'error_failsafe')
+                    if expected == 'tw':
+                        self.assertIn('滑鼠移至螢幕左上角', app.log_tr(fs_key, **fs_params))
+                    else:
+                        self.assertIn('Mouse fail-safe', app.log_tr(fs_key, **fs_params))
+
             with _isolated_component(ROOT / 'components' / 'fishing'):
                 import app_locale as fi_locale
                 import gui as fi_gui
+                cjk_re = re.compile(r'[\u3400-\u9FFF]')
                 for lang_code in fi_locale.GAME_LANGUAGES.values():
                     expected = 'zh-TW' if lang_code in ('zh-TW', 'zh-CN') else 'en'
+                    self.assertNotIn('語言', fi_locale.text(expected, 'started'))
+                    self.assertNotIn('language', fi_locale.text(expected, 'started').lower())
+                    self.assertNotIn('語言', fi_locale.text(expected, 'connected_window', title='hololive-Dreams'))
+                    self.assertNotIn('language', fi_locale.text(expected, 'connected_window', title='hololive-Dreams').lower())
+                    self.assertNotIn('語言', fi_locale.text(expected, 'connected_hotkey', title='hololive-Dreams', hotkey='PageDown'))
+                    self.assertNotIn('language', fi_locale.text(expected, 'connected_hotkey', title='hololive-Dreams', hotkey='PageDown').lower())
+                    focus_msg = fi_locale.text(expected, 'focus_lost')
+                    self.assertNotIn('為避免點到其他視窗', focus_msg)
+                    self.assertNotIn('avoid clicking', focus_msg.lower())
                     err = fi_gui.FishingApp._localize_log_error('找不到視窗：hololive-Dreams', lang_code)
+                    act_err = fi_gui.FishingApp._localize_log_error('無法切換到遊戲，請手動切回遊戲後按開始快捷鍵。', lang_code)
+                    zip_err = fi_gui.FishingApp._localize_log_error('Diagnostic ZIP failed CRC validation; originals retained', lang_code)
                     if expected == 'zh-TW':
                         self.assertIn('找不到視窗', err)
+                        self.assertIn('無法切換到遊戲', act_err)
+                        self.assertIn('診斷包 CRC 驗證失敗', zip_err)
                     else:
                         self.assertIn('Game window not found', err)
+                        self.assertFalse(cjk_re.search(act_err), act_err)
+                        self.assertIn('CRC validation', zip_err)
 
             with _isolated_component(ROOT / 'components' / 'jump_rope'):
                 import app_locale as jr_locale
                 import main_ui as jr_ui
+                cjk_re = re.compile(r'[\u3400-\u9FFF]')
                 app = object.__new__(jr_ui.JumpRopeApp)
                 app.language = tk.StringVar(root, value='繁體中文')
                 for name in LANGUAGES:
@@ -177,33 +207,79 @@ class DialogTypographyAndLogLanguageTests(unittest.TestCase):
                     self.assertEqual(app.log_tr('session_start', target=3), jr_locale.text(expected, 'session_start', target=3))
                     self.assertEqual(app.log_reason('focus_lost'), jr_locale.text(expected, 'reason_focus_lost'))
                     worker_line = app.localize_log('12:00:00  正在準備辨識模型')
+                    nf_line = app.localize_log('找不到遊戲視窗 "hololive-Dreams"。請先開啟遊戲。')
+                    dxgi_line = app.localize_log('DXGI 等待500ms仍未取得新畫面；安全停止，不使用舊幀')
+                    resize_line = app.localize_log('Window resized; restart manually')
+                    dml_line = app.localize_log('No DirectX 12 hardware GPU is available; CPU inference is disabled')
                     if expected == 'zh-TW':
                         self.assertIn('正在準備辨識模型', worker_line)
+                        self.assertIn('遊戲視窗大小已變更', resize_line)
+                        self.assertIn('找不到可用的 DirectX 12 硬體顯示卡', dml_line)
                     else:
                         self.assertIn('Preparing recognition model', worker_line)
+                        self.assertIn('Game window "hololive-Dreams" not found', nf_line)
+                        self.assertFalse(cjk_re.search(dxgi_line), dxgi_line)
 
             with _isolated_component(ROOT / 'components' / 'cooking'):
                 sys.path.insert(0, str(ROOT / 'components' / 'cooking' / 'outputs' / 'kitchen-bot'))
                 import gui as ck_gui
+                cjk_re = re.compile(r'[\u3400-\u9FFF]')
                 app = object.__new__(ck_gui.CookingApp)
                 app.language = tk.StringVar(root, value='繁體中文')
+                app.start_key = tk.StringVar(root, value='PageUp')
+                app.stop_key = tk.StringVar(root, value='PageDown')
                 for name in LANGUAGES:
                     app.language.set(name)
-                    sample = 'Loading Collect Cooking models… resnet101\nModel ready. Waiting for an explicit start request.\n{"completed": 2, "steps": 9}'
-                    formatted = app.format_worker_log(sample)
+                    sample = '\n'.join((
+                        'Loading Collect Cooking models… resnet101',
+                        'Building TensorRT engine: kitchen.onnx (fp16)',
+                        'Inference uses DirectML: NVIDIA RTX',
+                        'Model ready. Waiting for an explicit start request.',
+                        'Fixed-version batch abcdef1234567890: 3 games. Session: C:\\Temp\\cooking-run-xyz\\runs\\session-1',
+                        'Recording/log directory: C:\\Temp\\cooking-run-xyz\\runs\\standalone-1',
+                        'Ready. Focus the game at its Order screen, then press F8. F8 pauses; Escape exits.',
+                        'Focus changed; paused. Return to game and press F8.',
+                        '{"completed": 2, "steps": 9}',
+                        'Finished. Review final.jpg and game.mp4. Ten dishes are not assumed from the internal counter.',
+                        'Game window resized or closed; restart the program',
+                    ))
+                    app.session_developer = False
+                    formatted_off = app.format_worker_log(sample)
+                    self.assertNotIn('cooking-run-xyz', formatted_off)
+                    self.assertNotIn('Recording/log directory', formatted_off)
+                    self.assertNotIn('diagnostics', formatted_off.lower())
+                    self.assertNotIn('診斷目錄', formatted_off)
+                    self.assertNotIn('final.jpg', formatted_off)
+                    self.assertNotIn('game.mp4', formatted_off)
+                    self.assertNotIn('"completed"', formatted_off)
+                    self.assertNotIn('F8', formatted_off)
+                    self.assertNotIn('Escape', formatted_off)
+                    self.assertIn('PageUp', formatted_off)
+                    self.assertIn('PageDown', formatted_off)
+                    app.session_developer = True
+                    formatted_on = app.format_worker_log(sample)
+                    self.assertNotIn('cooking-run-xyz', formatted_on)
+                    self.assertIn(str(app.diagnostic_base()), formatted_on)
                     if name in ('繁體中文', '简体中文'):
-                        self.assertIn('正在載入料理模型… resnet101', formatted)
-                        self.assertIn('模型已就緒', formatted)
-                        self.assertIn('進度：已完成 2 道', formatted)
+                        self.assertIn('正在載入料理模型… resnet101', formatted_on)
+                        self.assertIn('正在建立 TensorRT 引擎：kitchen.onnx（fp16）', formatted_on)
+                        self.assertIn('推論後端：DirectML（NVIDIA RTX）', formatted_on)
+                        self.assertIn('進度：已完成 2 道，已操作 9 步', formatted_on)
+                        self.assertIn('本局已完成。', formatted_on)
+                        self.assertIn('遊戲視窗大小已變更或已關閉', formatted_on)
+                        self.assertIn('診斷目錄：', formatted_on)
                         self.assertIn('診斷包已儲存', app.log_tr('diagnostic_saved'))
                     else:
-                        self.assertIn('Loading Collect Cooking models… resnet101', formatted)
-                        self.assertIn('Model ready.', formatted)
+                        self.assertFalse(cjk_re.search(formatted_on), formatted_on)
+                        self.assertIn('Progress: 2 dishes completed, 9 steps', formatted_on)
+                        self.assertIn('Round finished.', formatted_on)
+                        self.assertIn('Diagnostics folder:', formatted_on)
                         self.assertIn('Diagnostic ZIP saved', app.log_tr('diagnostic_saved'))
 
             with _isolated_component(ROOT / 'components' / 'puka_puka'):
                 import diagnostics as pk_diag
                 import puka_ui as pk_ui
+                cjk_re = re.compile(r'[\u3400-\u9FFF]')
                 app = object.__new__(pk_ui.PukaPukaApp)
                 app.language = tk.StringVar(root, value='繁體中文')
                 app.log = tk.Text(root, state='disabled')
@@ -219,18 +295,31 @@ class DialogTypographyAndLogLanguageTests(unittest.TestCase):
                     app.log_event('move', '部署队长→B2', 1, 5)
                     app.log_event('reply', 'A1→B1', 'B2=绿龟，A1=空')
                     app.log_event('error', '游戏窗口已失去焦点')
+                    app.log_event('error', '游戏窗口隐藏或已最小化')
+                    app.log_event('error', '游戏客户区为 800×450，至少需要 1152×648')
+                    app.log_event('error', '尚未確認 B2 的棋帽')
                     output = app.log.get('1.0', 'end')
+                    src_out = pk_ui._format_source('離線必勝庫', 'zh-TW' if log_key == '繁體中文' else 'en')
                     if name in ('繁體中文', '简体中文'):
                         self.assertIn('正在切換到遊戲', output)
                         self.assertIn('落子 部署隊長→B2（5 手）', output)
                         self.assertIn('已確認對手落子  B2=綠龜，A1=空', output)
                         self.assertIn('遊戲視窗已失去焦點', output)
+                        self.assertIn('遊戲視窗已隱藏或最小化', output)
+                        self.assertIn('遊戲客戶區為 800×450', output)
                         self.assertNotIn('队长', output)
+                        self.assertNotIn('游戏窗口', output)
+                        self.assertEqual(src_out, '離線必勝庫')
                     else:
+                        self.assertFalse(cjk_re.search(output), output)
                         self.assertIn('Switching to the game', output)
                         self.assertIn('Move Drop King -> B2 (5 plies)', output)
                         self.assertIn('Confirmed the opponent’s move  B2=Turtle, A1=Empty', output)
                         self.assertIn('Game window lost focus', output)
+                        self.assertIn('Game window is hidden or minimized', output)
+                        self.assertIn('Game client area is 800x450; at least 1152x648 required', output)
+                        self.assertIn('Hat not confirmed on B2', output)
+                        self.assertEqual(src_out, 'offline winning book')
                 grid_tw = pk_diag.format_board_grid([1, 0, -2, 0] + [0] * 8, 3, lang='zh-TW')
                 grid_en = pk_diag.format_board_grid([1, 0, -2, 0] + [0] * 8, 3, lang='en')
                 self.assertIn('A1:藍隊長', grid_tw)

@@ -95,3 +95,31 @@ class AccountingTests(unittest.TestCase):
                 self.assertEqual((data['coins'],data['fails'],data['wins'],data['phased_stage']),(0,0,0,0))
                 self.assertTrue(data['wins_complete'])
                 self.assertEqual(json.loads(path.read_text())['date'],'2026-10-11')
+
+    def test_calibration_sets_baseline_zeroes_profit_and_counts_and_resets_at_four(self):
+        with tempfile.TemporaryDirectory() as folder, patch('daily_accounting.datetime') as clock:
+            path = Path(folder) / 'daily_coins.json'
+            with patch.object(bot, 'DATA_FILE', path):
+                clock.now.return_value = datetime(2026, 10, 10, 20, 0)
+                bot.save_daily_data(6400, 5, 1, 2, True)
+                bot.calibrate_daily_data(12800)
+                self.assertEqual(bot.load_daily_data(), (12800, 0))
+                self.assertEqual(bot.load_daily_wins(), (0, True))
+                self.assertEqual(bot.load_daily_baseline(), 12800)
+                self.assertTrue(bot.load_daily_adaptive())
+                self.assertEqual(bot.load_daily_stage(), 1)
+                self.assertEqual(net_profit(12800, 0, 0, True, 12800), 0)
+                self.assertEqual(net_profit(12800, 1, 0, True, 12800), -50)
+                self.assertEqual(net_profit(19200, 1, 1, True, 12800), 6300)
+                bot.calibrate_daily_data(0)
+                self.assertEqual(bot.load_daily_data(), (0, 0))
+                self.assertEqual(bot.load_daily_baseline(), 0)
+                self.assertFalse(bot.load_daily_adaptive())
+                self.assertEqual(bot.load_daily_stage(), 0)
+                bot.calibrate_daily_data(19500)
+                self.assertEqual(bot.load_daily_stage(), 2)
+                clock.now.return_value = datetime(2026, 10, 11, 4, 0)
+                bot.ensure_daily_data()
+                self.assertEqual(bot.load_daily_data(), (0, 0))
+                self.assertEqual(bot.load_daily_baseline(), 0)
+                self.assertFalse(bot.load_daily_adaptive())

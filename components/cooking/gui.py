@@ -504,24 +504,44 @@ class CookingApp:
         'Canceled before starting.': '開始前已取消。',
         'Model ready. Waiting for an explicit start request.': '模型已就緒，等待開始操作。',
         'Canceled without starting the game.': '尚未開始遊戲即已取消。',
-        'Ready. Focus the game at its Order screen, then press F8. F8 pauses; Escape exits.': '已就緒。請切回遊戲點單畫面後按開始鍵；執行中按開始鍵暫停，按停止鍵結束。',
-        'Ready. Focus the game at its results, kitchen menu, or Order screen, then press F8. Escape exits.': '已就緒。請切回遊戲結算頁、廚房選單或點單畫面後按開始鍵，按停止鍵結束。',
         'Continuing the next game automatically.': '自動進入下一局。',
         'Paused': '已暫停',
         'Running': '執行中',
         'Run time limit reached': '已達執行時間上限。',
-        'Focus changed; paused. Return to game and press F8.': '視窗焦點已變更，已暫停。請切回遊戲後按開始鍵繼續。',
         'Gameplay ended or unrecognized screen; stopped.': '本局已結束或畫面無法辨識，已停止。',
         'Finished. Review final.jpg and game.mp4. Ten dishes are not assumed from the internal counter.': '本局已完成。',
         'Session start canceled or game was not ready.': '開始已取消或遊戲畫面尚未就緒。',
         'Automatic next-game transition stopped; inspect the game or focus.': '自動續局已停止，請檢查遊戲畫面或視窗焦點。',
     }
+    _WORKER_EXACT_EN = {
+        'Finished. Review final.jpg and game.mp4. Ten dishes are not assumed from the internal counter.': 'Round finished.',
+    }
     _WORKER_PREFIX_TW = (
         ('Loading Collect Cooking models… ', '正在載入料理模型… '),
-        ('Diagnostic archive failed: ', '診斷包建立失敗：'),
-        ('Recording/log directory: ', '記錄目錄：'),
+        ('Diagnostic archive failed: ', '診斷包儲存失敗：'),
+        ('Game window not found: ', '找不到遊戲視窗：'),
+        ('Game window minimized: ', '遊戲視窗已最小化：'),
+    )
+    _WORKER_ERROR_TW = (
+        ('Use a normal 16:9 game window', '請使用一般 16:9 遊戲視窗'),
+        ('Game window resized or closed; restart the program', '遊戲視窗大小已變更或已關閉，請重新開始'),
+        ('Click is outside the game', '點擊位置超出遊戲視窗'),
+        ('DirectML execution provider unavailable', '無法使用 DirectML 推論後端'),
+        ('No hardware DirectX 12 GPU available', '找不到可用的 DirectX 12 硬體顯示卡'),
+        ('Requested DirectML GPU unavailable', '無法使用指定的 DirectML 顯示卡'),
+        ('Model loading canceled', '模型載入已取消'),
+        ('Diagnostic store is closed', '診斷儲存器已關閉'),
+        ('JPEG encoder unavailable', 'JPEG 編碼器無法使用'),
+        ('Final result screenshot encoding failed', '結算截圖編碼失敗'),
+        ('TensorRT could not deserialize the engine', '無法載入 TensorRT 引擎'),
+        ('TensorRT execution context unavailable', '無法建立 TensorRT 執行環境'),
+        ('TensorRT binding failed', 'TensorRT 緩衝區繫結失敗'),
+        ('TensorRT execution failed', 'TensorRT 推論執行失敗'),
+        ('Diagnostic archive failed: ', '診斷包儲存失敗：'),
     )
     _BATCH_RE = re.compile(r'^Fixed-version batch (\S+): (\d+) games\. Session: (.+)$')
+    _TRT_BUILD_RE = re.compile(r'^Building TensorRT engine: (.+) \(([^)]+)\)$')
+    _INFERENCE_USES_RE = re.compile(r'^Inference uses ([^:]+): (.+)$')
 
     def log_tr(self, key):
         lang_name = '繁體中文' if log_language(self.language.get()) == 'zh-TW' else 'English'
@@ -529,37 +549,84 @@ class CookingApp:
 
     def format_worker_log(self, text):
         lang = log_language(self.language.get())
+        start_key = self.start_key.get() if hasattr(self, 'start_key') else 'F8'
+        stop_key = self.stop_key.get() if hasattr(self, 'stop_key') else 'Esc'
+        dev_mode = bool(getattr(self, 'session_developer', False))
         lines = []
         for raw in text.splitlines():
-            if lang == 'en':
-                lines.append(localize_capture_error(raw, 'en'))
-                continue
             stripped = raw.strip()
-            if stripped in self._WORKER_EXACT_TW:
-                lines.append(self._WORKER_EXACT_TW[stripped])
+            if stripped.startswith('Recording/log directory: '):
                 continue
             matched = self._BATCH_RE.match(stripped)
             if matched:
-                lines.append(f'批次 {matched.group(1)}：目標 {matched.group(2)} 局。目錄：{matched.group(3)}')
+                count = matched.group(2)
+                if lang == 'zh-TW':
+                    lines.append(f'開始執行（{count} 局）。')
+                    if dev_mode:
+                        lines.append(f'診斷目錄：{self.diagnostic_base()}')
+                else:
+                    lines.append(f'Started ({count} games).')
+                    if dev_mode:
+                        lines.append(f'Diagnostics folder: {self.diagnostic_base()}')
                 continue
-            converted = None
-            for prefix, zh_prefix in self._WORKER_PREFIX_TW:
-                if stripped.startswith(prefix):
-                    converted = zh_prefix + stripped[len(prefix):]
-                    break
-            if converted is not None:
-                lines.append(converted)
-            elif stripped.startswith('{') and stripped.endswith('}'):
+            if stripped == 'Ready. Focus the game at its Order screen, then press F8. F8 pauses; Escape exits.':
+                lines.append(
+                    f'已就緒。請切回遊戲點單畫面後按 {start_key}；執行中按 {start_key} 暫停，按 {stop_key} 結束。'
+                    if lang == 'zh-TW' else
+                    f'Ready. Focus the Order screen and press {start_key} ({start_key} pauses; {stop_key} stops).'
+                )
+                continue
+            if stripped == 'Ready. Focus the game at its results, kitchen menu, or Order screen, then press F8. Escape exits.':
+                lines.append(
+                    f'已就緒。請切回遊戲結算頁、廚房選單或點單畫面後按 {start_key}，按 {stop_key} 結束。'
+                    if lang == 'zh-TW' else
+                    f'Ready. Focus the results, kitchen menu, or Order screen and press {start_key} ({stop_key} stops).'
+                )
+                continue
+            if stripped == 'Focus changed; paused. Return to game and press F8.':
+                lines.append(
+                    f'遊戲失去焦點，已暫停。請切回遊戲後按 {start_key} 繼續。'
+                    if lang == 'zh-TW' else
+                    f'Game lost focus; paused. Return to the game and press {start_key}.'
+                )
+                continue
+            if stripped.startswith('{') and stripped.endswith('}'):
                 try:
                     payload = json.loads(stripped)
                 except ValueError:
                     payload = None
                 if isinstance(payload, dict) and 'completed' in payload and 'steps' in payload:
-                    lines.append(f"進度：已完成 {payload['completed']} 道，已操作 {payload['steps']} 步")
+                    if lang == 'zh-TW':
+                        lines.append(f"進度：已完成 {payload['completed']} 道，已操作 {payload['steps']} 步")
+                    else:
+                        lines.append(f"Progress: {payload['completed']} dishes completed, {payload['steps']} steps")
+                    continue
+            if lang == 'en':
+                if stripped in self._WORKER_EXACT_EN:
+                    lines.append(self._WORKER_EXACT_EN[stripped])
                 else:
-                    lines.append(raw)
-            else:
-                lines.append(raw)
+                    lines.append(localize_capture_error(raw, 'en'))
+                continue
+            if stripped in self._WORKER_EXACT_TW:
+                lines.append(self._WORKER_EXACT_TW[stripped])
+                continue
+            trt_match = self._TRT_BUILD_RE.match(stripped)
+            if trt_match:
+                lines.append(f'正在建立 TensorRT 引擎：{trt_match.group(1)}（{trt_match.group(2)}）')
+                continue
+            inf_match = self._INFERENCE_USES_RE.match(stripped)
+            if inf_match:
+                lines.append(f'推論後端：{inf_match.group(1)}（{inf_match.group(2)}）')
+                continue
+            converted = localize_capture_error(raw, 'zh-TW')
+            for prefix, zh_prefix in self._WORKER_PREFIX_TW:
+                if stripped.startswith(prefix):
+                    converted = zh_prefix + stripped[len(prefix):]
+                    break
+            for src, dst in self._WORKER_ERROR_TW:
+                if src in converted:
+                    converted = converted.replace(src, dst)
+            lines.append(converted)
         return '\n'.join(lines)
 
     def append(self, text):
@@ -614,7 +681,9 @@ class CookingApp:
                     text = f.read()
                     self.log_position = f.tell()
                 if text:
-                    self.append(self.format_worker_log(text.rstrip()))
+                    formatted = self.format_worker_log(text.rstrip())
+                    if formatted:
+                        self.append(formatted)
                 if self.state_path.exists() and not self.stop_path.exists():
                     state = json.loads(self.state_path.read_text(encoding='utf8'))
                     if state.get('revision') != self.state_revision:

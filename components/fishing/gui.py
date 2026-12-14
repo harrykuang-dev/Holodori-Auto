@@ -590,11 +590,24 @@ class FishingApp:
         ('操作座標超出遊戲客戶區，已停止。', 'Click point is outside the game client area; stopped.'),
         ('操作位置被其他視窗遮擋，已停止。', 'Click point is covered by another window; stopped.'),
     )
+    _FISHING_ERROR_TW = (
+        ('Diagnostic ZIP failed CRC validation; originals retained', '診斷包 CRC 驗證失敗，已保留原始檔案'),
+        ('Duplicate ZIP entries; originals retained', '診斷包項目重複，已保留原始檔案'),
+        ('Unexpected diagnostic path; originals retained', '診斷檔案路徑異常，已保留原始檔案'),
+        ('Diagnostic original differs from ZIP; originals retained', '診斷原始檔與壓縮包不一致，已保留原始檔案'),
+        ('Diagnostic image must be a local JPEG filename', '診斷圖片必須為本機 JPEG 檔名'),
+        ('JPEG encoding failed', 'JPEG 編碼失敗'),
+        ('Unsupported game language: ', '不支援的遊戲語言：'),
+        ('Catch count moved backwards within a run', '本次執行中釣獲計數異常倒退'),
+    )
 
     @classmethod
     def _localize_log_error(cls, value, lang):
         text = localize_capture_error(value, lang)
         if log_language(lang) == 'zh-TW':
+            for src, dst in cls._FISHING_ERROR_TW:
+                if src in text:
+                    text = text.replace(src, dst)
             return text
         for src, dst in cls._FISHING_ERROR_EN:
             if src in text:
@@ -612,7 +625,7 @@ class FishingApp:
         self._set_controls(True)
         self._set_status(tr(args.language,'connecting'),self.CYAN)
         log_lang = log_language(args.language)
-        self._append_log(tr(log_lang,'started',language=language_name))
+        self._append_log(tr(log_lang,'started'))
         self._append_log(tr(log_lang,'start_source',source=tr(log_lang,'source_'+source),build=APP_BUILD))
         if args.debug_dir:
             self._append_log(tr(log_lang,'diagnostic_path',path=self.diagnostic_base()))
@@ -682,19 +695,21 @@ class FishingApp:
             self.counter.update(value['catches'])
             self._refresh_count()
         elif kind=='log' and value:
-            self._append_log(value)
+            localized = self._localize_log_error(value, log_lang)
+            self._append_log(localized)
             prefix = tr(log_lang,'state_prefix')
-            if value.startswith(prefix):
-                state_text = value[len(prefix):]
+            if localized.startswith(prefix):
+                state_text = localized[len(prefix):]
                 state_key = next((key for key in self._LOG_STATE_KEYS if tr(log_lang, key) == state_text), None)
                 self._set_status(tr(lang, state_key) if state_key else state_text)
-            elif value in (
-                    tr(log_lang,'connected_window',title=self.session_args.window_title,language=lang),
-                    tr(log_lang,'connected_hotkey',title=self.session_args.window_title,language=lang,hotkey=self.session_args.stop_hotkey)):
+            elif localized in (
+                    tr(log_lang,'connected_window',title=self.session_args.window_title),
+                    tr(log_lang,'connected_hotkey',title=self.session_args.window_title,hotkey=self.session_args.stop_hotkey)):
                 self._set_status(tr(lang,'waiting'))
         elif kind=='error':
             self.has_error = True
-            self._append_log(f'{tr(log_lang,"error")}: {self._localize_log_error(value, log_lang)}')
+            sep = '：' if log_lang == 'zh-TW' else ': '
+            self._append_log(f'{tr(log_lang,"error")}{sep}{self._localize_log_error(value, log_lang)}')
             self._set_status(tr(lang,'error'),self.RED)
             if not self._closing: messagebox.showerror(tr(lang,'error_title'),value,parent=self.root)
         elif kind=='done':

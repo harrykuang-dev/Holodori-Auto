@@ -142,7 +142,7 @@ class LayoutTests(unittest.TestCase):
 
         def session(args,stop_event,status_callback,progress_callback):
             status_callback('transient startup update')
-            status_callback(text(args.language,'connected_window',title=args.window_title,language=args.language))
+            status_callback(text(args.language,'connected_window',title=args.window_title))
             stop_event.wait(2.)
 
         def until(predicate):

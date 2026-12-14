@@ -119,12 +119,28 @@ def embedded_layout(app):
             'status_top': status_widget.winfo_rooty() - root.winfo_rooty(),
             'count_top': count_widget.winfo_rooty() - root.winfo_rooty(),
         }
+    log_card = {}
+    log_widget = getattr(app, 'log', None)
+    if log_widget is not None:
+        parent = getattr(log_widget, 'master', None)
+        while parent is not None and parent is not main:
+            if 'style' in parent.keys() and str(parent.cget('style')) == 'Card.TFrame':
+                bottom = parent.winfo_rooty() - root.winfo_rooty() + parent.winfo_height()
+                log_card = {
+                    'top': parent.winfo_rooty() - root.winfo_rooty(),
+                    'bottom': bottom,
+                    'height': parent.winfo_height(),
+                    'bottom_gap': root.winfo_height() - bottom,
+                }
+                break
+            parent = getattr(parent, 'master', None)
     return dict(first_card={
         'left': first.winfo_rootx()-root.winfo_rootx(),
         'right': first.winfo_rootx()-root.winfo_rootx()+first.winfo_width(),
         'top': first.winfo_rooty()-root.winfo_rooty(),
     }, card_gap=second.winfo_rooty()-first.winfo_rooty()-first.winfo_height(),
        status_card=status_card,
+       log_card=log_card,
        action_buttons={name: {'height': widget.winfo_height(),
                               'requested_height': widget.winfo_reqheight(),
                               'width': widget.winfo_width()}
@@ -134,6 +150,7 @@ def embedded_layout(app):
 
 def chrome_widgets(app):
     widgets = []
+    main = getattr(app, 'main', None) or getattr(app, 'main_frame', None)
     for name in ('title_label','subtitle','title'):
         heading = getattr(getattr(app,name,None),'master',None)
         if heading is not None:
@@ -148,6 +165,15 @@ def chrome_widgets(app):
             pending.extend(widget.winfo_children())
             if 'text' in widget.keys() and re.fullmatch(r'[vV]\d+\.\d+(?:\.\d+)?', str(widget.cget('text')).strip()):
                 widgets.append(widget)
+    widget_set = set(widgets)
+    for widget in list(widgets):
+        parent = getattr(widget, 'master', None)
+        if (parent is not None and parent is not main and parent is not root
+                and hasattr(parent, 'winfo_children')
+                and parent.winfo_children()
+                and all(child in widget_set for child in parent.winfo_children())):
+            widgets.append(parent)
+            widget_set.add(parent)
     return tuple(dict.fromkeys(widgets))
 
 

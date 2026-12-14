@@ -5,6 +5,7 @@ from holodori.storage import write_json
 import json
 import os
 from pathlib import Path
+import re
 
 from .physical_keys import NAMED_KEYS, canonical_hotkey, captured_hotkey, hotkeys_conflict, parse_stop_hotkey
 
@@ -27,7 +28,17 @@ _CAPTURE_ERROR_EN = (
     ('擷取期間遊戲視窗移動或縮放', 'Game window moved or resized during capture'),
     ('DXGI 擷取已中斷', 'DXGI capture interrupted'),
     ('DXGI 畫面尺寸或格式不吻合', 'DXGI frame size or format mismatch'),
+    ('無法還原遊戲視窗，請手動切回遊戲後重新開始。', 'Cannot restore the game window. Switch back to the game and restart.'),
+    ('遊戲視窗未完成還原，請手動切回遊戲後重新開始。', 'Game window did not finish restoring. Switch back to the game and restart.'),
+    ('無法切換到遊戲，請手動切回遊戲後按開始快捷鍵。', 'Cannot switch to the game. Focus it manually and press the start shortcut.'),
 )
+_SHARED_ERROR_TW = (
+    ('Diagnostic ZIP verification failed', '診斷包驗證失敗'),
+    ('Diagnostic ZIP contains duplicate entries', '診斷包包含重複項目'),
+    ('Cannot read monitor work area', '無法讀取螢幕工作區'),
+    ('Cannot read native frame size', '無法讀取視窗邊框尺寸'),
+)
+_ZIP_SIZE_LIMIT_RE = re.compile(r'Diagnostic ZIP size (\d+) exceeds limit (\d+)')
 
 
 def log_language(language: str | None) -> str:
@@ -37,6 +48,10 @@ def log_language(language: str | None) -> str:
 def localize_capture_error(message: str, language: str | None) -> str:
     text = str(message)
     if log_language(language) == 'zh-TW':
+        text = _ZIP_SIZE_LIMIT_RE.sub(r'診斷包大小（\1 位元組）超出上限（\2 位元組）', text)
+        for src, dst in _SHARED_ERROR_TW:
+            if src in text:
+                text = text.replace(src, dst)
         return text
     for src, dst in _CAPTURE_ERROR_EN:
         if src in text:

@@ -42,12 +42,50 @@ class LayoutAndCleanlinessInvariantTests(unittest.TestCase):
         root.withdraw()
         try:
             theme = FluentTheme(root, lambda value: max(1, round(value * 1.25)))
+            captured = {}
+            orig_create = theme.style.element_create
+            def spy_create(name, etype, *args, **kwargs):
+                if etype == 'image' and name.endswith('.tab'):
+                    captured[name] = args
+                return orig_create(name, etype, *args, **kwargs)
+            theme.style.element_create = spy_create
             configure_tab_styles(theme)
             for name in ('Tab.TButton', *(f'{module.id}.Tab.TButton' for module in MODULES)):
                 self.assertEqual(str(theme.style.lookup(name, 'width')), '0', name)
                 self.assertEqual(str(theme.style.lookup(name, 'anchor')), 'n', name)
                 layout = theme.style.layout(name)
                 self.assertTrue(layout and layout[0][0].endswith('.tab'), (name, layout))
+            def resolve_state_image(args, active_states):
+                default_img, *specs = args
+                for spec in specs:
+                    *states, img = spec
+                    if all(st in active_states for st in states):
+                        return img
+                return default_img
+            def pixel_rgb(photo, x, y):
+                raw = root.tk.call(str(photo), 'get', x, y)
+                return tuple(int(v) for v in (raw if isinstance(raw, (tuple, list)) else str(raw).split()))
+            def border_rgb(photo):
+                return pixel_rgb(photo, photo.width() // 2, 1)
+            def fill_rgb(photo):
+                return pixel_rgb(photo, photo.width() // 2, photo.height() // 2)
+            for module in MODULES:
+                args = captured[f'Fluent.{module.id}.Tab.tab']
+                normal_img = resolve_state_image(args, set())
+                normal_border = border_rgb(normal_img)
+                self.assertNotEqual(normal_border, fill_rgb(normal_img), module.id)
+                for st in ({'active'}, {'pressed'}, {'focus'}, {'focus', 'active'}, {'focus', 'pressed'}):
+                    img = resolve_state_image(args, st)
+                    self.assertEqual(border_rgb(img), normal_border, (module.id, st))
+            tab_args = captured['Fluent.Tab.tab']
+            normal_tab = resolve_state_image(tab_args, set())
+            self.assertEqual(border_rgb(normal_tab), fill_rgb(normal_tab))
+            focus_border = border_rgb(resolve_state_image(tab_args, {'focus'}))
+            self.assertNotEqual(focus_border, fill_rgb(normal_tab))
+            for st in ({'focus', 'active'}, {'focus', 'pressed'}):
+                img = resolve_state_image(tab_args, st)
+                self.assertNotEqual(border_rgb(img), fill_rgb(img), st)
+                self.assertLess(abs(border_rgb(img)[0] - focus_border[0]), 15, st)
         finally:
             root.destroy()
 
@@ -134,6 +172,10 @@ class LayoutAndCleanlinessInvariantTests(unittest.TestCase):
                         self.assertLessEqual(abs(edge - shared_left), 1, (module.id, edge, shared_left))
                     for edge in (tab_right, card_right, footer_right):
                         self.assertLessEqual(abs(edge - shared_right), 1, (module.id, edge, shared_right))
+
+                    log_card = layout.get('log_card', {})
+                    self.assertTrue(log_card, module.id)
+                    self.assertLessEqual(abs(log_card['bottom_gap']), 1, (module.id, log_card))
 
                     positions[module.id] = (
                         body_y,

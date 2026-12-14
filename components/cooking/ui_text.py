@@ -69,12 +69,12 @@ UI['繁體中文'].update(
     title='自動料理', language='語言/Language', games='目標局數', start='開始', stop='停止',
     start_key='開始快捷鍵', stop_key='停止快捷鍵', completed='已完成：{completed} / {target} 局',
     invalid_games='局數必須是正整數。', conflict='開始與停止快捷鍵不能重疊。',
-    hotkey_error='無法註冊快捷鍵 {key}（{error}）；請改用其他按鍵。',
+    hotkey_error='無法註冊快捷鍵 {key}（{error}），請改用其他按鍵。',
     developer='開發者模式', developer_help='開發者模式說明', burst_tray='完成1道後結束',
     diagnostic_body='會儲存辨識結果、點擊時序、部分遊戲截圖及效能摘要，用於定位與排查異常。資料不會自動上傳。',
     diagnostic_folder='診斷資料位於：',
     diagnostic_detail='每次執行會建立單一以日期時間命名的診斷 ZIP（上限 25 MB）。如遇異常，可透過下方項目地址提交 GitHub issue，附上問題描述與診斷包。開啟開發者模式會增加效能負擔。',
-    project='項目地址：', diagnostic_saved='診斷包已儲存：{path}', diagnostic_error='無法儲存診斷包：{error}',
+    project='項目地址：', diagnostic_saved='診斷包已儲存：{path}', diagnostic_error='診斷包儲存失敗：{error}',
 )
 UI['简体中文'].update(
     title='自动料理', language='语言/Language', games='目标局数', start='开始', stop='停止',
@@ -91,12 +91,12 @@ UI['English'].update(
     title='Collect Cooking Auto', language='Language', games='Target games', start='Start', stop='Stop',
     start_key='Start shortcut', stop_key='Stop shortcut', completed='Completed: {completed} / {target} games',
     invalid_games='Enter a positive whole number of games.', conflict='Start and stop shortcuts must not overlap.',
-    hotkey_error='Cannot register shortcut {key} ({error}). Choose another key.',
+    hotkey_error='Cannot register shortcut {key} ({error}); choose another key.',
     developer='Developer mode', developer_help='Developer mode information', burst_tray='End after 1 dish',
     diagnostic_body='Saves recognition results, click timing, selected game screenshots and performance summaries for troubleshooting. Data is not uploaded automatically.',
     diagnostic_folder='Diagnostic files:',
     diagnostic_detail='Each run creates a single dated ZIP (up to 25 MB). If a problem occurs, attach it to a GitHub issue with a description. Developer mode adds processing overhead.',
-    project='Project:', diagnostic_saved='Diagnostic ZIP saved: {path}', diagnostic_error='Could not save diagnostic ZIP: {error}',
+    project='Project:', diagnostic_saved='Diagnostic ZIP saved: {path}', diagnostic_error='Diagnostic ZIP failed: {error}',
 )
 UI['日本語'].update(
     title='自動クッキング', language='言語/Language', games='目標プレイ回数', start='開始', stop='停止',

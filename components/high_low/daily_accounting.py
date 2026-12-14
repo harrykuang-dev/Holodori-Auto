@@ -13,7 +13,8 @@ def record_day(now=None):
 
 def empty_record(day=None):
     return dict(date=record_day() if day is None else day, day_start_hour=DAY_START_HOUR,
-                coins=0, fails=0, wins=0, wins_complete=True, phased_stage=0)
+                coins=0, fails=0, wins=0, wins_complete=True,
+                phased_stage=0, phased_adaptive=False, profit_baseline=0)
 
 
 def read_record(path, today=None, now=None):
@@ -48,5 +49,21 @@ def load_wins(path, today=None):
     return wins, complete
 
 
-def net_profit(coins, fails, wins, complete=True):
-    return coins - ENTRY_COST * (fails + wins) if complete else None
+def load_profit_baseline(path, today=None):
+    data = read_record(path, today)
+    baseline = data.get('profit_baseline', 0)
+    if type(baseline) is not int or baseline < 0:
+        raise ValueError('Invalid saved profit baseline')
+    return baseline
+
+
+def load_phased_adaptive(path, today=None):
+    data = read_record(path, today)
+    adaptive = data.get('phased_adaptive', False)
+    if type(adaptive) is not bool:
+        raise ValueError('Invalid saved strategy mode')
+    return adaptive
+
+
+def net_profit(coins, fails, wins, complete=True, baseline=0):
+    return (coins - baseline) - ENTRY_COST * (fails + wins) if complete else None

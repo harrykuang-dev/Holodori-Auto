@@ -286,8 +286,8 @@ def run(
         return state
 
     last_static_check = 0.
-    emit(msg('connected_window', title=args.window_title, language=language) if stop_hotkey.upper()=='F9'
-         else msg('connected_hotkey', title=args.window_title, language=language, hotkey=stop_hotkey))
+    emit(msg('connected_window', title=args.window_title) if stop_hotkey.upper()=='F9'
+         else msg('connected_hotkey', title=args.window_title, hotkey=stop_hotkey))
     try:
         if debug_dir:
             diagnostics = DiagnosticWriter(debug_dir,annotate=annotate)

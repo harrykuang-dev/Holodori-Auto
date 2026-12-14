@@ -3,6 +3,7 @@ import ctypes
 import logging
 import os
 import queue
+import re
 import threading
 import webbrowser
 from pathlib import Path
@@ -85,10 +86,11 @@ class JumpRopeApp:
     def px(self, value):
         return round(value*self.scale)
 
+    _WINDOW_NOT_FOUND_RE = re.compile(r'找不到遊戲視窗 "([^"]+)"。請先開啟遊戲。')
     _WORKER_LOG_EN = (
         ('正在準備辨識模型', 'Preparing recognition model'),
         ('執行已停止', 'Run stopped'),
-        ('診斷ZIP建立失敗；原始執行資料保留', 'Diagnostic ZIP creation failed; local files retained'),
+        ('診斷ZIP建立失敗；原始執行資料保留', 'Diagnostic ZIP failed; local files retained'),
         ('正在為目前顯示卡準備模型；完成後才會開始操作', 'Preparing model for current GPU; automation starts when ready'),
         ('TensorRT 無法使用，改用 DirectML：', 'TensorRT unavailable, falling back to DirectML: '),
         ('辨識後端：', 'Inference backend: '),
@@ -101,6 +103,34 @@ class JumpRopeApp:
         ('切回遊戲次數已達上限，已停止', 'Focus recovery limit reached; stopped'),
         ('自動跳繩已停止', 'Auto Jump Rope stopped'),
         ('正在還原遊戲視窗', 'Restoring game window'),
+        ('遊戲視窗已關閉。', 'Game window closed.'),
+        ('無法還原遊戲或切到前景；請手動還原遊戲視窗後重試。', 'Cannot restore or focus the game window; restore it manually and retry.'),
+        ('DXGI 等待500ms仍未取得新畫面；安全停止，不使用舊幀', 'DXGI received no new frame for 500 ms; stopped safely'),
+        ('DXGI 新畫面已恢復；丟棄跨空檔幀並重建識別狀態', 'DXGI frames resumed; discarding stale frames and rebuilding recognition state'),
+    )
+    _WORKER_LOG_TW = (
+        ('Another jump-rope controller is already running', '已有另一個跳繩控制行程正在執行'),
+        ('Window resized; restart manually', '遊戲視窗大小已變更，請手動重新開始'),
+        ('Jump button not found in current frame', '目前畫面未偵測到起跳按鈕'),
+        ('DirectML execution provider is not installed; CPU inference is disabled', '未安裝 DirectML 推論後端，不支援 CPU 推論'),
+        ('No DirectX 12 hardware GPU is available; CPU inference is disabled', '找不到可用的 DirectX 12 硬體顯示卡，不支援 CPU 推論'),
+        ('Only TensorRT or DirectML GPU inference is supported', '僅支援 TensorRT 或 DirectML 顯示卡推論'),
+        ('This runtime requires TensorRT 10.13', '需要 TensorRT 10.13'),
+        ('TensorRT 10.13 is required', '需要 TensorRT 10.13'),
+        ('Engine cannot load on this GPU/runtime', '此顯示卡或執行環境無法載入 TensorRT 引擎'),
+        ('Cannot create TensorRT execution context', '無法建立 TensorRT 執行環境'),
+        ('TensorRT binding failed', 'TensorRT 緩衝區繫結失敗'),
+        ('TensorRT execution failed', 'TensorRT 推論執行失敗'),
+        ('Model preparation stopped', '模型準備已中止'),
+        ('Diagnostic encoder cannot keep up; stopped safely', '診斷編碼速度不足，已安全停止'),
+        ('Diagnostic recorder failed', '診斷記錄器發生錯誤'),
+        ('Diagnostic encoder did not finish', '診斷編碼器未能正常結束'),
+        ('Diagnostic screenshot exceeds its size budget', '診斷截圖超出大小上限'),
+        ('Diagnostic ZIP exceeds the attachment budget; diagnostics.json is preserved', '診斷包超出大小上限，已保留 diagnostics.json'),
+        ('Session diagnostics could not be saved', '無法儲存本次診斷資料'),
+        ('Input release thread did not exit', '按鍵釋放執行緒未正常結束'),
+        ('Input release failed', '按鍵釋放失敗'),
+        ('CUDA resource cleanup failed', 'CUDA 資源釋放失敗'),
     )
 
     def tr(self, message_key, **values):
@@ -119,7 +149,11 @@ class JumpRopeApp:
         lang = log_language(self.language.get())
         translated = localize_capture_error(value, lang)
         if lang == 'zh-TW':
+            for src, dst in self._WORKER_LOG_TW:
+                if src in translated:
+                    translated = translated.replace(src, dst)
             return translated
+        translated = self._WINDOW_NOT_FOUND_RE.sub(r'Game window "\1" not found. Open the game first.', translated)
         for src, dst in self._WORKER_LOG_EN:
             if src in translated:
                 translated = translated.replace(src, dst)
@@ -543,7 +577,8 @@ class JumpRopeApp:
                     self.append_log(self.log_tr('round_done',index=value[0],reason=self.log_reason(value[1]),count=value[2]))
                 elif kind == 'error':
                     self.has_error = True
-                    self.append_log(f'{self.log_tr("error")}: {self.localize_log(value)}')
+                    sep = '：' if log_language(self.language.get()) == 'zh-TW' else ': '
+                    self.append_log(f'{self.log_tr("error")}{sep}{self.localize_log(value)}')
                     self.status.configure(text=f'{self.tr("error")}: {value}',foreground=self.ERROR_COLOR)
                 elif kind == 'done':
                     self.set_controls(False)

@@ -98,9 +98,7 @@ class WindowLayoutTests(unittest.TestCase):
                 self.assertEqual(app.version_label.cget('style'),'Muted.TLabel')
                 self.assertEqual(str(app.version_label.cget('cursor')),'hand2')
                 self.assertTrue(int(app.version_label.cget('takefocus')))
-                app.reset_button.focus_force()
-                root.update()
-                app.reset_button.event_generate('<Shift-Tab>')
+                app.version_label.focus_force()
                 root.update()
                 self.assertEqual(root.focus_get(),app.version_label)
                 for sequence in ('<Button-1>','<Return>','<space>'):

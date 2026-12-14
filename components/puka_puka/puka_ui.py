@@ -3,6 +3,7 @@ import ctypes
 import os
 from pathlib import Path
 from queue import Empty, SimpleQueue
+import re
 import sys
 from threading import Event, Lock, Thread
 import time
@@ -31,10 +32,10 @@ COPY = {
         '遊玩中', '正在停止', '已停止', '已達局數上限', '請輸入 1 至 9999 局。',
         '等待單人入口或關卡選單…', '等待棋盤…', '等待結算與領獎…',
         '落子 {moves}（{plies} 手）', '關閉',
-        '自動補充能量', '正在補充能量…', '無法註冊 {key}，請更換開始快捷鍵或點擊「開始」。',
+        '自動補充能量', '正在補充能量…', '無法註冊開始快捷鍵 {key}，請改用其他按鍵或點擊「開始」。',
         '估算走法 {moves}', '已確認對手落子',
         '開發者模式', '試算當前局面',
-        '正在擷取遊戲畫面並試算當前局面…', '診斷資料已儲存：{path}',
+        '正在擷取遊戲畫面並試算當前局面…', '診斷包已儲存：{path}',
         '開發者模式說明',
         '對局期間會儲存棋盤辨識結果、標註每格機率的疊圖、近期畫面與耗時摘要，用於定位與排查異常；點擊「試算當前局面」時亦會將截圖與標註疊圖寫入磁碟。未開啟時不會寫入任何檔案，資料不會自動上傳。',
         '診斷資料位於：',
@@ -45,10 +46,10 @@ COPY = {
         'Playing', 'Stopping', 'Stopped', 'Match limit reached', 'Enter 1 to 9999 matches.',
         'Waiting for the solo lobby or stage menu…', 'Waiting for the board…', 'Waiting for results and rewards…',
         'Move {moves} ({plies} plies)', 'Close',
-        'Automatically refill energy', 'Refilling energy…', 'Could not register {key}. Choose another shortcut or click Start.',
+        'Automatically refill energy', 'Refilling energy…', 'Cannot register start shortcut {key}; choose another key or click Start.',
         'Estimated best move {moves}', 'Confirmed the opponent’s move',
         'Developer mode', 'Analyze Board',
-        'Capturing one live frame to analyze the board…', 'Diagnostics saved: {path}',
+        'Capturing one live frame to analyze the board…', 'Diagnostic ZIP saved: {path}',
         'Developer mode information',
         'Saves board recognition results, annotated confidence overlays, recent frames, and timing summaries during matches for troubleshooting. Clicking “Analyze Board” also saves screenshots and overlays to disk when enabled; when disabled, no files are written. Data is never uploaded automatically.',
         'Diagnostic files:',
@@ -101,10 +102,10 @@ COPY = {
         '游玩中', '正在停止', '已停止', '已达局数上限', '请输入 1 至 9999 局。',
         '等待单人入口或关卡菜单…', '等待棋盘…', '等待结算和领奖…',
         '落子 {moves}（{plies} 手）', '关闭',
-        '自动补充能量', '正在补充能量…', '无法注册 {key}，请更换开始快捷键或点击「开始」。',
+        '自动补充能量', '正在补充能量…', '无法注册开始快捷键 {key}，请改用其他按键或点击「开始」。',
         '估算走法 {moves}', '已确认对手落子',
         '开发者模式', '试算当前局面',
-        '正在抓取游戏画面并试算当前局面…', '诊断资料已保存：{path}',
+        '正在抓取游戏画面并试算当前局面…', '诊断包已保存：{path}',
         '开发者模式说明',
         '对局期间会保存棋盘识别结果、标注每格概率的叠图、近期画面与耗时摘要，用于定位与排查异常；点击「试算当前局面」时也会将截图与标注叠图写入磁盘。未开启时不会写入任何文件，资料不会自动上传。',
         '诊断资料位于：',
@@ -123,6 +124,11 @@ TEXT_FIELDS = (
 
 _PUKA_SIMPLIFIED_TO_TW = (
     ('队长', '隊長'), ('鲸鱼', '鯨魚'), ('绿龟', '綠龜'), ('金龟', '金龜'),
+    ('游戏窗口隐藏或已最小化', '遊戲視窗已隱藏或最小化'),
+    ('无法读取游戏客户区', '無法讀取遊戲客戶區'),
+    ('游戏客户区为 ', '遊戲客戶區為 '),
+    ('游戏客户区不在显示器内', '遊戲客戶區不在顯示器內'),
+    ('游戏客户区部分在显示器外或跨越了显示器', '遊戲客戶區部分在顯示器外或跨越了顯示器'),
     ('游戏窗口', '遊戲視窗'), ('游戏客户区', '遊戲客戶區'), ('实际为', '實際為'),
     ('无法确认部署用的候补图标', '無法確認部署用的候補圖示'),
     ('选中标记和合法落点', '選中標記和合法落點'),
@@ -137,6 +143,11 @@ _PUKA_SIMPLIFIED_TO_TW = (
     ('求解期间棋盘已变化', '求解期間棋盤已變化'),
     ('画面尚未就绪', '畫面尚未就緒'),
     ('部分在显示器外或跨越了显示器', '部分在顯示器外或跨越了顯示器'),
+    ('动物将棋棋谱库只支持三行四列棋盘', '棋譜庫僅支援 3×4 棋盤'),
+    ('无效盘面 ', '無效盤面 '),
+    ('完整开局棋谱库需要双方合计八枚棋子', '完整開局庫需要雙方合計 8 枚棋子'),
+    ('棋谱库未返回请求的局面', '棋譜庫未回傳請求的局面'),
+    ('棋谱库和本地规则给出的后继局面不一致', '棋譜庫與本地規則的後繼局面不一致'),
 )
 _PUKA_MOVE_EN = (
     ('部署隊長', 'Drop King'), ('部署队长', 'Drop King'),
@@ -155,6 +166,8 @@ _PUKA_CHANGE_EN = (
     ('空', 'Empty'), ('，', ', '),
 )
 _PUKA_SOURCE_EN = {
+    '離線必勝庫': 'offline winning book',
+    '离线必胜库': 'offline winning book',
     '離線開局庫': 'offline book',
     '离线开局库': 'offline book',
     '原生搜尋': 'native search',
@@ -162,6 +175,8 @@ _PUKA_SOURCE_EN = {
     '終局庫': 'tablebase',
     '终局库': 'tablebase',
 }
+_PUKA_HAT_RE = re.compile(r'尚未確認 ([A-D][1-4]) 的棋帽')
+_PUKA_MIN_SIZE_RE = re.compile(r'遊戲客戶區為 (\d+)[×x](\d+)，至少需要 1152[×x]648')
 _PUKA_ERROR_EN = (
     ('找到多個遊戲視窗，請先切到要使用的視窗，再按開始快捷鍵。', 'Multiple game windows found. Focus the target window and press the start shortcut.'),
     ('找到多個遊戲視窗，請先開啟要使用的視窗。', 'Multiple game windows found. Activate the target window first.'),
@@ -171,6 +186,10 @@ _PUKA_ERROR_EN = (
     ('能量不足。可手動補充，或開啟「自動補充能量」後再開始。', 'Not enough energy. Refill manually or enable automatic energy refill.'),
     ('補充後仍然需要能量，已停止本次入場。', 'Energy is still insufficient after refilling; stopped.'),
     ('無法確認一瓶道具的補充選項。', 'Cannot confirm the single-item refill option.'),
+    ('遊戲視窗已隱藏或最小化', 'Game window is hidden or minimized'),
+    ('無法讀取遊戲客戶區', 'Cannot read game client area'),
+    ('遊戲客戶區不在顯示器內', 'Game client area is outside any display'),
+    ('遊戲客戶區部分在顯示器外或跨越了顯示器', 'Game client area is partially off-screen or spans displays'),
     ('遊戲視窗位置或大小已變化', 'Game window moved or resized'),
     ('遊戲視窗已失去焦點', 'Game window lost focus'),
     ('偵測到滑鼠按鍵已按下', 'Mouse button is already pressed'),
@@ -208,6 +227,19 @@ _PUKA_ERROR_EN = (
     ('畫面尚未就緒', 'Screen not ready'),
     ('目前需要 16:9 遊戲客戶區，實際為 ', 'Requires a 16:9 game client area, got '),
     ('遊戲視窗部分在顯示器外或跨越了顯示器', 'Game window is partially off-screen or spans displays'),
+    ('棋譜庫僅支援 3×4 棋盤', 'Opening book only supports 3x4 boards'),
+    ('無效盤面 ', 'Invalid position '),
+    ('完整開局庫需要雙方合計 8 枚棋子', 'Opening book requires 8 pieces on the board'),
+    ('棋譜庫未回傳請求的局面', 'Opening book did not return the requested position'),
+    ('棋譜庫與本地規則的後繼局面不一致', 'Opening book successor mismatches local rules'),
+)
+_PUKA_ERROR_TW = (
+    ('Corrupt Raft opening book header', '浮台棋開局庫檔頭損毀'),
+    ('Expected a 3x4 or 4x4 Raft position with a valid turn', '浮台棋盤面尺寸或回合資料無效'),
+    ('Invalid Raft piece', '浮台棋棋子資料無效'),
+    ('Duplicate Raft king', '浮台棋盤面出現重複隊長'),
+    ('Expected a sorted Raft hand', '浮台棋候補棋子資料順序無效'),
+    ('Invalid Raft hand', '浮台棋候補棋子資料無效'),
 )
 
 
@@ -242,8 +274,14 @@ def _format_reply_changes(changes, lang):
 def _format_puka_text(message, lang):
     text = _to_traditional(message)
     if lang == 'zh-TW':
+        text = localize_capture_error(text, 'zh-TW')
+        for src, dst in _PUKA_ERROR_TW:
+            if src in text:
+                text = text.replace(src, dst)
         return text
     text = localize_capture_error(text, 'en')
+    text = _PUKA_HAT_RE.sub(r'Hat not confirmed on \1', text)
+    text = _PUKA_MIN_SIZE_RE.sub(r'Game client area is \1x\2; at least 1152x648 required', text)
     for src, dst in _PUKA_ERROR_EN:
         if src in text:
             text = text.replace(src, dst)

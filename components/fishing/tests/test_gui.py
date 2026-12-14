@@ -190,7 +190,7 @@ class GuiConfigurationTests(unittest.TestCase):
                 stop_event.clear()
                 messages = []
                 log_lang = "zh-TW" if language in ("zh-TW", "zh-CN") else "en"
-                connected=text(log_lang,'connected_window',title='hololive-Dreams',language=language)
+                connected=text(log_lang,'connected_window',title='hololive-Dreams')
                 def receive(message):
                     messages.append(message)
                     if message==connected: stop_event.set()
@@ -198,7 +198,7 @@ class GuiConfigurationTests(unittest.TestCase):
                     auto_fishing.run(FishingApp.bot_args(language),
                                      stop_event=stop_event, status_callback=receive)
                 self.assertEqual(messages[0], text(log_lang, "connected_window",
-                                                   title="hololive-Dreams", language=language))
+                                                   title="hololive-Dreams"))
                 self.assertIn(text(log_lang, "final_stop", frames=0, seconds=0.0,
                                    rounds=0, catches=0, streak=0).split("0.0")[0], messages[-1])
 

@@ -22,7 +22,7 @@ class SettlementTests(unittest.TestCase):
         runner.body[0].body = [reset, ast.If(test=result.test, body=result.body, orelse=[])]
         writes, clicks = [], []
         env = dict(frames=frames, daily_coins=360, daily_fails=0, daily_wins=1, wins_complete=True,
-                   has_tallied=False, settlement_reader=SettlementReader(),
+                   profit_baseline=0, has_tallied=False, settlement_reader=SettlementReader(),
                    reward_reader=ChallengeRewardReader(), phased=None, expected_cashout=None,
                    img=None, RESULT_REWARD_ZONE=None, TPL_CHECK=None,
                    win_left=0, win_top=0,
