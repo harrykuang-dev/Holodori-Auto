@@ -1,4 +1,6 @@
+import csv
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -311,29 +313,36 @@ class DeveloperDiagnosticsPerformanceContractTests(unittest.TestCase):
             other_mode = root / 'cooking-20261214-000000.zip'
             other_mode.write_bytes(b'PK\x05\x06' + b'\x00' * 18)
             os.utime(other_mode, (1_699_999_000, 1_699_999_000))
-            user_zip = root / 'user-backup.zip'
-            user_zip.write_bytes(b'PK\x05\x06' + b'\x00' * 18)
-            os.utime(user_zip, (1_699_998_000, 1_699_998_000))
+            preserved_zips = (
+                'cooking-backup.zip',
+                'jump_rope-manual.zip',
+                'puka_puka-my-notes.zip',
+                'user-backup.zip',
+            )
+            for offset, name in enumerate(preserved_zips):
+                item = root / name
+                item.write_bytes(b'PK\x05\x06' + b'\x00' * 18)
+                os.utime(item, (1_699_998_000 + offset, 1_699_998_000 + offset))
             keep_note = root / 'keep.txt'
             keep_note.write_text('preserve', encoding='utf-8')
             removed = prune_old_archives(root, keep=2, mode='fishing')
             self.assertEqual(removed, 3)
             remaining = sorted(p.name for p in root.iterdir())
-            self.assertEqual(remaining, [
+            self.assertEqual(remaining, sorted([
                 'cooking-20261214-000000.zip',
                 'fishing-20261214-000003.zip',
                 'fishing-20261214-000004.zip',
                 'keep.txt',
-                'user-backup.zip',
-            ])
+                *preserved_zips,
+            ]))
             removed_all = prune_old_archives(root, keep=1)
             self.assertEqual(removed_all, 2)
             remaining_all = sorted(p.name for p in root.iterdir())
-            self.assertEqual(remaining_all, [
+            self.assertEqual(remaining_all, sorted([
                 'fishing-20261214-000004.zip',
                 'keep.txt',
-                'user-backup.zip',
-            ])
+                *preserved_zips,
+            ]))
             with self.assertRaises(ValueError):
                 prune_old_archives(root, keep=1, mode='invalid')
 
@@ -361,7 +370,7 @@ class DeveloperDiagnosticsPerformanceContractTests(unittest.TestCase):
             'extra_notes': rng.bytes(6_000).hex(),
         }, indent=2).encode('utf-8')
         csv_lines = ['seconds,state,detail\n'] + [
-            f'{idx},reel,{rng.bytes(48).hex()}\n' for idx in range(120)
+            f'{idx},reel,{rng.bytes(96).hex()}\n' for idx in range(240)
         ]
         csv_bytes = ''.join(csv_lines).encode('utf-8')
 
@@ -405,7 +414,12 @@ class DeveloperDiagnosticsPerformanceContractTests(unittest.TestCase):
                 with zipfile.ZipFile(out_csv) as zf:
                     self.assertIsNone(zf.testzip())
                     text = zf.read('trace.csv').decode('utf-8')
-                    self.assertTrue(text)
+                    rows = list(csv.reader(io.StringIO(text)))
+                    self.assertTrue(rows)
+                    self.assertEqual(rows[0], ['seconds', 'state', 'detail'])
+                    for row in rows:
+                        self.assertEqual(len(row), 3)
+                    self.assertTrue(any(row[0] == '[truncated]' for row in rows))
 
     def test_puka_and_cooking_finish_bounded_when_worker_stalls_with_full_queue(self):
         puka_path = str(ROOT / 'components' / 'puka_puka')
@@ -427,11 +441,14 @@ class DeveloperDiagnosticsPerformanceContractTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as folder:
             rec = pk_diag.RaftDiagnosticsRecorder(base=Path(folder), label='stall', async_snapshots=True)
-            def blocked_write(*_args, **_kwargs):
+            def blocked_write(snap_dir, *_args, **_kwargs):
+                snap_dir.mkdir(parents=True, exist_ok=True)
+                (snap_dir / 'frame.jpg').write_bytes(b'partial-in-flight')
                 entered.set()
                 release.wait(timeout=5.0)
             rec._write_snapshot = blocked_write
-            self.assertIsNotNone(rec.save_snapshot('first', board_frame, cooldown=0.0))
+            snap_in_flight = rec.save_snapshot('first', board_frame, cooldown=0.0)
+            self.assertIsNotNone(snap_in_flight)
             self.assertTrue(entered.wait(timeout=2.0))
             for idx in range(8):
                 self.assertIsNotNone(rec.save_snapshot(f'queued_{idx}', board_frame, cooldown=0.0))
@@ -440,12 +457,16 @@ class DeveloperDiagnosticsPerformanceContractTests(unittest.TestCase):
             elapsed = time.monotonic() - started
             self.assertLess(elapsed, 1.5)
             self.assertTrue(rec.worker_timed_out)
+            self.assertTrue(rec.directory.exists())
             with zipfile.ZipFile(archive) as zf:
                 self.assertIsNone(zf.testzip())
+                names = set(zf.namelist())
+                self.assertFalse(any(name.startswith(f'{snap_in_flight.name}/') for name in names))
                 summary = json.loads(zf.read('summary.json').decode('utf-8'))
                 self.assertTrue(summary['worker_timed_out'])
             release.set()
             rec._worker.join(timeout=2.0)
+            self.assertFalse(rec.directory.exists())
 
         cook_path = str(ROOT / 'components' / 'cooking' / 'outputs' / 'kitchen-bot')
         cook_added = cook_path not in sys.path

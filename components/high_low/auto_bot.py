@@ -27,8 +27,7 @@ from settlement import SettlementReader
 from reward_vision import read_challenge_number, read_result_number as read_result_digits
 from challenge_reward import ChallengeRewardReader
 from phased_strategy import PhasedStrategy, infer_phased_stage
-from daily_accounting import (load_phased_adaptive, load_profit_baseline, load_wins,
-                              normalize_record, parse_daily_state, read_record,
+from daily_accounting import (normalize_record, parse_daily_state, read_record,
                               write_record, empty_record, record_day,
                               net_profit as calculate_net_profit)
 from user_storage import USER_DATA_DIR, prepare_user_data
@@ -391,24 +390,25 @@ def load_daily_state(day=None):
 
 
 def load_daily_data(day=None):
-    data = read_record(Path(DATA_FILE), day)
-    return data.get('coins', 0), data.get('fails', 0)
+    state = load_daily_state(day)
+    return state['coins'], state['fails']
 
 
 def load_daily_stage(day=None):
-    return parse_daily_state(read_record(Path(DATA_FILE), day))['phased_stage']
+    return load_daily_state(day)['phased_stage']
 
 
 def load_daily_wins(day=None):
-    return load_wins(Path(DATA_FILE), day)
+    state = load_daily_state(day)
+    return state['wins'], state['wins_complete']
 
 
 def load_daily_baseline(day=None):
-    return load_profit_baseline(Path(DATA_FILE), day)
+    return load_daily_state(day)['profit_baseline']
 
 
 def load_daily_adaptive(day=None):
-    return load_phased_adaptive(Path(DATA_FILE), day)
+    return load_daily_state(day)['phased_adaptive']
 
 
 def ensure_daily_data(day=None):

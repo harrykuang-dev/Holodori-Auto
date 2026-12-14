@@ -24,6 +24,7 @@ def _source_py_files():
     files = [ROOT / 'main.py']
     for folder in ('holodori', 'components', 'tools', 'tests'):
         files.extend(sorted((ROOT / folder).rglob('*.py')))
+        files.extend(sorted((ROOT / folder).rglob('*.pyw')))
     return [path for path in files if path.is_file() and '__pycache__' not in path.parts]
 
 

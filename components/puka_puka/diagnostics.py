@@ -275,12 +275,15 @@ class RaftDiagnosticsRecorder:
         self.anomalies: list[dict] = []
         self.keyframes: list[dict] = []
         self._folder_meta: dict[str, tuple[int, float]] = {}
+        self._completed_folders: set[str] = set()
         self.started_at = time.monotonic()
         self._events_path = self.directory / "events.jsonl"
         self._event_buffer: list[str] = []
         self._last_events_flush = self.started_at
         self._closed = False
         self._events_closed = False
+        self._archive_done = False
+        self._worker_exited = False
         self._stop_event = threading.Event()
         self._jobs: queue.Queue | None = None
         self._worker: threading.Thread | None = None
@@ -300,16 +303,23 @@ class RaftDiagnosticsRecorder:
 
     def _work(self) -> None:
         lower_thread_priority()
-        while True:
-            job = self._jobs.get()
-            try:
-                if job is None or self._stop_event.is_set():
-                    return
-                self._write_snapshot(*job)
-            except Exception:
-                pass
-            finally:
-                self._jobs.task_done()
+        try:
+            while True:
+                job = self._jobs.get()
+                try:
+                    if job is None or self._stop_event.is_set():
+                        return
+                    self._write_snapshot(*job)
+                except Exception:
+                    pass
+                finally:
+                    self._jobs.task_done()
+        finally:
+            with self._lock:
+                self._worker_exited = True
+                can_cleanup = self._archive_done
+            if can_cleanup:
+                cleanup_staging_dir(self.directory)
 
     def observe_frame(self, frame: np.ndarray, timestamp: float | None = None) -> None:
         if not isinstance(frame, np.ndarray) or frame.ndim != 3:
@@ -407,6 +417,8 @@ class RaftDiagnosticsRecorder:
         now: float,
         tier: int,
     ) -> None:
+        if self._stop_event.is_set():
+            return
         snap_dir.mkdir(parents=True, exist_ok=True)
         inspection = None
         raw_quality = 90 if tier == 1 else 84
@@ -448,6 +460,8 @@ class RaftDiagnosticsRecorder:
             "inspection": _serializable_inspection(inspection) if inspection else None,
             "extra": scrub_user_paths(extra or {}, root=self.directory, match_windows_users=True),
         }
+        if self._stop_event.is_set():
+            return
         write_json(snap_dir / "details.json", details, indent=2, newline=True)
         entry_meta = {
             "snapshot": snap_index,
@@ -457,6 +471,7 @@ class RaftDiagnosticsRecorder:
             "error": (inspection or {}).get("error") if inspection else None,
         }
         with self._lock:
+            self._completed_folders.add(snap_dir.name)
             if tier == 1:
                 self.anomalies.append(entry_meta)
             else:
@@ -551,6 +566,7 @@ class RaftDiagnosticsRecorder:
             self._flush_events_locked()
             self._events_closed = True
             folder_meta = dict(self._folder_meta)
+            completed_folders = set(self._completed_folders)
             anomalies = list(self.anomalies)
             keyframes = list(self.keyframes)
             latencies_ms = list(self.latencies_ms)
@@ -575,6 +591,8 @@ class RaftDiagnosticsRecorder:
             if rel in ("manifest.json", "events.jsonl", "summary.json", "diagnostics.zip"):
                 continue
             top_folder = rel.split("/", 1)[0]
+            if worker_timed_out and top_folder not in completed_folders:
+                continue
             tier, order = folder_meta.get(
                 top_folder,
                 (2 if top_folder.startswith("keyframe-") else 1, 0.0),
@@ -624,7 +642,11 @@ class RaftDiagnosticsRecorder:
             compresslevel=1,
             finalize_manifest=finalize_manifest,
         )
-        cleanup_staging_dir(self.directory)
+        with self._lock:
+            self._archive_done = True
+            can_cleanup = self._worker is None or self._worker_exited
+        if can_cleanup:
+            cleanup_staging_dir(self.directory)
         prune_old_archives(self.root, keep=MAX_SESSIONS, mode="puka_puka")
         return self.archive_path
 

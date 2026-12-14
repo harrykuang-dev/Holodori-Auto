@@ -92,13 +92,5 @@ def load_wins(path, today=None):
     return _parse_wins(read_record(path, today))
 
 
-def load_profit_baseline(path, today=None):
-    return _parse_profit_baseline(read_record(path, today))
-
-
-def load_phased_adaptive(path, today=None):
-    return _parse_phased_adaptive(read_record(path, today))
-
-
 def net_profit(coins, fails, wins, complete=True, baseline=0):
     return (coins - baseline) - ENTRY_COST * (fails + wins) if complete else None

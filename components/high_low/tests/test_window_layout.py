@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import auto_bot
+from holodori import windows as holodori_windows
 import main_ui
 from app_locale import LANGUAGES, APP_VERSION
 from test_gui import FakeHotkey
@@ -20,12 +21,12 @@ class WindowLayoutTests(unittest.TestCase):
             root=tk.Tk()
             root.withdraw()
             try:
-                native=main_ui.window_work_area(root,dpi)
+                native=holodori_windows.window_work_rect_and_frame(root,dpi)
                 bounds=work_area or native
                 with patch.object(main_ui,'SETTINGS_FILE',Path(folder)/'settings.json'), \
                      patch.object(auto_bot,'DATA_FILE',Path(folder)/'daily_coins.json'), \
                      patch.object(main_ui,'window_dpi',return_value=dpi), \
-                     patch.object(main_ui,'window_work_area',return_value=bounds):
+                     patch.object(holodori_windows,'window_work_rect_and_frame',return_value=bounds):
                     app=main_ui.HololiveBotUI(root,hotkey_factory=FakeHotkey)
                     root.deiconify()
                     root.update()
@@ -42,8 +43,8 @@ class WindowLayoutTests(unittest.TestCase):
                 (left,top,right,bottom),frame_w,frame_h=bounds
                 self.assertGreater(frame_w,0)
                 self.assertGreater(frame_h,0)
-                expected=(min(round(517*dpi/120),right-left-frame_w),
-                          min(round(1055*dpi/120),bottom-top-frame_h))
+                expected=tuple(holodori_windows.compute_default_client_geometry(
+                    right-left,bottom-top,dpi,frame_width=frame_w,frame_height=frame_h)[0])
                 self.assertEqual((root.winfo_width(),root.winfo_height()),expected)
                 self.assertEqual(app.scale,dpi/96)
                 rect=wintypes.RECT()
@@ -56,7 +57,9 @@ class WindowLayoutTests(unittest.TestCase):
     def test_short_screen_preserves_font_scale_and_scrolls_to_footer(self):
         bounds=((0,0,1200,600),20,50)
         with self.interface(work_area=bounds) as (root,app,_):
-            self.assertEqual((root.winfo_width(),root.winfo_height()),(517,550))
+            expected=tuple(holodori_windows.compute_default_client_geometry(
+                1200,600,120,frame_width=20,frame_height=50)[0])
+            self.assertEqual((root.winfo_width(),root.winfo_height()),expected)
             self.assertEqual(app.scale,1.25)
             self.assertEqual(app.page_scroll.winfo_manager(),'pack')
             hwnd=ctypes.windll.user32.GetAncestor(root.winfo_id(),2)

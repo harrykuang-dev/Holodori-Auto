@@ -1,6 +1,8 @@
+import csv
 import ctypes
 from dataclasses import dataclass
 from datetime import datetime
+import io
 import json
 import os
 from pathlib import Path
@@ -30,22 +32,20 @@ _ESSENTIAL_JSON_KEYS = frozenset((
     'component', 'version', 'app_version', 'status', 'stop_reason',
     'error', 'exception', 'kind', 'truncated', 'truncated_events', 'omitted_keys',
 ))
+_ARCHIVE_STAMP = r'(?:\d{8}-\d{6}|\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2})(?:-\d{3,9})?'
 _ARCHIVE_PATTERNS = {
-    'fishing': re.compile(
-        r'^(?:fishing-[0-9A-Za-z_.-]+|diagnostics-\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2})\.zip$',
-        re.IGNORECASE,
-    ),
-    'jump_rope': re.compile(r'^jump_rope-[0-9A-Za-z_.-]+\.zip$', re.IGNORECASE),
+    'fishing': re.compile(rf'^(?:fishing|diagnostics)-{_ARCHIVE_STAMP}\.zip$', re.IGNORECASE),
+    'jump_rope': re.compile(rf'^jump_rope-{_ARCHIVE_STAMP}\.zip$', re.IGNORECASE),
     'cooking': re.compile(
-        r'^(?:cooking-[0-9A-Za-z_.-]+|CollectCooking-[0-9A-Za-z_.-]+)\.zip$',
+        rf'^(?:cooking-{_ARCHIVE_STAMP}|CollectCooking-(?:{_ARCHIVE_STAMP}|session-\d+))\.zip$',
         re.IGNORECASE,
     ),
-    'puka_puka': re.compile(r'^puka_puka-[0-9A-Za-z_.-]+\.zip$', re.IGNORECASE),
+    'puka_puka': re.compile(rf'^puka_puka-(?:[0-9A-Za-z_-]+-)?{_ARCHIVE_STAMP}\.zip$', re.IGNORECASE),
 }
 _ANY_DIAGNOSTIC_ARCHIVE = re.compile(
-    r'^(?:(?:fishing|jump_rope|cooking|puka_puka)-[0-9A-Za-z_.-]+'
-    r'|diagnostics-\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}'
-    r'|CollectCooking-[0-9A-Za-z_.-]+)\.zip$',
+    rf'^(?:(?:fishing|diagnostics|jump_rope|cooking)-{_ARCHIVE_STAMP}'
+    rf'|CollectCooking-(?:{_ARCHIVE_STAMP}|session-\d+)'
+    rf'|puka_puka-(?:[0-9A-Za-z_-]+-)?{_ARCHIVE_STAMP})\.zip$',
     re.IGNORECASE,
 )
 
@@ -469,13 +469,37 @@ def _trim_jsonl_bytes(data: bytes, target_compressed: int, *, compresslevel: int
     return best
 
 
+def _csv_row_bytes(fields: list[str]) -> bytes:
+    buf = io.StringIO()
+    csv.writer(buf, lineterminator='\n').writerow(fields)
+    return buf.getvalue().encode('utf-8')
+
+
 def _trim_plain_text_bytes(arcname: str, data: bytes, target_compressed: int, *, compresslevel: int) -> bytes:
     original_bytes = len(data)
-    bare_marker = b'[truncated]\n'
+    is_csv = arcname.lower().endswith('.csv')
+    text_lines = data.decode('utf-8', errors='replace').splitlines(keepends=True)
+    lines = [line.encode('utf-8') for line in text_lines]
+    col_count = 0
+    if is_csv and text_lines:
+        try:
+            header_row = next(csv.reader([text_lines[0]]), [])
+            col_count = len(header_row)
+        except csv.Error:
+            col_count = 0
+
+    def csv_marker(detail: str | None = None) -> bytes:
+        if col_count <= 1:
+            label = f'[truncated {detail}]' if detail else '[truncated]'
+            return _csv_row_bytes([label])
+        if detail:
+            return _csv_row_bytes(['[truncated]', detail, *([''] * (col_count - 2))])
+        return _csv_row_bytes(['[truncated]', *([''] * (col_count - 1))])
+
+    bare_marker = csv_marker() if is_csv and col_count else b'[truncated]\n'
     if target_compressed <= 0:
         return bare_marker
 
-    lines = [line.encode('utf-8') for line in data.decode('utf-8', errors='replace').splitlines(keepends=True)]
     if not lines:
         return b''
 
@@ -486,31 +510,39 @@ def _trim_plain_text_bytes(arcname: str, data: bytes, target_compressed: int, *,
     if fits(full_payload):
         return full_payload
 
-    preserve_header = arcname.lower().endswith('.csv') and len(lines) > 1
+    preserve_header = is_csv and len(lines) > 1
 
     def build_text(keep_count: int) -> bytes:
         if keep_count >= len(lines):
             return full_payload
-        if preserve_header and keep_count >= 1:
+        if preserve_header:
             head_count = max(1, keep_count // 5)
-            tail_count = keep_count - head_count
+            tail_count = max(0, keep_count - head_count)
         else:
             head_count = keep_count // 5
             tail_count = keep_count - head_count
         head = b''.join(lines[:head_count])
         tail = b''.join(lines[len(lines) - tail_count:]) if tail_count else b''
-        omitted_lines = len(lines) - keep_count
+        omitted_lines = max(0, len(lines) - head_count - tail_count)
         omitted_bytes = max(0, original_bytes - len(head) - len(tail))
-        notice = f'... [truncated {omitted_lines} lines / {omitted_bytes} bytes to fit 25 MB GitHub Issue limit] ...\n'.encode('utf-8')
+        if is_csv and col_count:
+            notice = csv_marker(f'omitted_lines={omitted_lines};omitted_bytes={omitted_bytes}')
+        else:
+            notice = f'... [truncated {omitted_lines} lines / {omitted_bytes} bytes to fit 25 MB GitHub Issue limit] ...\n'.encode('utf-8')
         if head and not head.endswith(b'\n'):
             notice = b'\n' + notice
         return head + notice + tail
 
-    zero_payload = build_text(0)
+    min_keep = 1 if preserve_header else 0
+    zero_payload = build_text(min_keep)
     if not fits(zero_payload):
+        if preserve_header:
+            header_only = lines[0] + (b'' if lines[0].endswith(b'\n') else b'\n') + bare_marker
+            if fits(header_only):
+                return header_only
         return bare_marker
 
-    lo, hi = 0, len(lines)
+    lo, hi = min_keep, len(lines)
     best = zero_payload
     while lo <= hi:
         mid = (lo + hi) // 2

@@ -1,4 +1,3 @@
-"""Graphical launcher; opens no terminal and keeps a local diagnostic log."""
 import subprocess,sys
 from pathlib import Path
 import tkinter as tk
