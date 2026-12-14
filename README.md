@@ -7,7 +7,7 @@ All five features share the language setting and Start/Stop shortcuts.
 
 ## Download and use
 
-Use Windows 10 or 11 (x64) with the Windows game client. **Only 16:9 game windows are supported.** Keep the game window in the foreground and entirely on one monitor. For Hoppin' Rope, use the primary monitor.
+Use Windows 10 or 11 (x64) with the Windows game client. **Only 16:9 game windows are supported.** Windows HDR displays are supported automatically. Keep the game window in the foreground and entirely on one monitor. For Hoppin' Rope, use the primary monitor.
 
 1. Download `Holodori-Auto-v1.4.1-windows.7z` from [Releases](https://github.com/harrykuang-dev/Holodori-Auto/releases/latest), extract it with 7-Zip, and run `Holodori-Auto.exe` from the extracted folder.
 2. Enter the minigame in *hololive Dreams*. Select the matching feature in Holodori-Auto and click **Start** or press the shared Start shortcut. If a feature is running, click **Stop** before switching.

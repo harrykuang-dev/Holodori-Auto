@@ -12,6 +12,7 @@ import traceback
 from holodori.channel import read_json, write_json
 from holodori.modules import BY_ID
 from holodori.settings import LANGUAGES, canonical_hotkey, hotkeys_conflict
+from holodori.storage import write_json as write_report_json
 from holodori.tk_theme import PAGE_MARGIN
 from holodori.windows import enable_dpi_awareness
 
@@ -216,10 +217,6 @@ def change_language(app, language):
     hide_shared_controls(app)
 
 
-def dpi_awareness():
-    enable_dpi_awareness()
-
-
 def preserve_host_title(root):
     original_title = root.wm_title
 
@@ -271,8 +268,14 @@ def cooking_worker():
     runpy.run_path(str(module.path / 'gui.py'), run_name='__main__')
 
 
+def _finish_check(report: Path, result: dict) -> None:
+    result.setdefault('game_inputs_sent', 0)
+    write_report_json(report, result, indent=2)
+    if not result['passed']:
+        raise SystemExit(1)
+
+
 def check_high_low():
-    import json
     parser = argparse.ArgumentParser()
     parser.add_argument('--check-high-low-only', action='store_true')
     parser.add_argument('--fixture', type=Path, required=True)
@@ -296,23 +299,19 @@ def check_high_low():
         if reward != 12800:
             raise ValueError(f'Expected a settlement of 12800, got {reward!r}')
         verify_engine()
-        result = dict(passed=True, reward=reward, optimizer_verified=True, game_inputs_sent=0)
+        result = dict(passed=True, reward=reward, optimizer_verified=True)
     except Exception:
-        result = dict(passed=False, error=traceback.format_exc(), game_inputs_sent=0)
-    report.parent.mkdir(parents=True, exist_ok=True)
-    report.write_text(json.dumps(result, indent=2), encoding='utf-8')
-    if not result['passed']:
-        raise SystemExit(1)
+        result = dict(passed=False, error=traceback.format_exc())
+    _finish_check(report, result)
 
 
 def check_jump_model():
-    import json
     parser = argparse.ArgumentParser()
     parser.add_argument('--check-jump-model-only', action='store_true')
     parser.add_argument('--backend', choices=('auto', 'gpu', 'directml'), default='auto')
     parser.add_argument('--report', type=Path, required=True)
     args = parser.parse_args()
-    args.report = args.report.resolve()
+    report = args.report.resolve()
     spec = activate_source('jump_rope')
     import numpy as np
     from detector import FullFrameDetector
@@ -321,21 +320,18 @@ def check_jump_model():
         detector = FullFrameDetector(backend=args.backend)
         observation = detector.observe(np.zeros((720,1280,3), dtype=np.uint8))
         result = dict(passed=True, backend=detector.backend, fallback_reason=detector.fallback_reason,
-                      detections=len(observation.detections), game_inputs_sent=0,
+                      detections=len(observation.detections),
                       capture='synthetic arrays only', torch_imported='torch' in sys.modules,
                       model_directory=str(spec.path/'models'))
         if 'tensorrt' in sys.modules:
             import tensorrt
             result.update(tensorrt=tensorrt.__version__, tensorrt_module=tensorrt.__file__)
     except Exception:
-        result = dict(passed=False, error=traceback.format_exc(), game_inputs_sent=0)
+        result = dict(passed=False, error=traceback.format_exc())
     finally:
         if detector is not None and hasattr(detector.runtime, 'close'):
             detector.runtime.close()
-    args.report.parent.mkdir(parents=True, exist_ok=True)
-    args.report.write_text(json.dumps(result, indent=2), encoding='utf-8')
-    if not result['passed']:
-        raise SystemExit(1)
+    _finish_check(report, result)
 
 
 def check_raft_search():
@@ -360,11 +356,7 @@ def check_raft_search():
         result = dict(passed=True, backend=win[3], winning_plies=win[1], longest_loss_plies=defeat[1])
     except Exception:
         result = dict(passed=False, error=traceback.format_exc())
-    result['game_inputs_sent'] = 0
-    report.parent.mkdir(parents=True, exist_ok=True)
-    write_json(report, result)
-    if not result['passed']:
-        raise SystemExit(1)
+    _finish_check(report, result)
 
 
 def check_raft_vision():
@@ -404,11 +396,7 @@ def check_raft_vision():
         )
     except Exception:
         result = dict(passed=False, error=traceback.format_exc())
-    result['game_inputs_sent'] = 0
-    report.parent.mkdir(parents=True, exist_ok=True)
-    write_json(report, result)
-    if not result['passed']:
-        raise SystemExit(1)
+    _finish_check(report, result)
 
 
 def defer_hotkey_start(upstream):
@@ -603,7 +591,7 @@ def embedded_main():
     parser.add_argument('--stop-key', default='Insert')
     parser.add_argument('--smoke', action='store_true')
     args = parser.parse_args()
-    dpi_awareness()
+    enable_dpi_awareness()
     try:
         spec = activate_source(args.embedded)
         upstream = importlib.import_module(spec.entry)

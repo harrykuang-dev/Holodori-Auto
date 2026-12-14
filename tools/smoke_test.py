@@ -61,12 +61,13 @@ def exercise(*, executable: Path | None, timeout: float, screenshot: Path | None
     from holodori.app import HolodoriApp, PROJECT_URL
     from holodori import __version__
     from holodori.modules import BY_ID
-    from holodori.runtime import LANGUAGES, dpi_awareness
+    from holodori.runtime import LANGUAGES
+    from holodori.windows import enable_dpi_awareness
 
     report = {"mode": "packaged" if executable else "source", "modules": [], "errors": []}
     if executable:
         report["executable"] = str(executable)
-    dpi_awareness()
+    enable_dpi_awareness()
     with tempfile.TemporaryDirectory(prefix="holodori-smoke-") as temporary:
         directory = Path(temporary)
         with isolated_data(directory / "user-data"):

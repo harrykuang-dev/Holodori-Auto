@@ -7,7 +7,7 @@ Holodori-Auto 是一款以畫面辨識為基礎的 *hololive Dreams* Windows 自
 
 ## 下載與使用
 
-使用 Windows 10 或 11（x64）及 Windows 遊戲客戶端。**僅支援 16:9 的遊戲視窗。** 請讓遊戲視窗保持在前景，並完整位於同一台螢幕。蹦蹦大跳繩須使用主螢幕。
+使用 Windows 10 或 11（x64）及 Windows 遊戲客戶端。**僅支援 16:9 的遊戲視窗。** 自動支援 Windows HDR 顯示器。請讓遊戲視窗保持在前景，並完整位於同一台螢幕。蹦蹦大跳繩須使用主螢幕。
 
 1. 從[發行頁面](https://github.com/harrykuang-dev/Holodori-Auto/releases/latest)下載 `Holodori-Auto-v1.4.1-windows.7z`，使用 7-Zip 解壓縮，再從解壓縮的資料夾執行 `Holodori-Auto.exe`。
 2. 進入 *hololive Dreams* 的小遊戲，選擇 Holodori-Auto 中對應的功能，點擊**開始**或按共用開始快捷鍵。若功能正在執行，請先點擊**停止**再切換。

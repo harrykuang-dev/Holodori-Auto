@@ -7,7 +7,7 @@ Holodori-Auto는 게임 화면 인식을 기반으로 하는 *hololive Dreams*�
 
 ## 다운로드 및 사용
 
-Windows 10 또는 11(x64)과 Windows용 게임 클라이언트를 사용하세요. **게임 창은 16:9 비율만 지원합니다.** 게임 창을 전면에 두고 창 전체가 한 모니터 안에 들어오도록 하세요. 줄넘기는 주 모니터를 사용하세요.
+Windows 10 또는 11(x64)과 Windows용 게임 클라이언트를 사용하세요. **게임 창은 16:9 비율만 지원합니다.** Windows HDR 디스플레이를 자동으로 지원합니다. 게임 창을 전면에 두고 창 전체가 한 모니터 안에 들어오도록 하세요. 줄넘기는 주 모니터를 사용하세요.
 
 1. [릴리스](https://github.com/harrykuang-dev/Holodori-Auto/releases/latest)에서 `Holodori-Auto-v1.4.1-windows.7z`를 다운로드하고 7-Zip으로 압축을 푼 뒤, 해당 폴더에서 `Holodori-Auto.exe`를 실행합니다.
 2. *hololive Dreams*에서 미니게임에 들어간 뒤 Holodori-Auto에서 해당 기능을 선택합니다. **시작**을 클릭하거나 공통 시작 단축키를 누릅니다. 기능이 실행 중이면 **중지**를 클릭한 뒤 전환하세요.

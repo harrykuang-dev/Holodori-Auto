@@ -20,7 +20,11 @@ The shared preferences file at `%LOCALAPPDATA%\HolodoriAuto\settings.json` store
 
 The host records the embedded feature's starting window size and minimum size, then applies them when the first feature is ready. Later tab changes preserve manual resizing and maximization. While a feature loads or closes, the host keeps the last tab selection and opens it after the child process exits. The version in the lower-left corner opens the Holodori-Auto repository.
 
-All five features capture the game client through continuous DXGI Desktop Duplication in `holodori/capture.py`. The game must be in the foreground, with its full client area visible on one display. Jump Rope uses the primary display and keeps its own capture rate and missing-frame policy. Static menus can read the latest image repeatedly. Timing-sensitive decisions can require a new DXGI timestamp, for example to sample motion or verify a change after a click.
+All five features capture the game client through continuous DXGI Desktop Duplication in `holodori/capture.py`. On Windows HDR displays, `holodori/hdr_capture.py` requests FP16 output duplication (`IDXGIOutput5::DuplicateOutput1`, falling back to BGRA8), queries the display SDR white level via `holodori/windows.py`, and runs a D3D11 GPU shader on the client crop to convert linear HDR back to sRGB SDR so recognition and diagnostic images match SDR displays with minimal overhead. The game must be in the foreground, with its full client area visible on one display. Jump Rope uses the primary display and keeps its own capture rate and missing-frame policy. Static menus can read the latest image repeatedly. Timing-sensitive decisions can require a new DXGI timestamp, for example to sample motion or verify a change after a click.
+
+All six interface languages share `Segoe UI` (via Windows FontLink) from a single font and theme source in `holodori/tk_theme.py`. Runtime log entries use Traditional Chinese for Traditional/Simplified Chinese UI and English for all other languages.
+
+Developer diagnostics across Fishing, Jump Rope, Cooking and Raft Chess share `holodori/diagnostic_io.py`. Each run stages files in a temporary `.staging-*` directory and packages a single verified ZIP capped at 25 MB (`25,000,000` bytes, matching GitHub Issue upload limits) under `%LOCALAPPDATA%\Holodori-Auto\diagnostics\<mode>\`. High-priority anomaly/final evidence is retained ahead of routine frames, text logs/JSON/CSV trim structurally without breaking syntax, worker shutdown is time-bounded, staging directories are removed on success, and up to 30 archives per mode are kept (matching only this app's archive names). Legacy per-feature diagnostic directories are never deleted or migrated.
 
 ## Source and models
 
@@ -77,7 +81,11 @@ Holodori-Auto 的五個功能都在 `components/` 維護，共用 `main.py` 入�
 
 程式啟動時依顯示器 DPI 和首個功能的預設大小配置視窗。切換功能時保留使用者手動調整的大小與最大化狀態。功能載入或關閉期間，程式會保留最後選取的分頁，等子程序結束後再開啟。點擊左下角的版本號可開啟 Holodori-Auto 倉庫。
 
-五個功能都透過 `holodori/capture.py` 使用 DXGI 持續擷取遊戲客戶區。遊戲須保持在前景，客戶區完整顯示於同一台螢幕。跳繩使用主螢幕，沿用自己的擷取頻率與缺幀判定。靜態選單可以重讀最新畫面，動作取樣或點擊後的確認則可要求更新的 DXGI 時間戳。
+五個功能都透過 `holodori/capture.py` 使用 DXGI 持續擷取遊戲客戶區。在 Windows HDR 顯示器上，`holodori/hdr_capture.py` 會透過 `IDXGIOutput5::DuplicateOutput1` 請求 FP16 輸出（不支援時回退 BGRA8），由 `holodori/windows.py` 查詢顯示器 SDR 白點倍率，並以 D3D11 GPU 著色器直接將客戶區裁切轉換回 sRGB SDR，確保辨識結果與診斷截圖在 HDR 下與 SDR 一致。遊戲須保持在前景，客戶區完整顯示於同一台螢幕。跳繩使用主螢幕，沿用自己的擷取頻率與缺幀判定。靜態選單可以重讀最新畫面，動作取樣或點擊後的確認則可要求更新的 DXGI 時間戳。
+
+六種介面語言共用 `holodori/tk_theme.py` 的單一字體與主題定義（統一使用 `Segoe UI` 與系統 FontLink）。執行期日誌依介面語言輸出繁體中文（繁／簡中文介面）或英文（其餘語言）。
+
+釣魚、跳繩、料理與浮台棋的開發者模式共用 `holodori/diagnostic_io.py`。每次執行在暫存 `.staging-*` 目錄收集資料，結束後於 `%LOCALAPPDATA%\Holodori-Auto\diagnostics\<mode>\` 產出單一已驗證、上限 25 MB（`25,000,000` 位元組）的 ZIP 檔，優先保留異常與結算截圖，必要時依完整行／結構截斷文字與 JSON，停止時具背景執行緒等待上限，並自動清理暫存目錄及按命名規則保留最新 30 份壓縮檔；舊版各模式診斷目錄不主動刪除或搬移。
 
 標準版提供 DirectML。NVIDIA 使用者可另外安裝 TensorRT 元件到執行檔旁的 `accelerators/tensorrt/`。跳繩需要相容的硬體 GPU。料理可回退至 CPU。兩個功能共用加速元件，各自保留模型和快取。料理模型由 `tools/fetch_models.py` 下載並按大小、SHA-256 與 manifest 核對。
 

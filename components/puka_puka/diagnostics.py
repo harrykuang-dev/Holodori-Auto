@@ -30,7 +30,7 @@ from holodori.diagnostic_io import (
 from holodori.storage import write_bytes, write_json
 
 from board_model import MODEL_FILENAME, hat_box, model_sha256, warmup_board_model
-from solver import BLUE, KING, NAMES, ORANGE, Position, moves, recommend, square, terminal, warmup_native_search
+from solver import Position, moves, recommend, square, terminal, warmup_native_search
 import vision
 
 

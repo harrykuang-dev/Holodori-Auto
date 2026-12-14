@@ -14,10 +14,9 @@ from PIL import Image, ImageTk
 from holodori import __version__
 from holodori.channel import read_json, write_json
 from holodori.modules import MODULES, BY_ID, ROOT
-from holodori.runtime import dpi_awareness
 from holodori.settings import load_settings, save_settings, captured_hotkey, hotkeys_conflict
 from holodori.tk_theme import CARD_GAP, CARD_PADDING, FluentTheme, PAGE_MARGIN
-from holodori.windows import default_window_geometry, window_dpi
+from holodori.windows import default_window_geometry, enable_dpi_awareness, window_dpi
 
 BG, TEXT, MUTED, ERROR_COLOR = '#F5F5F5', '#242424', '#616161', '#B42318'
 PROJECT_URL = 'https://github.com/harrykuang-dev/Holodori-Auto'
@@ -56,26 +55,16 @@ def wrap_tab_text(text, measure, max_width):
         return text
     if ' ' in text:
         words = text.split(' ')
-        best, best_width = text, measure(text)
-        for split in range(1, len(words)):
-            left, right = ' '.join(words[:split]), ' '.join(words[split:])
-            lw, rw = measure(left), measure(right)
-            width = max(lw, rw)
-            if width < best_width or (width == best_width and lw >= rw):
-                best_width, best = width, f'{left}\n{right}'
-        return best
+        splits = ((' '.join(words[:i]), ' '.join(words[i:])) for i in range(1, len(words)))
+    else:
+        splits = ((text[:i], text[i:]) for i in range(1, len(text)))
     best, best_width = text, measure(text)
-    for split in range(1, len(text)):
-        left, right = text[:split], text[split:]
+    for left, right in splits:
         lw, rw = measure(left), measure(right)
         width = max(lw, rw)
         if width < best_width or (width == best_width and lw >= rw):
             best_width, best = width, f'{left}\n{right}'
     return best
-
-
-def family_theme(root, px):
-    return FluentTheme(root, px)
 
 
 def configure_tab_styles(theme):
@@ -158,7 +147,7 @@ class HolodoriApp:
         root.minsize(min_w, min_h)
         root.protocol('WM_DELETE_WINDOW', self.close)
         root.tk.call('tk', 'scaling', self.scale*96/72)
-        self.theme = family_theme(root, self.px)
+        self.theme = FluentTheme(root, self.px)
         configure_shared_field_colors(self.theme)
         configure_tab_styles(self.theme)
         self.language = tk.StringVar(root, self.settings['language'])
@@ -635,7 +624,7 @@ class HolodoriApp:
 def main():
     if sys.platform != 'win32':
         raise SystemExit('Holodori-Auto requires Windows 10/11.')
-    dpi_awareness()
+    enable_dpi_awareness()
     try:
         import ctypes
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID('Holodori.Auto')

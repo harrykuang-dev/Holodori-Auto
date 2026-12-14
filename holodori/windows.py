@@ -55,6 +55,11 @@ def window_work_area(root):
         return root.winfo_screenwidth(), root.winfo_screenheight()
 
 
+class MonitorInfo(ctypes.Structure):
+    _fields_ = [('size', wintypes.DWORD), ('monitor', wintypes.RECT),
+                ('work', wintypes.RECT), ('flags', wintypes.DWORD)]
+
+
 def window_work_rect_and_frame(root, dpi):
     try:
         user32 = ctypes.windll.user32
@@ -63,13 +68,7 @@ def window_work_rect_and_frame(root, dpi):
         hwnd = user32.GetAncestor(root.winfo_id(), 2) or root.winfo_id()
         user32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
         user32.MonitorFromWindow.restype = wintypes.HANDLE
-
-        class MonitorInfo(ctypes.Structure):
-            _fields_ = [('size', wintypes.DWORD), ('monitor', wintypes.RECT),
-                        ('work', wintypes.RECT), ('flags', wintypes.DWORD)]
-
-        info = MonitorInfo()
-        info.size = ctypes.sizeof(info)
+        info = MonitorInfo(size=ctypes.sizeof(MonitorInfo))
         user32.GetMonitorInfoW.argtypes = [wintypes.HANDLE, ctypes.POINTER(MonitorInfo)]
         if not user32.GetMonitorInfoW(user32.MonitorFromWindow(hwnd, 2), ctypes.byref(info)):
             raise OSError('Cannot read monitor work area')

@@ -1,6 +1,6 @@
 from image_io import read_image
 from pathlib import Path
-import cv2,numpy as np
+import cv2
 from counters import Counters
 from session_flow import has_next_button
 

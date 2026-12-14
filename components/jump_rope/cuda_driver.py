@@ -1,6 +1,5 @@
 import ctypes as C
 from holodori.cuda import Buffer, CudaDriver
-import numpy as np
 
 RGB_TO_CHW=r'''
 .version 6.0

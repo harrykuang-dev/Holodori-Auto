@@ -40,9 +40,9 @@ DirectML會話建立時暫時隔離CUDA_VISIBLE_DEVICES並在finally恢復，避
 
 ## 診斷與打包
 
-開發者模式關閉時，不匯入診斷模組或寫入畫面。開啟後，每次開始至結束的所有局數共用一份 `diagnostics.json`（schema 3）及一個 `diagnostics.zip`；JSON 包含系統與顯卡清單、驅動、選卡規則、後端初始化與回退錯誤、模型雜湊、觀察、判斷原因、實際 DOWN/UP、失焦視窗、逐局效能與最終停止原因。初始化未取得畫面也會產生診斷。圖片依局數分資料夾，ZIP 僅包含這份 JSON 與保留的圖片，不包含影片、不自動上傳。
+開發者模式關閉時，不匯入診斷模組或寫入畫面。開啟後，每次開始至結束的所有局數共用一份 `diagnostics.json`（schema 3），結束後於 `%LOCALAPPDATA%\Holodori-Auto\diagnostics\jump_rope\` 打包為單一 `jump_rope-<timestamp>.zip`（硬上限 25 MB／`25,000,000` 位元組）；JSON 包含系統與顯卡清單、顯示器 HDR 狀態、驅動、選卡規則、後端初始化與回退錯誤、模型雜湊、觀察、判斷原因、實際 DOWN/UP、失焦視窗、逐局效能與最終停止原因。初始化未取得畫面也會產生診斷。圖片依局數分資料夾並以 `ZIP_STORED` 儲存，ZIP 僅包含這份 JSON 與保留的圖片，不包含影片、不自動上傳。
 
-`session_diagnostics.py` 串流追加 JSON；原生輸入回呼只將時間戳放入記憶體佇列，由既有背景診斷工作執行緒寫入。硬體查詢只在初始化進行，CIM 查詢上限8秒，失敗本身也記錄。記錄超量時明確統計省略數量：觀察追蹤上限128MiB原文／約8MiB壓縮資料、其他事件2MiB原文、圖片8MiB；圖片優先保留近期失誤。時間分位數採最近10000筆，總次數與判斷原因覆蓋全程。超過20MiB的ZIP不發布，保留JSON並在介面提示。編碼／寫入失敗會停止輸入並保留資料。
+`session_diagnostics.py` 批次寫入 JSON 以降低對主迴圈影響；原生輸入回呼只將時間戳放入記憶體佇列，由背景診斷工作執行緒寫入。硬體查詢只在初始化進行，CIM 查詢上限8秒，失敗本身也記錄。記錄超量時明確統計省略數量：觀察追蹤上限128MiB原文／約8MiB壓縮資料、其他事件2MiB原文、圖片8MiB；圖片優先保留近期失誤（`failure-window/`）。打包時若超預算會優先淘汰一般截圖，必要時依 JSON 結構刪減 `events` 或非核心欄位以確保 `diagnostics.json` 始終合法可解析。成功驗證 ZIP 後自動清除暫存目錄並依命名規則保留最新 30 份壓縮檔；舊版 `%LOCALAPPDATA%\HololiveJumpRopeAuto\sessions` 目錄不主動刪除或搬移。編碼／寫入失敗會停止輸入並保留資料。
 
 可攜版保留 `_internal/`。標準版使用 DirectML。相容的選用元件位於 EXE 旁的 `accelerators/tensorrt/`，共用載入器驗證元件格式、Python ABI、架構、依賴版本與必要檔案大小，再設定模組及 DLL 搜尋路徑。元件初始化失敗時，跳繩會在開始擷取前嘗試 DirectML。引擎快取在本機建立。
 

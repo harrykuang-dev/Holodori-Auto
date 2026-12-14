@@ -1,6 +1,7 @@
 import ctypes
 from holodori.capture import ClientCapture
 from holodori.windows import (
+    MonitorInfo,
     bind,
     client_geometry,
     mouse_button,
@@ -40,11 +41,6 @@ image_name = bind(kernel, "QueryFullProcessImageNameW", wintypes.BOOL, wintypes.
 set_dpi = bind(user, "SetThreadDpiAwarenessContext", wintypes.HANDLE, wintypes.HANDLE)
 
 
-class MonitorInfo(ctypes.Structure):
-    _fields_ = [("length", wintypes.DWORD), ("screen", wintypes.RECT),
-                ("work", wintypes.RECT), ("flags", wintypes.DWORD)]
-
-
 get_monitor_info = bind(user, "GetMonitorInfoW", wintypes.BOOL, wintypes.HMONITOR,
                         ctypes.POINTER(MonitorInfo))
 
@@ -60,11 +56,10 @@ def visible_client_bounds(window):
         raise OSError(f"游戏客户区为 {width}×{height}，至少需要 1152×648")
     bounds = wintypes.RECT(x, y, x + width, y + height)
     monitor = monitor_from_rect(ctypes.byref(bounds), 0)
-    info = MonitorInfo()
-    info.length = ctypes.sizeof(info)
+    info = MonitorInfo(size=ctypes.sizeof(MonitorInfo))
     if not monitor or not get_monitor_info(monitor, ctypes.byref(info)):
         raise OSError("游戏客户区不在显示器内")
-    screen = info.screen
+    screen = info.monitor
     if (bounds.left < screen.left or bounds.top < screen.top
             or bounds.right > screen.right or bounds.bottom > screen.bottom):
         raise OSError("游戏客户区部分在显示器外或跨越了显示器")

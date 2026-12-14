@@ -1,4 +1,4 @@
-import cv2,numpy as np
+import cv2
 import diagnostic_store as diagnostics
 
 def has_next_button(canonical):

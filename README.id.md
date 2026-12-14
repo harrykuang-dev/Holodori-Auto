@@ -7,7 +7,7 @@ Kelima fitur menggunakan pengaturan bahasa dan pintasan mulai serta berhenti yan
 
 ## Unduh dan gunakan
 
-Gunakan Windows 10 atau 11 (x64) dan klien game Windows. **Hanya jendela game dengan rasio 16:9 yang didukung.** Pastikan jendela game berada di depan dan seluruhnya tampil di satu monitor. Gunakan monitor utama untuk Hoppin' Rope.
+Gunakan Windows 10 atau 11 (x64) dan klien game Windows. **Hanya jendela game dengan rasio 16:9 yang didukung.** Layar HDR Windows didukung secara otomatis. Pastikan jendela game berada di depan dan seluruhnya tampil di satu monitor. Gunakan monitor utama untuk Hoppin' Rope.
 
 1. Unduh `Holodori-Auto-v1.4.1-windows.7z` dari [Releases](https://github.com/harrykuang-dev/Holodori-Auto/releases/latest), ekstrak dengan 7-Zip, lalu jalankan `Holodori-Auto.exe` dari folder hasil ekstraksi.
 2. Buka minigame di *hololive Dreams*. Pilih fitur yang sesuai di Holodori-Auto, lalu klik **Mulai** atau tekan pintasan mulai bersama. Jika fitur sedang berjalan, klik **Berhenti** sebelum beralih.

@@ -1,4 +1,3 @@
-from pathlib import Path
 import cv2,numpy as np
 from inference_backend import InferenceRuntime, ModelSession
 

@@ -14,7 +14,6 @@ from holodori.windows import (
     move_cursor,
     point_belongs_to_window,
 )
-from ctypes import wintypes
 import signal
 import sys
 import threading

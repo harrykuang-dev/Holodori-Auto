@@ -2,7 +2,7 @@ from __future__ import annotations
 import ctypes,logging,threading,time
 from dataclasses import dataclass
 from pathlib import Path
-import win32api,win32con,win32gui
+import win32con,win32gui
 from holodori.windows import client_geometry, client_to_screen, find_window, mouse_button, move_cursor
 from vision import RoundGate,StartupScreen
 from timing_control import DEFAULT_TIMING_POSITION,validate_timing_position

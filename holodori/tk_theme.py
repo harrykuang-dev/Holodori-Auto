@@ -129,6 +129,16 @@ def _split_oversized_token(token, font, max_width):
     return parts
 
 
+def _append_wrapped_token(lines, current, candidate, token, font, max_width):
+    if current and font.measure(candidate) <= max_width:
+        return candidate
+    if current:
+        lines.append(current)
+    chunks = _split_oversized_token(token, font, max_width)
+    lines.extend(chunks[:-1])
+    return chunks[-1]
+
+
 def _wrap_paragraph(text, font, max_width):
     if not text or max_width <= 0:
         return text
@@ -183,27 +193,8 @@ def _wrap_paragraph(text, font, max_width):
             if current:
                 pending = ' '
             continue
-        candidate = current + pending + tok
-        if not current:
-            if font.measure(tok) <= max_width:
-                current = tok
-            else:
-                chunks = _split_oversized_token(tok, font, max_width)
-                lines.extend(chunks[:-1])
-                current = chunks[-1]
-            pending = ''
-        elif font.measure(candidate) <= max_width:
-            current = candidate
-            pending = ''
-        else:
-            lines.append(current)
-            if font.measure(tok) <= max_width:
-                current = tok
-            else:
-                chunks = _split_oversized_token(tok, font, max_width)
-                lines.extend(chunks[:-1])
-                current = chunks[-1]
-            pending = ''
+        current = _append_wrapped_token(lines, current, current + pending + tok, tok, font, max_width)
+        pending = ''
     if current:
         lines.append(current)
     return '\n'.join(lines)
@@ -230,18 +221,7 @@ def _wrap_link_text(text, font, max_width):
     lines = []
     current = ''
     for token in tokens:
-        candidate = current + token
-        if not current:
-            chunks = _split_oversized_token(token, font, max_width)
-            lines.extend(chunks[:-1])
-            current = chunks[-1]
-        elif font.measure(candidate) <= max_width:
-            current = candidate
-        else:
-            lines.append(current)
-            chunks = _split_oversized_token(token, font, max_width)
-            lines.extend(chunks[:-1])
-            current = chunks[-1]
+        current = _append_wrapped_token(lines, current, current + token, token, font, max_width)
     if current:
         lines.append(current)
     return '\n'.join(lines)
@@ -375,6 +355,7 @@ def extend_tile(image, size):
 def center_dialog(root, dialog):
     import ctypes
     from ctypes import wintypes
+    from holodori.windows import MonitorInfo
 
     dialog.update_idletasks()
     width, height = dialog.winfo_reqwidth(), dialog.winfo_reqheight()
@@ -385,13 +366,6 @@ def center_dialog(root, dialog):
     dialog.update_idletasks()
     try:
         user32 = ctypes.windll.user32
-
-        class MonitorInfo(ctypes.Structure):
-            _fields_ = [
-                ('size', wintypes.DWORD), ('monitor', wintypes.RECT),
-                ('work', wintypes.RECT), ('flags', wintypes.DWORD),
-            ]
-
         user32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
         user32.MonitorFromWindow.restype = wintypes.HANDLE
         user32.GetMonitorInfoW.argtypes = [wintypes.HANDLE, ctypes.POINTER(MonitorInfo)]
@@ -610,6 +584,22 @@ class FluentTheme:
         self.style.layout(f'{name}.TFrame', [(elem_name, {'sticky': 'nswe'})])
         self.style.configure(f'{name}.TFrame', background=fill)
 
+    def _apply_button_style(self, name, elem, foreground, backdrop, padding, **extra):
+        s = self.style
+        s.layout(f'{name}.TButton', [(elem, {'sticky': 'nswe', 'children': [
+            ('Button.padding', {'sticky': 'nswe', 'children': [('Button.label', {'sticky': 'nswe'})]})]})])
+        s.configure(
+            f'{name}.TButton', foreground=foreground, background=backdrop,
+            lightcolor=backdrop, darkcolor=backdrop, bordercolor=backdrop,
+            relief='flat', padding=padding, borderwidth=0, font=self.base_font, **extra,
+        )
+        s.map(
+            f'{name}.TButton', foreground=[('disabled', self.disabled_fg)],
+            background=[('disabled', backdrop), ('pressed', backdrop), ('active', backdrop)],
+            lightcolor=[('disabled', backdrop), ('pressed', backdrop), ('active', backdrop)],
+            darkcolor=[('disabled', backdrop), ('pressed', backdrop), ('active', backdrop)],
+        )
+
     def button(self, name, fill, hover, pressed, foreground, border=None, *, backdrop=BG,
                content_padding=None, border_radius=6, border_inset=None, image_size=None):
         normal = self.rounded(fill, border or fill, border_radius, backdrop, image_size)
@@ -632,17 +622,11 @@ class FluentTheme:
             border=elem_border,
             width=elem_min, height=elem_min, padding=pad,
         )
-        s = self.style
-        s.layout(f'{name}.TButton', [(elem, {'sticky': 'nswe', 'children': [
-            ('Button.padding', {'sticky': 'nswe', 'children': [('Button.label', {'sticky': 'nswe'})]})]})])
-        s.configure(f'{name}.TButton', foreground=foreground, background=backdrop,
-                    lightcolor=backdrop, darkcolor=backdrop, bordercolor=backdrop, relief='flat',
-                    padding=(self.px(self.button_padding[0]), self.px(self.button_padding[1])),
-                    borderwidth=0, anchor='center', font=self.base_font)
-        s.map(f'{name}.TButton', foreground=[('disabled', self.disabled_fg)],
-              background=[('disabled', backdrop), ('pressed', backdrop), ('active', backdrop)],
-              lightcolor=[('disabled', backdrop), ('pressed', backdrop), ('active', backdrop)],
-              darkcolor=[('disabled', backdrop), ('pressed', backdrop), ('active', backdrop)])
+        self._apply_button_style(
+            name, elem, foreground, backdrop,
+            (self.px(self.button_padding[0]), self.px(self.button_padding[1])),
+            anchor='center',
+        )
 
     def tab_button(self, name, fill, hover, pressed, focus_border, *, border=None, backdrop=BG):
         base_border = border or fill
@@ -662,21 +646,7 @@ class FluentTheme:
             border=self.px(6), width=self.px(16), height=self.px(16),
             padding=(self.px(1), self.px(7)),
         )
-        s = self.style
-        s.layout(f'{name}.TButton', [(elem, {'sticky': 'nswe', 'children': [
-            ('Button.padding', {'sticky': 'nswe', 'children': [('Button.label', {'sticky': 'nswe'})]})]})])
-        s.configure(
-            f'{name}.TButton', foreground=TEXT, background=backdrop,
-            lightcolor=backdrop, darkcolor=backdrop, bordercolor=backdrop,
-            relief='flat', padding=0, borderwidth=0, width=0,
-            anchor='n', justify='center', font=self.base_font,
-        )
-        s.map(
-            f'{name}.TButton', foreground=[('disabled', self.disabled_fg)],
-            background=[('disabled', backdrop), ('pressed', backdrop), ('active', backdrop)],
-            lightcolor=[('disabled', backdrop), ('pressed', backdrop), ('active', backdrop)],
-            darkcolor=[('disabled', backdrop), ('pressed', backdrop), ('active', backdrop)],
-        )
+        self._apply_button_style(name, elem, TEXT, backdrop, 0, width=0, anchor='n', justify='center')
 
     def icon(self, kind, color, size=16):
         def paint(draw, dimensions, unit):

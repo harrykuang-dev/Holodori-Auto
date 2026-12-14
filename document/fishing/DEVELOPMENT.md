@@ -20,9 +20,12 @@ python components/fishing/tools/replay_recording.py "local-recording.mp4" sessio
 ```
 
 Replay analyzes video without sending game input. Developer mode saves local
-screenshots and traces; successful shutdown packages them into a dated ZIP and
-removes packed originals only after verification. Normal mode writes no
-persistent startup journal.
+screenshots and traces in a staging folder under `%LOCALAPPDATA%\Holodori-Auto\diagnostics\fishing\`;
+shutdown packages them into a single bounded `fishing-<timestamp>.zip` (`<= 25 MB`,
+protecting `latest.jpg` and error/retry frames ahead of routine captures, with line-safe CSV
+trimming preserving headers), verifies the archive, removes the staging folder, and retains up to
+30 archives. Legacy `%LOCALAPPDATA%\HololiveFishingAuto\sessions` folders are left untouched.
+Normal mode writes no persistent startup journal.
 
 Do not commit recordings, screenshots, session diagnostics, account information
 or credentials. Generated outputs are excluded by `.gitignore`.

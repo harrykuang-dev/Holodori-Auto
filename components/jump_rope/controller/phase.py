@@ -1,5 +1,4 @@
 from collections import deque
-from dataclasses import dataclass
 import math
 import numpy as np
 from .state import JumpController

@@ -1,7 +1,6 @@
 """Verify the portable base, its feature files, and DirectML."""
 from __future__ import annotations
 import argparse
-import hashlib
 import json
 import marshal
 from pathlib import Path

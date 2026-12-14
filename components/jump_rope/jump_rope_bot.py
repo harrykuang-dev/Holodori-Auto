@@ -1,9 +1,9 @@
 from holodori.windows import client_geometry, client_to_screen, mouse_button, move_cursor
 from collections import deque
-import ctypes,logging,threading,time
+import ctypes,logging,time
 import cv2
 import win32api,win32gui
-from window_control import BotConfig,WindowController,GameNotFoundError
+from window_control import BotConfig,WindowController
 from vision import GameCapture,StartupScreen,StartupNavigator,NoFreshFrameError,RecoveredFrameGap,FocusLostError
 from shared_gate import EventRoundGate
 from timing_control import control_config

@@ -1,5 +1,5 @@
 from image_io import read_image
-import sys,json,cv2
+import sys,json
 from perception import Perception
 from planner import Planner
 

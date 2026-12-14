@@ -1,5 +1,4 @@
 import win32api
-import numpy as np
 import cv2
 import ctypes
 from holodori.capture import CaptureUnavailable, ClientCapture
