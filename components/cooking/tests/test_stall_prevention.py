@@ -26,26 +26,43 @@ def _make_shuffle_canvas(*, gold_rows, blue_rows, cream=True):
 
 
 class CookingStallPreventionTests(unittest.TestCase):
-    def test_order_overlay_click_never_lands_inside_any_tray_slot(self):
-        planner = Planner()
-        perception = {
-            'phase': 'order',
-            'overlay': True,
-            'complete_overlay': False,
-            'counters': [],
-            'recipe': [],
-            'scale': 1.0,
-            'top': 0,
-        }
-        action = planner.propose(perception)
-        self.assertEqual(action['kind'], 'continue')
-        x, y = action['x'], action['y']
-        for slot in range(7):
-            cx = 385 + slot * 128
-            in_classifier_roi = (cx - 42 <= x < cx + 42) and (755 <= y < 835)
-            in_template_roi = (cx - 50 <= x < cx + 50) and (750 <= y < 842)
-            self.assertFalse(in_classifier_roi, f'Click ({x},{y}) inside classifier tray slot {slot}')
-            self.assertFalse(in_template_roi, f'Click ({x},{y}) inside template tray slot {slot}')
+    def test_transition_overlay_clicks_land_in_neutral_zone_across_scales(self):
+        cases = [
+            ('order', True, False),
+            ('dish_complete', False, True),
+        ]
+        geometries = [
+            (1.0, 0),
+            (1.25, 0),
+            (1280 / 1536, 36),
+        ]
+        for phase, overlay, complete_overlay in cases:
+            for scale, top in geometries:
+                with self.subTest(phase=phase, scale=scale, top=top):
+                    planner = Planner()
+                    perception = {
+                        'phase': phase,
+                        'overlay': overlay,
+                        'complete_overlay': complete_overlay,
+                        'counters': [],
+                        'recipe': [],
+                        'scale': scale,
+                        'top': top,
+                    }
+                    action = planner.propose(perception)
+                    self.assertEqual(action['kind'], 'continue')
+                    x, y = action['x'], action['y']
+                    self.assertEqual((x, y), (round(160 * scale), round(500 * scale + top)))
+                    canonical_x = x / scale
+                    canonical_y = (y - top) / scale
+                    in_food_board = (350 <= canonical_x <= 1190) and (185 <= canonical_y <= 720)
+                    self.assertFalse(in_food_board, f'Click ({x},{y}) inside food board')
+                    for slot in range(7):
+                        cx = 385 + slot * 128
+                        in_classifier_roi = (cx - 42 <= canonical_x < cx + 42) and (755 <= canonical_y < 835)
+                        in_template_roi = (cx - 50 <= canonical_x < cx + 50) and (750 <= canonical_y < 842)
+                        self.assertFalse(in_classifier_roi, f'Click ({x},{y}) inside classifier tray slot {slot}')
+                        self.assertFalse(in_template_roi, f'Click ({x},{y}) inside template tray slot {slot}')
 
     def test_shuffle_state_accepts_dimmed_ready_and_rejects_cooldown_and_flash(self):
         dimmed_ready = _make_shuffle_canvas(gold_rows=9, blue_rows=8, cream=True)

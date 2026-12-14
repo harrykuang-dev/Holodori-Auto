@@ -2,6 +2,8 @@ from collections import Counter
 import time,math
 from radius_policy import exposed_radius
 
+NEUTRAL_POINT = (160, 500)
+
 class Planner:
     def __init__(self, burst_after_dish=False):
         self.recipe=None;self.order=None;self.inventory=Counter();self.pending=None;self.planned=None;self.staged=False
@@ -29,11 +31,11 @@ class Planner:
             if self.burst_after_dish and self.order is not None:
                 self.bursting = True
             if self.order:self.completed=max(self.completed,self.order)
-            return {'kind':'continue','reason':'dismiss completed dish',**self.point(r,760,700)}
+            return {'kind':'continue','reason':'dismiss completed dish',**self.point(r,*NEUTRAL_POINT)}
         if r['overlay']:
             self.staged=False;self.pending=None
             self.burst_next_order = None
-            return {'kind':'continue','reason':'order/transition overlay',**self.point(r,760,700)}
+            return {'kind':'continue','reason':'order/transition overlay',**self.point(r,*NEUTRAL_POINT)}
         counters=[v['remaining'] for v in r['counters']]
         if all(n is None for n in counters):
             self.burst_next_order = None

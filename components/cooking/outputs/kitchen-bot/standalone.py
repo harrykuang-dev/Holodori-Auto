@@ -14,7 +14,7 @@ from holodori.windows import (
 from pathlib import Path
 import cv2
 from perception import Perception
-from planner import Planner
+from planner import NEUTRAL_POINT, Planner
 from motion import adjusted_point
 from fast_followup import select_followup
 from session_flow import advance_to_order
@@ -296,8 +296,8 @@ def play(args,model,autostart=False,status_callback=None):
                 if not desktop.click(*click_point,capture_rect=click_rect):
                     flush_decision_diag();paused=True;continue
                 last_click_timestamp=desktop.last_click_profile['mouse_down_dispatch_started']
-                if action['kind'] in ('continue','shuffle'):
-                    neutral=planner.point(perception,160,500)
+                if action['kind']=='shuffle':
+                    neutral=planner.point(perception,*NEUTRAL_POINT)
                     desktop.park_cursor(neutral['x'],neutral['y'],capture_rect=click_rect)
                 input_completed=time.monotonic()
                 if action['kind']=='shuffle':planner.shuffle_at=desktop.last_click_profile['mouse_down_dispatch_started']
