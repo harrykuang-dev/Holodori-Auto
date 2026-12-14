@@ -4,19 +4,28 @@ from collections import deque
 from contextlib import closing
 from datetime import datetime
 import json
-import os
 from pathlib import Path
 import queue
 import re
-import shutil
 import threading
 import time
-import zipfile
 
 import cv2
 import numpy as np
 
-from holodori.diagnostic_io import diagnostic_zip, encode_jpeg, lower_thread_priority, scrub_user_paths, verify_zip
+from holodori.diagnostic_io import (
+    ArchiveEntry,
+    GITHUB_ISSUE_ARCHIVE_LIMIT,
+    STAGING_PREFIX,
+    build_bounded_diagnostic_zip,
+    cleanup_staging_dir,
+    collect_environment_metadata,
+    diagnostics_dir,
+    encode_jpeg,
+    lower_thread_priority,
+    prune_old_archives,
+    scrub_user_paths,
+)
 from holodori.storage import write_bytes, write_json
 
 from board_model import MODEL_FILENAME, hat_box, model_sha256, warmup_board_model
@@ -25,8 +34,10 @@ import vision
 
 
 SHORT_NAMES = ("Empty", "King", "Whal", "Dolp", "Turt", "Gold")
+ARCHIVE_LIMIT = GITHUB_ISSUE_ARCHIVE_LIMIT
 MAX_SESSIONS = 30
 MAX_SNAPSHOTS_PER_SESSION = 40
+MAX_KEYFRAMES_PER_SESSION = 16
 RING_BUFFER_SIZE = 6
 LOW_CONF_THRESHOLD = 0.92
 LOW_MARGIN_THRESHOLD = 0.70
@@ -82,8 +93,7 @@ def ascii_label(text: str) -> str:
 
 
 def diagnostics_root() -> Path:
-    base = Path(os.environ.get("LOCALAPPDATA", str(Path.cwd())))
-    return base / "Holodori-Auto" / "puka_puka" / "diagnostics"
+    return diagnostics_dir("puka_puka")
 
 
 def piece_ascii(code: int | None) -> str:
@@ -212,18 +222,6 @@ def render_board_overlay(
     return canvas
 
 
-def _prune_old_sessions(root: Path, keep: int = MAX_SESSIONS) -> None:
-    if not root.is_dir():
-        return
-    entries = sorted(
-        (p for p in root.iterdir() if p.is_dir()),
-        key=lambda p: p.stat().st_mtime,
-        reverse=True,
-    )
-    for stale in entries[keep:]:
-        shutil.rmtree(stale, ignore_errors=True)
-
-
 def _serializable_inspection(inspection: dict) -> dict:
     clean = {}
     for key, value in inspection.items():
@@ -256,10 +254,10 @@ class RaftDiagnosticsRecorder:
     def __init__(self, base: Path | None = None, *, label: str = "session", async_snapshots: bool = False):
         self.root = (base or diagnostics_root()).resolve()
         self.root.mkdir(parents=True, exist_ok=True)
-        _prune_old_sessions(self.root)
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")[:-3]
-        self.directory = self.root / f"{label}-{stamp}"
+        self.directory = self.root / f"{STAGING_PREFIX}{label}-{stamp}"
         self.directory.mkdir(parents=True, exist_ok=True)
+        self.archive_path = self.root / f"puka_puka-{label}-{stamp}.zip"
         self._lock = threading.Lock()
         self._ring: deque[tuple[float, np.ndarray]] = deque(maxlen=RING_BUFFER_SIZE)
         self._last_ring_ts = 0.0
@@ -267,9 +265,12 @@ class RaftDiagnosticsRecorder:
         self._last_reply_key: tuple | None = None
         self._last_reply_ts = -1e9
         self.snapshot_count = 0
+        self.keyframe_count = 0
         self.event_count = 0
         self.latencies_ms: list[float] = []
         self.anomalies: list[dict] = []
+        self.keyframes: list[dict] = []
+        self._folder_meta: dict[str, tuple[int, float]] = {}
         self.started_at = time.monotonic()
         self._events_path = self.directory / "events.jsonl"
         self._event_buffer: list[str] = []
@@ -284,8 +285,10 @@ class RaftDiagnosticsRecorder:
         self.manifest = {
             "component": "puka_puka",
             "created_at": datetime.now().isoformat(timespec="seconds"),
+            "environment": collect_environment_metadata(),
             "model_file": MODEL_FILENAME,
             "model_sha256": model_sha256(),
+            "archive_limit_bytes": ARCHIVE_LIMIT,
         }
         write_json(self.directory / "manifest.json", self.manifest, indent=2, newline=True)
 
@@ -394,24 +397,28 @@ class RaftDiagnosticsRecorder:
         move_label: str,
         history: list[tuple[float, np.ndarray]],
         now: float,
+        tier: int,
     ) -> None:
         snap_dir.mkdir(parents=True, exist_ok=True)
         inspection = None
+        raw_quality = 90 if tier == 1 else 84
+        ov_quality = 88 if tier == 1 else 84
         if isinstance(frame, np.ndarray) and frame.shape == (vision.HEIGHT, vision.WIDTH, 3):
-            ok, raw_jpg = encode_jpeg(frame, 92)
+            ok, raw_jpg = encode_jpeg(frame, raw_quality)
             if ok:
                 write_bytes(snap_dir / "frame.jpg", raw_jpg.tobytes())
             inspection = _reuse_inspection(extra, rows)
             if inspection is None:
                 inspection = vision.inspect_frame(frame, rows=rows)
+            prefix = "KF" if tier >= 2 else "#"
             overlay = render_board_overlay(
                 frame,
                 inspection,
-                title=f"#{snap_index:03d} {reason}",
+                title=f"{prefix}{snap_index:03d} {reason}",
                 move_label=move_label,
                 candidates=(extra or {}).get("top_candidates"),
             )
-            ok2, ov_jpg = encode_jpeg(overlay, 90)
+            ok2, ov_jpg = encode_jpeg(overlay, ov_quality)
             if ok2:
                 write_bytes(snap_dir / "overlay.jpg", ov_jpg.tobytes())
 
@@ -419,12 +426,13 @@ class RaftDiagnosticsRecorder:
             if isinstance(prev_item, bytes):
                 write_bytes(snap_dir / f"prev-{idx}.jpg", prev_item)
             elif isinstance(prev_item, np.ndarray) and prev_item.ndim == 3:
-                ok_prev, prev_jpg = encode_jpeg(prev_item, 82)
+                ok_prev, prev_jpg = encode_jpeg(prev_item, 80)
                 if ok_prev:
                     write_bytes(snap_dir / f"prev-{idx}.jpg", prev_jpg.tobytes())
 
         details = {
             "snapshot": snap_index,
+            "tier": tier,
             "reason": reason,
             "elapsed_s": round(now - self.started_at, 3),
             "timestamp": datetime.now().isoformat(timespec="milliseconds"),
@@ -433,15 +441,50 @@ class RaftDiagnosticsRecorder:
             "extra": scrub_user_paths(extra or {}, root=self.directory, match_windows_users=True),
         }
         write_json(snap_dir / "details.json", details, indent=2, newline=True)
+        entry_meta = {
+            "snapshot": snap_index,
+            "folder": snap_dir.name,
+            "reason": reason,
+            "min_prob": (inspection or {}).get("summary", {}).get("min_prob") if inspection and inspection.get("summary") else None,
+            "error": (inspection or {}).get("error") if inspection else None,
+        }
         with self._lock:
-            self.anomalies.append({
-                "snapshot": snap_index,
-                "folder": snap_dir.name,
-                "reason": reason,
-                "min_prob": (inspection or {}).get("summary", {}).get("min_prob") if inspection and inspection.get("summary") else None,
-                "error": (inspection or {}).get("error") if inspection else None,
-            })
-        self.event("snapshot_saved", snapshot=snap_index, folder=snap_dir.name, reason=reason)
+            if tier == 1:
+                self.anomalies.append(entry_meta)
+            else:
+                self.keyframes.append(entry_meta)
+        self.event("keyframe_saved" if tier >= 2 else "snapshot_saved",
+                   snapshot=snap_index, folder=snap_dir.name, reason=reason)
+
+    def save_keyframe(
+        self,
+        reason: str,
+        frame: np.ndarray | None,
+        *,
+        rows: int | None = None,
+        extra: dict | None = None,
+        move_label: str = "",
+    ) -> Path | None:
+        if not isinstance(frame, np.ndarray) or frame.ndim != 3:
+            return None
+        now = time.monotonic()
+        with self._lock:
+            if self._closed or self.keyframe_count >= MAX_KEYFRAMES_PER_SESSION:
+                return None
+            self.keyframe_count += 1
+            kf_index = self.keyframe_count
+            safe_reason = "".join(ch if ch.isalnum() or ch in ("_", "-") else "_" for ch in reason)[:48]
+            snap_dir = self.directory / f"keyframe-{kf_index:03d}-{safe_reason}"
+            self._folder_meta[snap_dir.name] = (2, float(kf_index))
+        job = (snap_dir, kf_index, reason, frame, rows, extra, move_label, [], now, 2)
+        if self._worker is not None and self._jobs is not None:
+            try:
+                self._jobs.put_nowait(job)
+            except queue.Full:
+                return None
+            return snap_dir
+        self._write_snapshot(*job)
+        return snap_dir
 
     def save_snapshot(
         self,
@@ -464,10 +507,11 @@ class RaftDiagnosticsRecorder:
             self.snapshot_count += 1
             snap_index = self.snapshot_count
             history = list(self._ring)
+            safe_reason = "".join(ch if ch.isalnum() or ch in ("_", "-") else "_" for ch in reason)[:48]
+            snap_dir = self.directory / f"snap-{snap_index:03d}-{safe_reason}"
+            self._folder_meta[snap_dir.name] = (1, float(snap_index))
 
-        safe_reason = "".join(ch if ch.isalnum() or ch in ("_", "-") else "_" for ch in reason)[:48]
-        snap_dir = self.directory / f"snap-{snap_index:03d}-{safe_reason}"
-        job = (snap_dir, snap_index, reason, frame, rows, extra, move_label, history, now)
+        job = (snap_dir, snap_index, reason, frame, rows, extra, move_label, history, now, 1)
         if self._worker is not None and self._jobs is not None:
             try:
                 self._jobs.put_nowait(job)
@@ -477,7 +521,7 @@ class RaftDiagnosticsRecorder:
         self._write_snapshot(*job)
         return snap_dir
 
-    def finalize(self, *, status: str = "completed", error: str | None = None) -> Path:
+    def finalize(self, *, status: str = "completed", error: str | None = None, limit: int = ARCHIVE_LIMIT) -> Path:
         with self._lock:
             self._closed = True
         if self._worker is not None and self._jobs is not None:
@@ -486,33 +530,70 @@ class RaftDiagnosticsRecorder:
             self._worker.join(timeout=15)
         with self._lock:
             self._flush_events_locked()
-        summary = {
-            **self.manifest,
-            "status": status,
-            "error": error,
-            "duration_s": round(time.monotonic() - self.started_at, 2),
-            "events": self.event_count,
-            "snapshots": self.snapshot_count,
-            "latency_ms": {
-                "count": len(self.latencies_ms),
-                "median": round(float(np.median(self.latencies_ms)), 2) if self.latencies_ms else None,
-                "p95": round(float(np.percentile(self.latencies_ms, 95)), 2) if self.latencies_ms else None,
-                "max": round(float(np.max(self.latencies_ms)), 2) if self.latencies_ms else None,
-            },
-            "anomalies": self.anomalies,
-        }
-        write_json(self.directory / "summary.json", summary, indent=2, newline=True)
-        archive_path = self.directory / "diagnostics.zip"
-        with diagnostic_zip(archive_path) as bundle:
-            for item in sorted(self.directory.rglob("*")):
-                if item.is_file() and item != archive_path:
-                    bundle.write(
-                        item,
-                        item.relative_to(self.directory).as_posix(),
-                        compress_type=zipfile.ZIP_STORED if item.suffix.lower() == ".jpg" else zipfile.ZIP_DEFLATED,
-                    )
-        verify_zip(archive_path)
-        return archive_path
+
+        entries = []
+        manifest_file = self.directory / "manifest.json"
+        if manifest_file.is_file():
+            entries.append(ArchiveEntry("manifest.json", manifest_file, tier=0, trimmable_text=False))
+        if self._events_path.is_file():
+            entries.append(ArchiveEntry("events.jsonl", self._events_path, tier=0, trimmable_text=True))
+
+        for item in sorted(self.directory.rglob("*")):
+            if not item.is_file():
+                continue
+            rel = item.relative_to(self.directory).as_posix()
+            if rel in ("manifest.json", "events.jsonl", "summary.json", "diagnostics.zip"):
+                continue
+            top_folder = rel.split("/", 1)[0]
+            tier, order = self._folder_meta.get(
+                top_folder,
+                (2 if top_folder.startswith("keyframe-") else 1, 0.0),
+            )
+            file_bias = 0.2 if item.name in ("overlay.jpg", "details.json") else 0.1 if item.name == "frame.jpg" else 0.0
+            entries.append(ArchiveEntry(
+                rel,
+                item,
+                tier=tier,
+                order=order + file_bias,
+                compressible=item.suffix.lower() != ".jpg",
+            ))
+
+        def finalize_manifest(kept, evicted, truncated):
+            summary = {
+                **self.manifest,
+                "status": status,
+                "error": error,
+                "duration_s": round(time.monotonic() - self.started_at, 2),
+                "events": self.event_count,
+                "snapshots": self.snapshot_count,
+                "keyframes": self.keyframe_count,
+                "retained_media": len(kept),
+                "evicted_media": len(evicted),
+                "truncated_text": truncated,
+                "archive_limit_bytes": limit,
+                "latency_ms": {
+                    "count": len(self.latencies_ms),
+                    "median": round(float(np.median(self.latencies_ms)), 2) if self.latencies_ms else None,
+                    "p95": round(float(np.percentile(self.latencies_ms, 95)), 2) if self.latencies_ms else None,
+                    "max": round(float(np.max(self.latencies_ms)), 2) if self.latencies_ms else None,
+                },
+                "anomalies": self.anomalies,
+                "keyframe_records": self.keyframes,
+            }
+            payload = (json.dumps(scrub_user_paths(summary, root=self.directory, match_windows_users=True),
+                                  ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+            return [ArchiveEntry("summary.json", payload, tier=0, compressible=True)]
+
+        build_bounded_diagnostic_zip(
+            self.archive_path,
+            entries,
+            limit=limit,
+            compresslevel=1,
+            finalize_manifest=finalize_manifest,
+        )
+        cleanup_staging_dir(self.directory)
+        prune_old_archives(self.root, keep=MAX_SESSIONS)
+        return self.archive_path
 
 
 def capture_and_inspect_live(
@@ -542,6 +623,7 @@ def capture_and_inspect_live(
         return {
             "directory": None,
             "overlay": None,
+            "archive": None,
             "inspection": inspection,
             "recommendation": move_info,
             "saved": False,
@@ -549,30 +631,37 @@ def capture_and_inspect_live(
 
     root = (base or diagnostics_root()).resolve()
     root.mkdir(parents=True, exist_ok=True)
-    _prune_old_sessions(root)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")[:-3]
-    out_dir = root / f"inspect-{stamp}"
-    out_dir.mkdir(parents=True, exist_ok=True)
+    archive_path = root / f"puka_puka-inspect-{stamp}.zip"
 
-    ok, raw_jpg = encode_jpeg(frame, 95)
+    entries = []
+    ok, raw_jpg = encode_jpeg(frame, 92)
     if ok:
-        write_bytes(out_dir / "frame.jpg", raw_jpg.tobytes())
+        entries.append(ArchiveEntry("frame.jpg", raw_jpg.tobytes(), tier=1, order=1.0, compressible=False))
     overlay = render_board_overlay(frame, inspection, title="Live Inspect", move_label=move_label)
-    ok2, ov_jpg = encode_jpeg(overlay, 92)
+    ok2, ov_jpg = encode_jpeg(overlay, 90)
     if ok2:
-        write_bytes(out_dir / "overlay.jpg", ov_jpg.tobytes())
+        entries.append(ArchiveEntry("overlay.jpg", ov_jpg.tobytes(), tier=1, order=2.0, compressible=False))
 
     report = {
+        "component": "puka_puka",
+        "kind": "live_inspect",
         "timestamp": datetime.now().isoformat(timespec="seconds"),
+        "environment": collect_environment_metadata(),
         "model_file": MODEL_FILENAME,
         "model_sha256": model_sha256(),
         "inspection": _serializable_inspection(inspection),
         "recommendation": move_info,
     }
-    write_json(out_dir / "details.json", report, indent=2, newline=True)
+    details_bytes = (json.dumps(scrub_user_paths(report, match_windows_users=True),
+                                ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    entries.append(ArchiveEntry("details.json", details_bytes, tier=0, compressible=True))
+    build_bounded_diagnostic_zip(archive_path, entries, limit=ARCHIVE_LIMIT, compresslevel=1)
+    prune_old_archives(root, keep=MAX_SESSIONS)
     return {
-        "directory": out_dir,
-        "overlay": out_dir / "overlay.jpg",
+        "directory": None,
+        "overlay": None,
+        "archive": archive_path,
         "inspection": inspection,
         "recommendation": move_info,
         "saved": True,

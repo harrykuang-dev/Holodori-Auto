@@ -1,4 +1,16 @@
-from holodori.diagnostic_io import diagnostic_zip, encode_jpeg, lower_thread_priority, scrub_user_paths
+from holodori.diagnostic_io import (
+    ArchiveEntry,
+    GITHUB_ISSUE_ARCHIVE_LIMIT,
+    build_bounded_diagnostic_zip,
+    cleanup_staging_dir,
+    collect_environment_metadata,
+    encode_jpeg,
+    lower_thread_priority,
+    normalize_jpeg_arcname,
+    prune_old_archives,
+    scrub_user_paths,
+    staging_archive_path,
+)
 from holodori.storage import write_bytes
 from collections import Counter, OrderedDict
 import io
@@ -8,13 +20,12 @@ import os
 from pathlib import Path
 import platform
 import queue
-import re
+import shutil
 import threading
 import time
-import zlib
 
-MAX_ARCHIVE_BYTES = 20_000_000
-IMAGE_BYTES = 10_000_000
+MAX_ARCHIVE_BYTES = GITHUB_ISSUE_ARCHIVE_LIMIT
+IMAGE_BYTES = 16_000_000
 MAX_IMAGE_BYTES = 220_000
 _active = None
 
@@ -74,8 +85,14 @@ class Store:
         self._root_str = str(self.root)
         self._root_posix = self.root.as_posix()
         self.details = dict(details or {})
-        self.details.update(python=platform.python_version(), system=platform.platform(),
-                            processor=platform.processor(), started_at=time.time())
+        self.details.update(
+            component='cooking',
+            python=platform.python_version(),
+            system=platform.platform(),
+            processor=platform.processor(),
+            environment=collect_environment_metadata(),
+            started_at=time.time(),
+        )
         self.root.mkdir(parents=True,exist_ok=True)
         self.trace_file=(self.root/'trace.jsonl').open('ab')
         self.event_file=(self.root/'inputs.jsonl').open('ab')
@@ -86,6 +103,7 @@ class Store:
         self.lock = threading.Lock();self.jobs = queue.Queue(maxsize=2)
         self.dropped = Counter();self.counts = Counter();self.waits = Counter()
         self.labels = {};self.last_regular = 0;self.closed = False
+        self.archives = []
         self.thread = threading.Thread(target=self.encode, daemon=True);self.thread.start()
 
     def relative(self, path):
@@ -149,10 +167,10 @@ class Store:
     def offer_frame(self, path, frame):
         if self.closed:return
         name=Path(path).name
-        priority=2 if name.startswith('final') else 1 if ('diagnostic-' in name or 'transition-' in name) else 0
-        if priority==2:
+        if name.startswith('final'):
             self.save_final(path,frame)
             return
+        priority = 2 if '-stall' in name else 1 if ('diagnostic-' in name or 'transition-' in name) else 0
         now=time.monotonic()
         if not priority and now-self.last_regular<2:
             self.dropped['sampled_frames']+=1;return
@@ -204,7 +222,8 @@ class Store:
         if ratio<1:frame=cv2.resize(frame,None,fx=ratio,fy=ratio,interpolation=cv2.INTER_LINEAR)
         ok,data=encode_jpeg(frame, 92)
         if not ok:raise RuntimeError('Final result screenshot encoding failed')
-        name=self.relative(path);saved='round-screenshots/'+name+'.jpg'
+        name=self.relative(path)
+        saved='round-screenshots/'+normalize_jpeg_arcname(name)
         file=self.root/saved
         write_bytes(file, data.tobytes())
         with self.lock:
@@ -217,6 +236,13 @@ class Store:
             self.image_size+=len(data)
             self.media_order.pop(name,None);self.media_order[name]=time.monotonic()
             self.trim_images()
+
+    def _image_priority(self, name):
+        if name in self.final_images:
+            return self.final_images[name].get('priority', 2)
+        if name in self.images:
+            return self.images[name][1].get('priority', 0)
+        return 0
 
     def remove_image(self,name):
         self.media_order.pop(name,None)
@@ -231,7 +257,8 @@ class Store:
 
     def trim_images(self):
         while self.image_size>IMAGE_BYTES or len(self.media_order)>100:
-            self.remove_image(min(self.media_order,key=self.media_order.get))
+            victim=min(self.media_order,key=lambda name:(self._image_priority(name),self.media_order[name]))
+            self.remove_image(victim)
 
     def save_round(self,directory,report):
         import statistics
@@ -256,8 +283,16 @@ class Store:
                 self.details.update(device=report['inference']['backend'],inference=report['inference'])
         return row
 
+    def _cleanup_staged_files(self):
+        for name in ('trace.jsonl', 'inputs.jsonl', 'round-results.jsonl', 'model-check.json', 'result-check.json'):
+            (self.root / name).unlink(missing_ok=True)
+        for folder in ('round-screenshots', 'runs'):
+            target = self.root / folder
+            if target.is_dir():
+                shutil.rmtree(target, ignore_errors=True)
+
     def finish(self, error=None):
-        if self.closed:return
+        if self.closed:return self.archives[0] if self.archives else None
         with self.lock:
             self.closed=True
             self.trace_file.close();self.event_file.close();self.round_file.close()
@@ -265,108 +300,107 @@ class Store:
         self.root.mkdir(parents=True,exist_ok=True)
         if error:self.details['exception']=error
         self.details.update(ended_at=time.time(),mode='compact',archive_target_bytes=MAX_ARCHIVE_BYTES,
-                            log_retention='complete; persistent on-disk; never size-trimmed',
-                            round_retention='all result text; screenshots rotate oldest first',
-                            final_screenshot_retention='capacity-limited; oldest first',
+                            log_retention='critical inputs and round results kept in full; trace.jsonl bounded head+tail only if text exceeds 25 MB',
+                            round_retention='all result text; screenshots evict routine frames before anomaly and final frames',
+                            final_screenshot_retention='capacity-limited; protected ahead of routine frames',
                             archive_hard_limit_bytes=MAX_ARCHIVE_BYTES,
-                            overflow_policy='complete text split across bounded ZIP files',
+                            overflow_policy='single bounded ZIP capped at 25 MB',
                             final_screenshots=len(self.final_images),
                             rounds_recorded=self.round_count,
-                            screenshots='sampled game frames; no full video',
+                            screenshots='sampled game frames plus stall/anomaly/final evidence; no full video',
                             dropped=dict(self.dropped),actions=dict(self.counts),wait_reasons=dict(self.waits),
                             per_food=self.labels)
-        entries={}
+
+        entries = [
+            ArchiveEntry('inputs.jsonl', self.root / 'inputs.jsonl', tier=0, trimmable_text=False),
+            ArchiveEntry('round-results.jsonl', self.root / 'round-results.jsonl', tier=0, trimmable_text=False),
+            ArchiveEntry('trace.jsonl', self.root / 'trace.jsonl', tier=0, trimmable_text=True),
+        ]
         metadata_budget=1_000_000
         for path in sorted(self.root.rglob('*.json')):
             if path.name not in ('summary.json','version.json','capture-profile.json','model-check.json','result-check.json'):continue
             if path.stat().st_size>min(metadata_budget,128_000):continue
             try:data=json.dumps(self.scrub(json.loads(path.read_text(encoding='utf8'))),ensure_ascii=False,indent=2).encode('utf8')
             except (ValueError,OSError):continue
-            entries['metadata/'+self.relative(path)]=data;metadata_budget-=len(data)
+            entries.append(ArchiveEntry('metadata/'+self.relative(path), data, tier=0, compressible=True))
+            metadata_budget-=len(data)
         log=self.root/'launcher.log'
         if log.exists():
             with log.open('rb') as stream:
                 stream.seek(max(0,log.stat().st_size-128_000))
-                entries['launcher-tail.txt']=self.scrub(stream.read().decode('utf8','replace')).encode('utf8')
+                tail = self.scrub(stream.read().decode('utf8','replace')).encode('utf8')
+            entries.append(ArchiveEntry('launcher-tail.txt', tail, tier=0, compressible=True))
+
         for name in (*self.images,*self.final_images):
             self.media_order.setdefault(name,0)
-        pending=self.root/'diagnostic.pending'
-        output=self.root/('CollectCooking-'+self.root.name+'.zip')
-        while True:
-            index=dict(self.final_images)
-            for name,(data,info) in self.images.items():
-                index[name]={'file':'screenshots/'+name+'.jpg',**info}
-            self.details['dropped']=dict(self.dropped)
-            self.details['final_screenshots']=len(self.final_images)
-            entries['image-index.json']=json.dumps(index,ensure_ascii=False,indent=2).encode('utf8')
-            entries['diagnostic.json']=json.dumps(self.scrub(self.details),ensure_ascii=False,indent=2).encode('utf8')
-            with diagnostic_zip(pending) as archive:
-                for name in ('trace.jsonl','inputs.jsonl','round-results.jsonl'):
-                    archive.write(self.root/name,name)
-                for info in self.final_images.values():
-                    archive.write(self.root/info['file'],info['file'])
-                for name,(data,info) in self.images.items():
-                    archive.writestr(index[name]['file'],data)
-                for name,data in entries.items():archive.writestr(name,data)
-            if pending.stat().st_size<=MAX_ARCHIVE_BYTES:
-                pending.replace(output)
-                self.archives=[output]
-                return output
-            if self.media_order:
-                excess=pending.stat().st_size-MAX_ARCHIVE_BYTES+4096
-                removed=0
-                while self.media_order and removed<excess:
-                    name=min(self.media_order,key=self.media_order.get)
-                    removed+=self.final_images[name]['bytes'] if name in self.final_images else len(self.images[name][0])
-                    self.remove_image(name)
-                continue
-            return self.split_text_archives(output,pending,entries)
 
-    def split_text_archives(self,output,pending,entries):
-        limit=MAX_ARCHIVE_BYTES
-        chunk_bytes=max(1,(limit-2048)//2)
-        explanation=("Each ZIP is at most %d bytes. Extract all ZIPs into one folder. "
-                     "For NAME.parts/000001 etc., concatenate the numbered files "
-                     "in ascending order as raw bytes to reconstruct NAME exactly. "
-                     "Chunks may split a UTF-8 character or JSON line. Original "
-                     "complete JSONL files also remain in the session folder.\n" % limit).encode('utf8')
-        def pieces():
-            for name in ('trace.jsonl','inputs.jsonl','round-results.jsonl'):
-                path=self.root/name
-                size=path.stat().st_size
-                with path.open('rb') as stream:
-                    if size<=chunk_bytes:
-                        yield name,stream.read()
-                    else:
-                        number=0
-                        while data:=stream.read(chunk_bytes):
-                            number+=1;yield f'{name}.parts/{number:06d}',data
-            for name,data in {'ARCHIVES.txt':explanation,**entries}.items():
-                if len(data)<=chunk_bytes:yield name,data
-                else:
-                    for number,start in enumerate(range(0,len(data),chunk_bytes),1):
-                        yield f'{name}.parts/{number:06d}',data[start:start+chunk_bytes]
-        staged=[];archive=None;estimate=22
-        try:
-            for name,data in pieces():
-                cost=len(zlib.compress(data,6))+256+2*len(name.encode('utf8'))
-                if cost+22>limit:raise ValueError('Diagnostic ZIP limit too small')
-                if archive is None or estimate+cost>limit:
-                    if archive is not None:archive.close()
-                    path=self.root/f'diagnostic-part-{len(staged)+1:03d}.pending'
-                    staged.append(path)
-                    archive=diagnostic_zip(path)
-                    estimate=22
-                archive.writestr(name,data);estimate+=cost
-            if archive is not None:archive.close();archive=None
-            if any(path.stat().st_size>limit for path in staged):
-                raise RuntimeError('Diagnostic ZIP exceeded hard limit')
-            self.archives=[]
-            for number,path in enumerate(staged,1):
-                target=output if number==1 else output.with_name(output.stem+f'-part{number:03d}.zip')
-                path.replace(target);self.archives.append(target)
-            pending.unlink(missing_ok=True)
-            return output
-        finally:
-            if archive is not None:archive.close()
-            for path in staged:path.unlink(missing_ok=True)
+        arcname_to_key = {}
+        key_to_arcname = {}
+        for name, info in self.final_images.items():
+            arc = info['file']
+            arcname_to_key[arc] = name
+            key_to_arcname[name] = arc
+            order = float(self.media_order.get(name, 0.0)) + 1e6
+            entries.append(ArchiveEntry(arc, self.root / arc, tier=1, order=order, compressible=False))
+        for name, (data, info) in self.images.items():
+            arc = 'screenshots/' + normalize_jpeg_arcname(name)
+            arcname_to_key[arc] = name
+            key_to_arcname[name] = arc
+            prio = info.get('priority', 0)
+            tier = 1 if prio >= 1 else 2
+            order = float(self.media_order.get(name, 0.0)) + (5e5 if prio >= 2 else 0.0)
+            entries.append(ArchiveEntry(arc, data, tier=tier, order=order, compressible=False))
+
+        staged_target = staging_archive_path(self.root, 'cooking')
+        output = staged_target or (self.root / ('CollectCooking-' + self.root.name + '.zip'))
+
+        def finalize_manifest(kept, evicted, truncated):
+            kept_set = set(kept)
+            evicted_finals = sum(1 for arc in evicted if arcname_to_key.get(arc) in self.final_images)
+            dropped_snapshot = Counter(self.dropped)
+            if evicted:
+                dropped_snapshot['old_images'] += len(evicted)
+            if evicted_finals:
+                dropped_snapshot['old_final_images'] += evicted_finals
+            index = {}
+            for name, info in self.final_images.items():
+                if info['file'] in kept_set:
+                    index[name] = dict(info)
+            for name, (_data, info) in self.images.items():
+                arc = key_to_arcname[name]
+                if arc in kept_set:
+                    index[name] = {'file': arc, **info}
+            details_snapshot = dict(
+                self.details,
+                dropped=dict(dropped_snapshot),
+                final_screenshots=sum(1 for name in self.final_images if self.final_images[name]['file'] in kept_set),
+                truncated_text=truncated,
+            )
+            return [
+                ArchiveEntry('image-index.json', json.dumps(index, ensure_ascii=False, indent=2).encode('utf8'), tier=0, compressible=True),
+                ArchiveEntry('diagnostic.json', json.dumps(self.scrub(details_snapshot), ensure_ascii=False, indent=2).encode('utf8'), tier=0, compressible=True),
+            ]
+
+        result = build_bounded_diagnostic_zip(
+            output,
+            entries,
+            limit=MAX_ARCHIVE_BYTES,
+            compresslevel=1,
+            finalize_manifest=finalize_manifest,
+        )
+
+        for arc in result.evicted:
+            key = arcname_to_key.get(arc)
+            if key is not None:
+                self.remove_image(key)
+        self.details['dropped'] = dict(self.dropped)
+        self.details['final_screenshots'] = len(self.final_images)
+        self.details['truncated_text'] = result.truncated_text
+        self.archives = [output]
+
+        if staged_target is not None:
+            self._cleanup_staged_files()
+            prune_old_archives(output.parent)
+            if not any(self.root.iterdir()):
+                cleanup_staging_dir(self.root)
+        return output

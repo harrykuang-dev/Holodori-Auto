@@ -469,6 +469,8 @@ def prepare(game, notify, *, auto_refill=False, recorder=None):
             if recorder is not None:
                 recorder.event("match_started", rows=ready.rows, board=list(ready.board),
                                hands=[list(ready.blue), list(ready.orange)])
+                if hasattr(recorder, "save_keyframe"):
+                    recorder.save_keyframe("match_start", frame, rows=ready.rows)
             return frame, ready
         game.click(*CLICK[state])
         allowed.remove(state)
@@ -501,6 +503,8 @@ def play_match(game, frame, pos, notify, *, recorder=None):
     submit_retries = 0
     while True:
         if terminal(pos) is not None or not any(moves(pos)):
+            if recorder is not None and hasattr(recorder, "save_keyframe"):
+                recorder.save_keyframe("match_end", frame, rows=pos.rows)
             return wait_menu(game, endings, 32, stable_for=.7, recorder=recorder)
         if prefetched_result is not None and choose is _DEFAULT_CHOOSE:
             move = (choose(pos, history, notify, recorder=recorder, prefetched=prefetched_result)
@@ -665,6 +669,8 @@ def play_match(game, frame, pos, notify, *, recorder=None):
                 prefetcher.cancel()
             if recorder is not None:
                 recorder.event("match_ended", state=reply)
+                if hasattr(recorder, "save_keyframe"):
+                    recorder.save_keyframe("match_end", frame, rows=pos.rows)
             return reply
         if prefetcher is not None:
             if reply_window is None:

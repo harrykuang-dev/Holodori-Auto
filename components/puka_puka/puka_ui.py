@@ -10,6 +10,7 @@ import tkinter as tk
 from tkinter import ttk
 import webbrowser
 
+from holodori.diagnostic_io import diagnostics_dir
 from holodori.global_hotkey import GlobalHotkey
 from holodori.modules import BY_ID
 from holodori.physical_keys import canonical_hotkey, parse_stop_hotkey, shortcut_pressed
@@ -37,7 +38,7 @@ COPY = {
         '開發者模式說明',
         '對局期間會儲存棋盤辨識結果、標註每格機率的疊圖、近期畫面與耗時摘要，用於定位與排查異常；點擊「試算當前局面」時亦會將截圖與標註疊圖寫入磁碟。未開啟時不會寫入任何檔案，資料不會自動上傳。',
         '診斷資料位於：',
-        '每次對局會建立以日期時間命名的資料夾與 diagnostics.zip。如遇異常，可透過下方項目地址提交 GitHub issue，附上問題描述與診斷包。開啟開發者模式會增加效能負擔。',
+        '每次對局會建立單一以日期時間命名的診斷 ZIP（上限 25 MB）。如遇異常，可透過下方項目地址提交 GitHub issue，附上問題描述與診斷包。開啟開發者模式會增加效能負擔。',
         '項目地址：', '發生錯誤'),
     'English': (
         'Match limit', 'Completed: {done} / {target} rounds', 'Start', 'Stop', 'Ready', 'Switching to the game…',
@@ -51,7 +52,7 @@ COPY = {
         'Developer mode information',
         'Saves board recognition results, annotated confidence overlays, recent frames, and timing summaries during matches for troubleshooting. Clicking “Analyze Board” also saves screenshots and overlays to disk when enabled; when disabled, no files are written. Data is never uploaded automatically.',
         'Diagnostic files:',
-        'Each match creates a timestamped folder and diagnostics.zip. If a problem occurs, attach it to a GitHub issue via the project link below with a description. Developer mode adds processing overhead.',
+        'Each match creates a single dated ZIP (up to 25 MB). If a problem occurs, attach it to a GitHub issue via the project link below with a description. Developer mode adds processing overhead.',
         'Project:', 'Error'),
     '日本語': (
         '対局数の上限', '完了：{done} / {target} 回', '開始', '停止', '待機中', 'ゲームに切り替え中…',
@@ -65,7 +66,7 @@ COPY = {
         '開発者モードの説明',
         '対局中の盤面認識結果、各マスの確信度オーバーレイ、直近フレーム、処理時間の概要を保存します。有効時は「現局面を解析」でも画像とオーバーレイを保存します（無効時はファイルを一切保存しません）。自動アップロードは行いません。',
         '診断データの保存先：',
-        '実行ごとに日時付きフォルダーと diagnostics.zip を作成します。問題が発生した場合は、下記のプロジェクトから GitHub issue に状況と診断パックを添付してください。有効にすると処理負荷が増えます。',
+        '実行ごとに日時付きの単一 ZIP（上限 25 MB）を作成します。問題が発生した場合は、下記のプロジェクトから GitHub issue に状況と診断パックを添付してください。有効にすると処理負荷が増えます。',
         'プロジェクト：', 'エラー'),
     '한국어': (
         '대국 수 제한', '완료: {done} / {target} 라운드', '시작', '중지', '준비', '게임으로 전환 중…',
@@ -79,7 +80,7 @@ COPY = {
         '개발자 모드 안내',
         '대국 중 판면 인식 결과, 칸별 신뢰도 오버레이, 최근 프레임 및 처리 시간 요약을 저장합니다. 활성화 시 ‘현재 국면 분석’에서도 스크린샷과 오버레이를 저장하며, 비활성화 시 파일을 전혀 저장하지 않습니다. 자료는 자동으로 업로드되지 않습니다.',
         '진단 자료 위치:',
-        '실행마다 날짜와 시간이 포함된 폴더와 diagnostics.zip을 생성합니다. 문제가 생기면 아래 프로젝트 링크의 GitHub issue에 설명과 진단 파일을 첨부하세요. 활성화하면 처리 부하가 늘어납니다.',
+        '실행마다 날짜와 시간이 포함된 단일 ZIP(최대 25 MB)을 생성합니다. 문제가 생기면 아래 프로젝트 링크의 GitHub issue에 설명과 진단 파일을 첨부하세요. 활성화하면 처리 부하가 늘어납니다.',
         '프로젝트:', '오류'),
     'Indonesian': (
         'Batas pertandingan', 'Selesai: {done} / {target} ronde', 'Mulai', 'Berhenti', 'Siap', 'Beralih ke game…',
@@ -93,7 +94,7 @@ COPY = {
         'Penjelasan mode pengembang',
         'Menyimpan hasil pengenalan papan, overlay keyakinan beranotasi, frame terbaru, dan ringkasan waktu selama pertandingan untuk diagnosis masalah. Saat aktif, “Analisis Papan” juga menyimpan tangkapan layar dan overlay; saat nonaktif, tidak ada file yang disimpan. Data tidak diunggah otomatis.',
         'Lokasi data diagnostik:',
-        'Setiap sesi membuat folder bertanggal dan diagnostics.zip. Jika terjadi masalah, lampirkan pada issue GitHub melalui tautan proyek di bawah beserta penjelasannya. Mode pengembang menambah beban pemrosesan.',
+        'Setiap sesi membuat satu file ZIP bertanggal (maks. 25 MB). Jika terjadi masalah, lampirkan pada issue GitHub melalui tautan proyek di bawah beserta penjelasannya. Mode pengembang menambah beban pemrosesan.',
         'Proyek:', 'Kesalahan'),
     '简体中文': (
         '局数上限', '已完成：{done} / {target} 局', '开始', '停止', '等待开始', '正在切换到游戏…',
@@ -107,7 +108,7 @@ COPY = {
         '开发者模式说明',
         '对局期间会保存棋盘识别结果、标注每格概率的叠图、近期画面与耗时摘要，用于定位与排查异常；点击「试算当前局面」时也会将截图与标注叠图写入磁盘。未开启时不会写入任何文件，资料不会自动上传。',
         '诊断资料位于：',
-        '每次对局会建立以日期时间命名的文件夹与 diagnostics.zip。如遇异常，可通过下方项目地址提交 GitHub issue，附上问题描述与诊断包。开启开发者模式会增加性能负担。',
+        '每次对局会建立单一以日期时间命名的诊断 ZIP（上限 25 MB）。如遇异常，可通过下方项目地址提交 GitHub issue，附上问题描述与诊断包。开启开发者模式会增加性能负担。',
         '项目地址：', '发生错误'),
 }
 TEXT_FIELDS = (
@@ -260,8 +261,7 @@ def _format_source(source, lang):
 
 
 def _diagnostics_root() -> Path:
-    base = Path(os.environ.get('LOCALAPPDATA', str(Path.cwd())))
-    return base / 'Holodori-Auto' / 'puka_puka' / 'diagnostics'
+    return diagnostics_dir('puka_puka')
 
 
 def warmup_board_model():
@@ -649,8 +649,8 @@ class PukaPukaApp:
                     self.messages.put(('info', f"{tag} Move: {move_txt} ({src_txt}, depth={rec['depth']})"))
         else:
             self.messages.put(('info', ' | '.join(parts)))
-        if save_files and result.get('overlay'):
-            self.messages.put(('diagnostics_saved', str(result['overlay'])))
+        if save_files and (result.get('archive') or result.get('overlay')):
+            self.messages.put(('diagnostics_saved', str(result.get('archive') or result.get('overlay'))))
 
     def start(self):
         if (self.worker is not None or self.inspect_worker is not None

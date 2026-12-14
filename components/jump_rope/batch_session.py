@@ -16,6 +16,7 @@ import win32api
 import win32event
 import winerror
 
+from holodori.diagnostic_io import STAGING_PREFIX, diagnostics_dir
 from app_settings import parse_stop_hotkey
 from jump_rope_bot import BotConfig, JumpRopeBot
 from session_flow import wait_for_result_page
@@ -26,7 +27,7 @@ LOG = logging.getLogger('jump-rope-auto')
 
 
 def diagnostic_base() -> Path:
-    return Path(os.environ.get('LOCALAPPDATA', str(Path.cwd()))) / 'HololiveJumpRopeAuto' / 'sessions'
+    return diagnostics_dir('jump_rope')
 
 
 @dataclass(frozen=True)
@@ -100,7 +101,9 @@ class BatchSession:
         began = time.perf_counter_ns()
         try:
             if self.config.diagnostics:
-                self.directory = (self._base or diagnostic_base()) / datetime.now().strftime('%Y%m%d-%H%M%S-%f')
+                base_dir = self._base or diagnostic_base()
+                stamp = datetime.now().strftime('%Y%m%d-%H%M%S-%f')
+                self.directory = base_dir / f'{STAGING_PREFIX}{stamp}'
                 self.directory.mkdir(parents=True, exist_ok=False)
                 executable = Path(sys.executable) if getattr(sys, 'frozen', False) else None
                 manifest = {'app_version': APP_VERSION, 'round_limit': self.config.rounds,
@@ -118,7 +121,7 @@ class BatchSession:
                 self.diagnostics.event('model_identity', models=model_identity(Path(__file__).resolve().parent))
                 handler = DiagnosticLogHandler(self.diagnostics)
                 LOG.addHandler(handler); LOG.setLevel(logging.INFO)
-                self.notify('diagnostics', str(self.directory))
+                self.notify('diagnostics', str(base_dir))
             if duplicate:
                 raise RuntimeError('Another jump-rope controller is already running')
             if self._stopped():

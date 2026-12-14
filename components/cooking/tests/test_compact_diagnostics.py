@@ -55,7 +55,9 @@ class CompactDiagnostics(unittest.TestCase):
                 self.assertEqual(meta['actions']['food'],1600)
                 self.assertNotIn('old_trace_lines',meta['dropped'])
                 self.assertTrue(meta['dropped']['old_images'])
+                self.assertIn('environment',meta)
                 self.assertIn('runs/final.jpg',json.loads(archive.read('image-index.json')))
+                self.assertFalse(any(name.endswith('.jpg.jpg') for name in names))
                 text=archive.read('trace.jsonl').decode()
                 self.assertEqual(len(text.splitlines()),1600)
                 self.assertEqual(archive.read('trace.jsonl'),(root/'trace.jsonl').read_bytes())
@@ -99,64 +101,49 @@ class CompactDiagnostics(unittest.TestCase):
             self.assertEqual(json.loads((root/'trace.jsonl').read_bytes())['data']['decision'],1)
             self.assertFalse(list(root.glob('*.zip')))
 
-    def test_log_only_overflow_splits_valid_archives_without_losing_records(self):
-        with tempfile.TemporaryDirectory() as folder,patch.object(diagnostics,'MAX_ARCHIVE_BYTES',4096):
+    def test_log_only_overflow_produces_single_bounded_archive(self):
+        with tempfile.TemporaryDirectory() as folder,patch.object(diagnostics,'MAX_ARCHIVE_BYTES',8192):
             root=Path(folder);store=diagnostics.Store(root)
+            store.log(root/'inputs.jsonl',json.dumps({'click':1}))
             store.log(root/'decisions.jsonl',json.dumps({'data':os.urandom(20_000).hex()}))
             output=store.finish()
-            self.assertGreater(len(store.archives),1)
-            pieces={}
-            for path in store.archives:
-                self.assertLessEqual(path.stat().st_size,4096)
-                with zipfile.ZipFile(path) as archive:
-                    self.assertIsNone(archive.testzip())
-                    for name in archive.namelist():pieces[name]=archive.read(name)
-            restored=b''.join(pieces[name] for name in sorted(pieces) if name.startswith('trace.jsonl.parts/'))
-            self.assertEqual(restored,(root/'trace.jsonl').read_bytes())
-            self.assertEqual(json.loads(pieces['diagnostic.json'])['archive_hard_limit_bytes'],4096)
+            self.assertEqual(len(store.archives),1)
+            self.assertLessEqual(output.stat().st_size,8192)
+            with zipfile.ZipFile(output) as archive:
+                self.assertIsNone(archive.testzip())
+                meta=json.loads(archive.read('diagnostic.json'))
+                self.assertEqual(meta['archive_hard_limit_bytes'],8192)
+                self.assertIn('trace.jsonl',meta['truncated_text'])
+                self.assertEqual(archive.read('inputs.jsonl'),(root/'inputs.jsonl').read_bytes())
 
-    def test_archive_budget_removes_oldest_screenshots_before_any_logs(self):
+    def test_archive_budget_preserves_high_priority_screenshots_over_routine(self):
         with tempfile.TemporaryDirectory() as folder,patch.object(diagnostics,'MAX_ARCHIVE_BYTES',20_000):
             root=Path(folder);store=diagnostics.Store(root)
             store.log(root/'inputs.jsonl','{"click":1}')
-            store.images['old']=(os.urandom(14_000),{'priority':2})
-            store.images['new']=(os.urandom(14_000),{'priority':0})
+            store.images['stall']=(os.urandom(12_000),{'priority':2})
+            store.media_order['stall']=1.0
+            store.images['routine']=(os.urandom(12_000),{'priority':0})
+            store.media_order['routine']=2.0
             output=store.finish()
             self.assertLessEqual(output.stat().st_size,20_000)
             with zipfile.ZipFile(output) as archive:
                 index=json.loads(archive.read('image-index.json'))
-                self.assertNotIn('old',index);self.assertIn('new',index)
-                self.assertNotIn('screenshots/old.jpg',archive.namelist())
-                self.assertIn('screenshots/new.jpg',archive.namelist())
+                self.assertIn('stall',index);self.assertNotIn('routine',index)
+                self.assertIn('screenshots/stall.jpg',archive.namelist())
+                self.assertNotIn('screenshots/routine.jpg',archive.namelist())
                 self.assertEqual(archive.read('inputs.jsonl'),(root/'inputs.jsonl').read_bytes())
 
-    def test_real_twenty_mb_limit_keeps_incompressible_text_in_bounded_volumes(self):
-        import hashlib
-        with tempfile.TemporaryDirectory() as folder:
+    def test_image_memory_limit_evicts_routine_before_stall_evidence(self):
+        with tempfile.TemporaryDirectory() as folder,patch.object(diagnostics,'IMAGE_BYTES',1800):
             root=Path(folder);store=diagnostics.Store(root)
-            store.log(root/'decisions.jsonl',json.dumps({'detail':os.urandom(19_000_000).hex()}))
-            expected=hashlib.sha256((root/'trace.jsonl').read_bytes()).digest()
-            store.finish()
-            self.assertGreater(len(store.archives),1)
-            restored=hashlib.sha256()
-            for path in store.archives:
-                self.assertLessEqual(path.stat().st_size,20_000_000)
-                with zipfile.ZipFile(path) as archive:
-                    self.assertIsNone(archive.testzip())
-                    for name in archive.namelist():
-                        if name.startswith('trace.jsonl.parts/'):
-                            restored.update(archive.read(name))
-            self.assertEqual(restored.digest(),expected)
-
-    def test_image_memory_limit_evicts_oldest_regardless_of_priority(self):
-        with tempfile.TemporaryDirectory() as folder,patch.object(diagnostics,'IMAGE_BYTES',1000):
-            root=Path(folder);store=diagnostics.Store(root)
-            store.images['old']=(b'x'*1000,{'priority':2});store.image_size=1000
-            store.media_order['old']=0
-            store.offer_frame(root/'new-diagnostic.png',np.zeros((32,32,3),np.uint8))
+            store.images['stall-early']=(b's'*900,{'priority':2});store.media_order['stall-early']=1.0
+            store.images['routine-mid']=(b'r'*900,{'priority':0});store.media_order['routine-mid']=2.0
+            store.image_size=1800
+            store.offer_frame(root/'frame-00010-stall.jpg',np.zeros((32,32,3),np.uint8))
             store.jobs.join();store.finish()
-            self.assertNotIn('old',store.images)
-            self.assertIn('new-diagnostic.png',store.images)
+            self.assertIn('stall-early',store.images)
+            self.assertIn('frame-00010-stall.jpg',store.images)
+            self.assertNotIn('routine-mid',store.images)
 
     def test_model_load_failure_still_produces_issue_bundle_without_game_input(self):
         with tempfile.TemporaryDirectory() as folder:

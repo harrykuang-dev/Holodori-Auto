@@ -505,9 +505,11 @@ class HDRCaptureTests(unittest.TestCase):
                 ):
                     live_res = puka_diag.capture_and_inspect_live(base=tmp_path / 'puka_live', save_files=True)
                 self.assertTrue(live_res['saved'])
-                for fname in ('frame.jpg', 'overlay.jpg'):
-                    decoded = cv2.imread(str(live_res['directory'] / fname))
-                    assert_matches_sdr(f'puka_live:{fname}', decoded, check_white=(fname == 'frame.jpg'))
+                self.assertTrue(live_res['archive'].is_file())
+                with zipfile.ZipFile(live_res['archive']) as zf:
+                    for fname in ('frame.jpg', 'overlay.jpg'):
+                        decoded = cv2.imdecode(np.frombuffer(zf.read(fname), np.uint8), cv2.IMREAD_COLOR)
+                        assert_matches_sdr(f'puka_live:{fname}', decoded, check_white=(fname == 'frame.jpg'))
 
 
 if __name__ == '__main__':

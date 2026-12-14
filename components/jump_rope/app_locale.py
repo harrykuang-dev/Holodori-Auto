@@ -49,8 +49,8 @@ TEXT = {'en': {'title': 'Auto Jump Rope',
         'hotkey_error': 'Could not register {key}; choose another start shortcut or use the Start '
                         'button.',
         'help_location': 'Diagnostic files:',
-        'help_usage': 'If a problem occurs, open an issue at the project '
-                      'link below and attach diagnostics.zip from this run with a description. Developer '
+        'help_usage': 'Each run creates a single dated ZIP (up to 25 MB). If a problem occurs, open an issue at the project '
+                      'link below and attach that ZIP with a description. Developer '
                       'mode increases processing overhead.',
         'help_project': 'Project:'},
  'zh-TW': {'title': '自動跳繩',
@@ -98,8 +98,8 @@ TEXT = {'en': {'title': 'Auto Jump Rope',
            'diagnostic_error': '診斷打包失敗：{error}；本機資料：{path}',
            'hotkey_error': '無法註冊 {key}；請更換開始快捷鍵，或使用開始按鈕。',
            'help_location': '診斷資料位於：',
-           'help_usage': '如遇異常，可透過下方項目地址提交 '
-                         'Issue，並提供問題描述及本次執行的 diagnostics.zip。開啟開發者模式會增加效能負擔。',
+           'help_usage': '每次執行會建立單一以日期時間命名的診斷 ZIP（上限 25 MB）。如遇異常，可透過下方項目地址提交 '
+                         'Issue，並提供問題描述及該 ZIP。開啟開發者模式會增加效能負擔。',
            'help_project': '項目地址：'},
  'zh-CN': {'title': '自动跳绳',
            'instructions': '先进入游戏跳绳画面，再点击“开始”\n建议选用深色、短发、装饰少的角色',
@@ -146,8 +146,8 @@ TEXT = {'en': {'title': 'Auto Jump Rope',
            'diagnostic_error': '诊断打包失败：{error}；本机资料：{path}',
            'hotkey_error': '无法注册 {key}；请更换开始快捷键，或使用开始按钮。',
            'help_location': '诊断资料位于：',
-           'help_usage': '如遇异常，可通过下方项目地址提交 '
-                         'Issue，并提供问题描述及本次运行的 diagnostics.zip。开启开发者模式会增加性能负担。',
+           'help_usage': '每次运行会建立单一以日期时间命名的诊断 ZIP（上限 25 MB）。如遇异常，可通过下方项目地址提交 '
+                         'Issue，并提供问题描述及该 ZIP。开启开发者模式会增加性能负担。',
            'help_project': '项目地址：'},
  'ja': {'title': '自動なわとび',
         'instructions': 'ゲームのなわとび画面を開いてから「開始」を押してください。\n'
@@ -195,7 +195,7 @@ TEXT = {'en': {'title': 'Auto Jump Rope',
         'diagnostic_error': '診断の作成に失敗：{error}。保存先：{path}',
         'hotkey_error': '{key} を登録できません。別の開始キーか開始ボタンを使ってください。',
         'help_location': '診断データの保存先：',
-        'help_usage': '不具合があれば、下記プロジェクトのIssueに状況と今回の diagnostics.zip を添えて報告してください。開発者モードでは処理負荷が増加します。',
+        'help_usage': '実行ごとに日時付きの単一 ZIP（上限 25 MB）を作成します。不具合があれば、下記プロジェクトのIssueに状況と診断 ZIP を添えて報告してください。開発者モードでは処理負荷が増加します。',
         'help_project': 'プロジェクト：'},
  'ko': {'title': '자동 줄넘기',
         'instructions': '게임의 줄넘기 화면을 연 다음 시작을 누르세요.\n'
@@ -243,8 +243,8 @@ TEXT = {'en': {'title': 'Auto Jump Rope',
         'diagnostic_error': '진단 압축 실패: {error}. 로컬 파일: {path}',
         'hotkey_error': '{key} 등록 실패. 다른 시작 단축키나 시작 버튼을 사용하세요.',
         'help_location': '진단 자료 위치:',
-        'help_usage': '문제가 발생하면 아래 프로젝트의 Issue에 '
-                      '문제 설명과 이번 실행의 diagnostics.zip을 첨부하세요. 개발자 모드는 처리 부하를 증가시킵니다.',
+        'help_usage': '실행마다 날짜와 시간이 포함된 단일 ZIP(최대 25 MB)을 만듭니다. 문제가 발생하면 아래 프로젝트의 Issue에 '
+                      '문제 설명과 해당 ZIP을 첨부하세요. 개발자 모드는 처리 부하를 증가시킵니다.',
         'help_project': '프로젝트:'},
  'id': {'title': 'Lompat Tali Otomatis',
         'instructions': 'Buka layar permainan lompat tali, lalu pilih Mulai.\n'
@@ -294,8 +294,8 @@ TEXT = {'en': {'title': 'Auto Jump Rope',
         'hotkey_error': 'Tidak dapat mendaftarkan {key}; pilih tombol mulai lain atau gunakan '
                         'tombol Mulai.',
         'help_location': 'Lokasi data diagnostik:',
-        'help_usage': 'Jika ada masalah, buka Issue melalui tautan proyek '
-                      'di bawah dengan deskripsi masalah dan diagnostics.zip dari proses tersebut. Mode pengembang '
+        'help_usage': 'Setiap sesi membuat satu file ZIP bertanggal (maks. 25 MB). Jika ada masalah, buka Issue melalui tautan proyek '
+                      'di bawah dengan deskripsi masalah dan ZIP tersebut. Mode pengembang '
                       'menambah beban pemrosesan.',
         'help_project': 'Proyek:'}}
 

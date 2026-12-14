@@ -99,14 +99,18 @@ def test_zero_frame_session_has_zip_or_preserves_files(tmp_path,monkeypatch,fail
  if failure=='model':
   with pytest.raises(RuntimeError):session.run()
  else:session.run()
- content=json.loads((session.directory/'diagnostics.json').read_text(encoding='utf-8'))
+ if failure!='pack':
+  archive=session.diagnostics.archive
+  assert archive.is_file() and not session.directory.exists()
+  with zipfile.ZipFile(archive) as z:
+   assert z.testzip() is None and z.namelist()==['diagnostics.json']
+   content=json.loads(z.read('diagnostics.json'))
+ else:
+  content=json.loads((session.directory/'diagnostics.json').read_text(encoding='utf-8'))
+  assert session.stop_reason=='focus_lost'
  assert content['system']['mock_inventory']
  assert content['events'][-1]['type']=='session_finished'
  if failure=='model':assert 'initialization failed' in content['events'][-1]['error']['message']
- if failure!='pack':
-  with zipfile.ZipFile(session.directory/'diagnostics.zip') as z:
-   assert z.testzip() is None and z.namelist()==['diagnostics.json']
- else:assert session.stop_reason=='focus_lost'
 
 def test_budget_shared_across_real_session_rounds(state,tmp_path,monkeypatch):
  import batch_session as b

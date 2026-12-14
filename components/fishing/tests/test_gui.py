@@ -40,7 +40,7 @@ class GuiConfigurationTests(unittest.TestCase):
     def test_diagnostic_path_follows_each_local_windows_account(self):
         for local in ('C:/Users/Alice/AppData/Local','D:/Profiles/Bob/AppData/Local'):
             with self.subTest(local=local),mock.patch.dict(os.environ,{'LOCALAPPDATA':local}):
-                self.assertEqual(FishingApp.diagnostic_base(),Path(local)/'HololiveFishingAuto'/'sessions')
+                self.assertEqual(FishingApp.diagnostic_base(),Path(local)/'Holodori-Auto'/'diagnostics'/'fishing')
 
     def test_press_rearms_if_windows_button_was_released_externally(self):
         mouse = auto_fishing.MouseController.__new__(auto_fishing.MouseController)

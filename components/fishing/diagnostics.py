@@ -1,4 +1,14 @@
-from holodori.diagnostic_io import diagnostic_zip, encode_jpeg, lower_thread_priority
+from holodori.diagnostic_io import (
+    ArchiveEntry,
+    GITHUB_ISSUE_ARCHIVE_LIMIT,
+    build_bounded_diagnostic_zip,
+    cleanup_staging_dir,
+    collect_environment_metadata,
+    encode_jpeg,
+    lower_thread_priority,
+    prune_old_archives,
+    staging_archive_path,
+)
 from collections import deque
 from pathlib import Path
 import json
@@ -9,6 +19,7 @@ import zipfile
 import cv2
 
 
+ARCHIVE_LIMIT = GITHUB_ISSUE_ARCHIVE_LIMIT
 IMAGE_LIMIT = 192 * 1024
 IMAGE_COUNT = 64
 TRACE_LIMIT = 4 * 1024 * 1024
@@ -125,7 +136,7 @@ class DiagnosticWriter:
                 self.dropped += len(self._jobs)
                 self._jobs.clear()
 
-    def close(self, timeout=5.):
+    def close(self, timeout=5., *, limit=ARCHIVE_LIMIT):
         if self.archive is not None:
             return self.archive
         with self._condition:
@@ -135,39 +146,75 @@ class DiagnosticWriter:
         if self._thread.is_alive():
             self.error = 'Diagnostic worker did not finish within 5 seconds; ZIP was not created'
             return None
-        manifest = {
-            'format': 1, 'version': '1.1.2', 'image_max_bytes': IMAGE_LIMIT,
+        base_manifest = {
+            'format': 2, 'component': 'fishing', 'version': '1.1.2',
+            'environment': collect_environment_metadata(),
+            'archive_limit_bytes': limit,
+            'image_max_bytes': IMAGE_LIMIT,
             'image_max_width': 1280, 'retained_image_limit': IMAGE_COUNT,
             'images_written': self.written, 'queued_frames_dropped': self.dropped,
             'max_image_write_ms': round(self.max_write_ms, 2), 'error': self.error,
             'runtime_error': self.runtime_error,
             'coordinates': 'trace and annotations refer to original client pixels before JPEG resize',
-            'retention': 'last 64 event images plus latest; last two 4 MiB trace segments',
+            'retention': 'last 64 event images plus latest; last two 4 MiB trace segments; single ZIP capped at 25 MB',
             'video': 'game.mp4 is optional and excluded from the diagnostic ZIP',
             'live_success_claim': False,
         }
-        (self.directory/'diagnostics.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding='utf-8')
-        paths = [*self._retained, self.directory/'latest.jpg',
-                 self.directory/'trace.previous.csv', self.directory/'trace.csv',
-                 self.directory/'diagnostics.json', self.directory/'startup.log']
-        paths = list(dict.fromkeys(paths))
-        output = self.directory/('diagnostics-'+time.strftime('%Y-%m-%d_%H-%M-%S')+'.zip')
-        temporary = output.with_suffix('.zip.tmp')
-        with diagnostic_zip(temporary) as archive:
-            for path in paths:
-                if path.is_file():
-                    archive.write(path, path.name,
-                                  compress_type=zipfile.ZIP_STORED if path.suffix == '.jpg' else zipfile.ZIP_DEFLATED)
-        with zipfile.ZipFile(temporary) as archive:
-            if archive.testzip() is not None:
-                raise OSError('Diagnostic ZIP failed CRC validation; originals retained')
-        temporary.replace(output)
+        manifest_path = self.directory/'diagnostics.json'
+        manifest_path.write_text(json.dumps(base_manifest, ensure_ascii=False, indent=2), encoding='utf-8')
+
+        entries = []
+        for name, trimmable in (('startup.log', False), ('trace.previous.csv', True), ('trace.csv', True)):
+            path = self.directory / name
+            if path.is_file():
+                entries.append(ArchiveEntry(name, path, tier=0, trimmable_text=trimmable))
+
+        seen_images = set()
+        for idx, path in enumerate(self._retained):
+            if path.is_file() and path.name not in seen_images:
+                seen_images.add(path.name)
+                lower = path.name.lower()
+                tier = 1 if ('error' in lower or 'tracking_lost' in lower or 'retry' in lower) else 2
+                entries.append(ArchiveEntry(path.name, path, tier=tier, order=float(idx), compressible=False))
+        latest = self.directory / 'latest.jpg'
+        if latest.is_file() and latest.name not in seen_images:
+            entries.append(ArchiveEntry('latest.jpg', latest, tier=1, order=1e9, compressible=False))
+
+        staged_target = staging_archive_path(self.directory, 'fishing')
+        output = staged_target or (self.directory / ('diagnostics-' + time.strftime('%Y-%m-%d_%H-%M-%S') + '.zip'))
+
+        def finalize_manifest(kept, evicted, truncated):
+            final_manifest = dict(
+                base_manifest,
+                retained_images=len(kept),
+                evicted_images=len(evicted),
+                truncated_text=truncated,
+            )
+            payload = json.dumps(final_manifest, ensure_ascii=False, indent=2).encode('utf-8')
+            manifest_path.write_bytes(payload)
+            return [ArchiveEntry('diagnostics.json', payload, tier=0, compressible=True)]
+
+        def open_zip(path):
+            return zipfile.ZipFile(path, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=1)
+
+        build_bounded_diagnostic_zip(
+            output,
+            entries,
+            limit=limit,
+            compresslevel=1,
+            finalize_manifest=finalize_manifest,
+            zip_factory=open_zip,
+        )
         self.archive = output
         if not self.error:
-            try:
-                cleanup_archived_files(output)
-            except OSError as exc:
-                self.error = str(exc)
+            if staged_target is not None:
+                cleanup_staging_dir(self.directory)
+                prune_old_archives(output.parent)
+            else:
+                try:
+                    cleanup_archived_files(output)
+                except OSError as exc:
+                    self.error = str(exc)
         return output
 
 

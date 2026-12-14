@@ -73,7 +73,7 @@ UI['繁體中文'].update(
     developer='開發者模式', developer_help='開發者模式說明', burst_tray='完成1道後結束',
     diagnostic_body='會儲存辨識結果、點擊時序、部分遊戲截圖及效能摘要，用於定位與排查異常。資料不會自動上傳。',
     diagnostic_folder='診斷資料位於：',
-    diagnostic_detail='每次執行會建立以日期時間命名的 ZIP。如遇異常，可透過下方項目地址提交 GitHub issue，附上問題描述與診斷包。開啟開發者模式會增加效能負擔。',
+    diagnostic_detail='每次執行會建立單一以日期時間命名的診斷 ZIP（上限 25 MB）。如遇異常，可透過下方項目地址提交 GitHub issue，附上問題描述與診斷包。開啟開發者模式會增加效能負擔。',
     project='項目地址：', diagnostic_saved='診斷包已儲存：{path}', diagnostic_error='無法儲存診斷包：{error}',
 )
 UI['简体中文'].update(
@@ -84,7 +84,7 @@ UI['简体中文'].update(
     developer='开发者模式', developer_help='开发者模式说明', burst_tray='完成1道后结束',
     diagnostic_body='会保存识别结果、点击时序、部分游戏截图及性能摘要，用于定位与排查异常。资料不会自动上传。',
     diagnostic_folder='诊断资料位于：',
-    diagnostic_detail='每次运行会建立以日期时间命名的 ZIP。如遇异常，可通过下方项目地址提交 GitHub issue，附上问题描述与诊断包。开启开发者模式会增加性能负担。',
+    diagnostic_detail='每次运行会建立单一以日期时间命名的诊断 ZIP（上限 25 MB）。如遇异常，可通过下方项目地址提交 GitHub issue，附上问题描述与诊断包。开启开发者模式会增加性能负担。',
     project='项目地址：', diagnostic_saved='诊断包已保存：{path}', diagnostic_error='无法保存诊断包：{error}',
 )
 UI['English'].update(
@@ -95,7 +95,7 @@ UI['English'].update(
     developer='Developer mode', developer_help='Developer mode information', burst_tray='End after 1 dish',
     diagnostic_body='Saves recognition results, click timing, selected game screenshots and performance summaries for troubleshooting. Data is not uploaded automatically.',
     diagnostic_folder='Diagnostic files:',
-    diagnostic_detail='Each run creates a dated ZIP. If a problem occurs, attach it to a GitHub issue with a description. Developer mode adds processing overhead.',
+    diagnostic_detail='Each run creates a single dated ZIP (up to 25 MB). If a problem occurs, attach it to a GitHub issue with a description. Developer mode adds processing overhead.',
     project='Project:', diagnostic_saved='Diagnostic ZIP saved: {path}', diagnostic_error='Could not save diagnostic ZIP: {error}',
 )
 UI['日本語'].update(
@@ -106,7 +106,7 @@ UI['日本語'].update(
     developer='開発者モード', developer_help='開発者モードの説明', burst_tray='1品完成後に終了',
     diagnostic_body='問題の調査用に認識結果、クリックのタイミング、一部のゲーム画像、処理時間の概要を保存します。自動アップロードは行いません。',
     diagnostic_folder='診断データの保存先：',
-    diagnostic_detail='実行ごとに日時付きの ZIP を作成します。問題が発生した場合は、下記の GitHub issue に状況と診断 ZIP を添付してください。有効にすると処理負荷が増えます。',
+    diagnostic_detail='実行ごとに日時付きの単一 ZIP（上限 25 MB）を作成します。問題が発生した場合は、下記の GitHub issue に状況と診断 ZIP を添付してください。有効にすると処理負荷が増えます。',
     project='プロジェクト：', diagnostic_saved='診断 ZIP を保存しました：{path}', diagnostic_error='診断 ZIP を保存できません：{error}',
 )
 UI['한국어'].update(
@@ -117,7 +117,7 @@ UI['한국어'].update(
     developer='개발자 모드', developer_help='개발자 모드 안내', burst_tray='1요리 완료 후 종료',
     diagnostic_body='문제 진단을 위해 인식 결과, 클릭 시점, 일부 게임 화면과 성능 요약을 저장합니다. 자료는 자동으로 업로드되지 않습니다.',
     diagnostic_folder='진단 자료 위치:',
-    diagnostic_detail='실행마다 날짜와 시간이 포함된 ZIP을 만듭니다. 문제가 생기면 아래 GitHub issue에 설명과 진단 ZIP을 첨부하세요. 활성화하면 처리 부하가 늘어납니다.',
+    diagnostic_detail='실행마다 날짜와 시간이 포함된 단일 ZIP(최대 25 MB)을 만듭니다. 문제가 생기면 아래 GitHub issue에 설명과 진단 ZIP을 첨부하세요. 활성화하면 처리 부하가 늘어납니다.',
     project='프로젝트:', diagnostic_saved='진단 ZIP 저장됨: {path}', diagnostic_error='진단 ZIP 저장 실패: {error}',
 )
 UI['Indonesian'].update(
@@ -128,7 +128,7 @@ UI['Indonesian'].update(
     developer='Mode pengembang', developer_help='Penjelasan mode pengembang', burst_tray='Akhiri setelah 1 hidangan',
     diagnostic_body='Menyimpan hasil pengenalan, waktu klik, sebagian tangkapan layar game, dan ringkasan performa untuk mendiagnosis masalah. Data tidak diunggah otomatis.',
     diagnostic_folder='Lokasi data diagnostik:',
-    diagnostic_detail='Setiap sesi membuat ZIP bertanggal. Jika terjadi masalah, lampirkan ZIP dan penjelasannya pada issue GitHub di bawah. Mode ini menambah beban pemrosesan.',
+    diagnostic_detail='Setiap sesi membuat satu file ZIP bertanggal (maks. 25 MB). Jika terjadi masalah, lampirkan ZIP dan penjelasannya pada issue GitHub di bawah. Mode ini menambah beban pemrosesan.',
     project='Proyek:', diagnostic_saved='ZIP diagnostik disimpan: {path}', diagnostic_error='Gagal menyimpan ZIP diagnostik: {error}',
 )
 for language,prompt in {

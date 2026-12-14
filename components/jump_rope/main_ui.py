@@ -584,7 +584,7 @@ class JumpRopeApp:
             self.help_dialog = None
 
     def diagnostics_directory(self):
-        return self.session.directory if self.session and self.session.directory else diagnostic_base()
+        return diagnostic_base()
 
     def open_diagnostics(self):
         directory = self.diagnostics_directory()

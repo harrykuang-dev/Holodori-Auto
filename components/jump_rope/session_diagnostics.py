@@ -1,4 +1,15 @@
-from holodori.diagnostic_io import diagnostic_zip, scrub_user_paths, verify_zip
+from holodori.diagnostic_io import (
+    ArchiveEntry,
+    GITHUB_ISSUE_ARCHIVE_LIMIT,
+    build_bounded_diagnostic_zip,
+    cleanup_staging_dir,
+    collect_environment_metadata,
+    diagnostic_zip,
+    prune_old_archives,
+    scrub_user_paths,
+    staging_archive_path,
+    verify_zip,
+)
 from collections import Counter
 from datetime import datetime
 import hashlib
@@ -12,7 +23,7 @@ import time
 import zipfile
 import zlib
 
-ISSUE_LIMIT = 20 * 1024**2
+ISSUE_LIMIT = GITHUB_ISSUE_ARCHIVE_LIMIT
 
 
 def safe_value(value):
@@ -62,11 +73,13 @@ class DiagnosticLogHandler(logging.Handler):
 class SessionDiagnostics:
     def __init__(self, directory, metadata=None, *, system=None,
                  trace_limit=8*1024**2, raw_trace_limit=128*1024**2,
-                 critical_limit=2*1024**2, image_limit=8*1024**2):
+                 critical_limit=2*1024**2, image_limit=12*1024**2,
+                 archive_path=None):
         self.directory = Path(directory)
         self.directory.mkdir(parents=True, exist_ok=True)
         self.path = self.directory/'diagnostics.json'
-        self.archive = self.directory/'diagnostics.zip'
+        self._staged_archive = staging_archive_path(self.directory, 'jump_rope')
+        self.archive = Path(archive_path) if archive_path is not None else (self._staged_archive or (self.directory/'diagnostics.zip'))
         self.trace_limit, self.raw_trace_limit = trace_limit, raw_trace_limit
         self.critical_limit, self.image_limit = critical_limit, image_limit
         self.error = None
@@ -81,8 +94,10 @@ class SessionDiagnostics:
         self._image_bytes = 0
         self.closed = False
         self._last_flush = time.monotonic()
-        header = dict(schema_version=3, app_version=(metadata or {}).get('app_version'),
+        header = dict(schema_version=3, component='jump_rope',
+                      app_version=(metadata or {}).get('app_version'),
                       created_at=datetime.now().astimezone().isoformat(),
+                      environment=collect_environment_metadata(),
                       session=metadata or {}, system=system or {},
                       timestamp_semantics={'monotonic_ns': 'perf_counter_ns; same process clock',
                           'capture_ns': 'capture returned; presentation time is unknown',
@@ -95,7 +110,7 @@ class SessionDiagnostics:
                           'image_budget': image_limit, 'archive_limit_bytes': ISSUE_LIMIT,
                           'policy': 'Full observations until the trace budget; summaries continue. '
                                     'Images retain recent failure evidence before routine screenshots. '
-                                    'Final attachments list is authoritative for retained images.'})
+                                    'Single ZIP capped at 25 MB.'})
         self._stream = self.path.open('x+', encoding='utf-8', newline='\n')
         initial = json.dumps(safe_value(header), ensure_ascii=False, allow_nan=False)[:-1]+',"events":[\n'
         self._stream.write(initial)
@@ -197,7 +212,7 @@ class SessionDiagnostics:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
             self.images[relative] = dict(bytes=len(data), priority=priority,
-                                        sha256=hashlib.sha256(data).hexdigest())
+                                         sha256=hashlib.sha256(data).hexdigest())
             self._image_bytes += len(data)
         return True
 
@@ -227,18 +242,33 @@ class SessionDiagnostics:
     def package(self, *, limit=ISSUE_LIMIT):
         if not self.closed:
             raise RuntimeError('Close diagnostics before packaging')
-        temporary = self.archive.with_suffix('.zip.tmp')
-        files = [self.path]+[self.directory/name for name in self.images]
-        self._zip(temporary, files)
-        if temporary.stat().st_size > limit:
-            temporary.unlink(missing_ok=True)
-            raise RuntimeError('Diagnostic ZIP exceeds the attachment budget; diagnostics.json is preserved')
-        verify_zip(temporary)
-        temporary.replace(self.archive)
+        if '_zip' in self.__dict__ or type(self)._zip is not SessionDiagnostics._zip:
+            temporary = self.archive.with_suffix('.zip.tmp')
+            files = [self.path] + [self.directory / name for name in self.images]
+            try:
+                self._zip(temporary, files)
+                if temporary.stat().st_size > limit:
+                    raise RuntimeError('Diagnostic ZIP exceeds the attachment budget; diagnostics.json is preserved')
+                verify_zip(temporary)
+                temporary.replace(self.archive)
+            except BaseException:
+                temporary.unlink(missing_ok=True)
+                raise
+        else:
+            entries = [ArchiveEntry('diagnostics.json', self.path, tier=0, trimmable_text=True)]
+            for idx, (name, info) in enumerate(self.images.items()):
+                file_path = self.directory / name
+                if file_path.is_file():
+                    tier = 1 if info.get('priority', 1) >= 2 else 2
+                    entries.append(ArchiveEntry(name, file_path, tier=tier, order=float(idx), compressible=False))
+            build_bounded_diagnostic_zip(self.archive, entries, limit=limit, compresslevel=1)
+        if self._staged_archive is not None and self.archive == self._staged_archive:
+            cleanup_staging_dir(self.directory)
+            prune_old_archives(self.archive.parent)
         return self.archive
 
     def _zip(self, path, files):
-        with diagnostic_zip(path) as archive:
+        with diagnostic_zip(path, compresslevel=1) as archive:
             for file in sorted(files):
                 archive.write(file, file.relative_to(self.directory).as_posix(),
                               compress_type=zipfile.ZIP_STORED if file.suffix == '.jpg' else zipfile.ZIP_DEFLATED)

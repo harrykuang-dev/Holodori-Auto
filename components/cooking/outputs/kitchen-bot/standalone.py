@@ -105,6 +105,14 @@ class Desktop:
             mouse_button(False, user32=self.u)
         self.last_click_profile={'cursor_move_started':cursor_started,'mouse_down_dispatch_started':mouse_down_started,'mouse_up_completed':time.monotonic()}
         return True
+    def park_cursor(self,x,y,*,capture_rect):
+        if self.should_stop() or not self.capture_rect_current(capture_rect):return False
+        if not 0<=x<self.w or not 0<=y<self.h:return False
+        ox,oy,_,_=capture_rect
+        point=(ox+x,oy+y)
+        if not point_belongs_to_window(self.hwnd, point):return False
+        move_cursor(point,user32=self.u)
+        return True
     def close(self):
         self._capture.close()
 
@@ -147,7 +155,7 @@ def play(args,model,autostart=False,status_callback=None):
     planner = Planner(burst_after_dish=args.burst_after_dish)
     print('Ready. Focus the game at its Order screen, then press F8. F8 pauses; Escape exits.',flush=True)
     print('Recording/log directory: '+str(directory.resolve()),flush=True)
-    paused=not autostart;fresh_after=time.monotonic();number=0;last_report=0;last_frame=None;started=time.monotonic() if autostart else None;natural_end=False;last_lossless=0
+    paused=not autostart;fresh_after=time.monotonic();number=0;last_report=0;last_frame=None;started=time.monotonic() if autostart else None;natural_end=False;last_lossless=0;wait_streak=0
     last_click_timestamp=None
     if autostart:print('Continuing the next game automatically.',flush=True)
     if status_callback:status_callback('running' if autostart else 'paused')
@@ -245,7 +253,15 @@ def play(args,model,autostart=False,status_callback=None):
                              and shuffle_guard['elapsed_s']>=5.0 and shuffle_guard.get('capture_age_ms',999)<250)
                     action['shuffle_guard']=shuffle_guard
                     if allowed:click_stamp=shuffle_packet[0]
-                    else:action={'kind':'wait','reason':'minimum shuffle interval or button not ready','shuffle_guard':shuffle_guard}
+                    else:
+                        action={'kind':'wait','reason':'minimum shuffle interval or button not ready','shuffle_guard':shuffle_guard}
+                        if diag_on:pending_saves.append((directory/f'frame-{number:05}-stall.jpg',frame))
+                if perception.get('phase')=='playing' and action['kind']=='wait':
+                    wait_streak+=1
+                    if diag_on and (wait_streak==15 or (wait_streak>15 and (wait_streak-15)%30==0)):
+                        pending_saves.append((directory/f'frame-{number:05}-stall.jpg',frame))
+                else:
+                    wait_streak=0
                 analysis_ms=round((time.monotonic()-begin)*1000)
                 decision_at=round(time.time()*1000)
                 status_snapshot=planner.status()
@@ -276,9 +292,13 @@ def play(args,model,autostart=False,status_callback=None):
                     if diag_on:write_log(inputs,{'decision':number,'kind':'relocation_dispatch_rejected','reason':'capture age exceeded 150ms','at':round(time.time()*1000)})
                     planner.planned=None;fresh_after=time.monotonic();continue
                 input_started=time.monotonic()
-                if not desktop.click(*click_point,capture_rect=recording.packet_rect(click_stamp)):
+                click_rect=recording.packet_rect(click_stamp)
+                if not desktop.click(*click_point,capture_rect=click_rect):
                     flush_decision_diag();paused=True;continue
                 last_click_timestamp=desktop.last_click_profile['mouse_down_dispatch_started']
+                if action['kind'] in ('continue','shuffle'):
+                    neutral=planner.point(perception,160,500)
+                    desktop.park_cursor(neutral['x'],neutral['y'],capture_rect=click_rect)
                 input_completed=time.monotonic()
                 if action['kind']=='shuffle':planner.shuffle_at=desktop.last_click_profile['mouse_down_dispatch_started']
                 flush_decision_diag()

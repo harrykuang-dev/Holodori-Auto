@@ -14,6 +14,7 @@ from tkinter import messagebox, ttk
 import webbrowser
 from PIL import Image, ImageTk
 
+from holodori.diagnostic_io import STAGING_PREFIX, cleanup_staging_dir, diagnostics_dir, prune_old_archives
 from holodori.settings import localize_capture_error, log_language
 from holodori.storage import write_json
 from holodori.tk_theme import CARD_GAP, CARD_PADDING, PAGE_MARGIN, build_developer_help_dialog
@@ -61,6 +62,7 @@ class CookingApp:
         self.capturing = None
         self.capture_entry = None
         self.session = None
+        self.session_archive = None
         DATA.mkdir(parents=True, exist_ok=True)
         settings = {}
         try:
@@ -383,7 +385,7 @@ class CookingApp:
         self.set_controls()
 
     def diagnostic_base(self):
-        folder = DATA / 'sessions'
+        folder = diagnostics_dir('cooking')
         folder.mkdir(parents=True, exist_ok=True)
         return folder
 
@@ -430,10 +432,13 @@ class CookingApp:
         self.save_settings()
         self.session_developer = self.developer_mode.get()
         if self.session_developer:
-            self.session = self.diagnostic_base() / (time.strftime('%Y%m%d-%H%M%S') + '-' + str(time.time_ns())[-6:])
+            stamp = time.strftime('%Y%m%d-%H%M%S') + '-' + str(time.time_ns())[-6:]
+            self.session = self.diagnostic_base() / f'{STAGING_PREFIX}{stamp}'
+            self.session_archive = self.diagnostic_base() / f'cooking-{stamp}.zip'
             self.session.mkdir(parents=True)
         else:
             self.session = Path(tempfile.mkdtemp(prefix='cooking-run-'))
+            self.session_archive = None
         self.log_path = self.session / 'launcher.log'
         self.stop_path = self.session / 'stop'
         self.start_path = self.session / 'start.json'
@@ -631,9 +636,15 @@ class CookingApp:
                 self.stream = None
                 self.child = None
                 if self.session_developer:
-                    archives = list(self.session.glob('*.zip'))
-                    if archives:
-                        self.append(self.log_tr('diagnostic_saved').format(path=archives[-1]))
+                    archive = self.session_archive if self.session_archive and self.session_archive.is_file() else None
+                    if archive is None:
+                        archives = list(self.session.glob('*.zip')) if self.session.is_dir() else []
+                        archive = archives[-1] if archives else None
+                    if archive is not None:
+                        self.append(self.log_tr('diagnostic_saved').format(path=archive))
+                        if self.session.name.startswith(STAGING_PREFIX) and archive.parent != self.session:
+                            cleanup_staging_dir(self.session)
+                            prune_old_archives(self.diagnostic_base())
                 elif self.session.parent == Path(tempfile.gettempdir()) and self.session.name.startswith('cooking-run-'):
                     shutil.rmtree(self.session, ignore_errors=True)
                 self.set_state('finished' if code == 0 else 'error')

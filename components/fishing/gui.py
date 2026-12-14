@@ -16,6 +16,7 @@ from auto_fishing import enable_dpi_awareness, run
 from app_locale import GAME_LANGUAGES, text as tr
 from app_settings import (FishingCounter, parse_stop_hotkey, captured_hotkey, hotkeys_conflict,
                           load_shortcuts, save_shortcuts, validated_shortcuts)
+from holodori.diagnostic_io import STAGING_PREFIX, diagnostics_dir, staging_archive_path
 from holodori.settings import localize_capture_error, log_language
 from holodori.tk_theme import CARD_GAP, CARD_PADDING, build_developer_help_dialog, configure_ui_fonts
 from holodori.windows import default_window_geometry, window_dpi, window_work_area
@@ -473,7 +474,7 @@ class FishingApp:
 
     @staticmethod
     def diagnostic_base():
-        return Path(os.environ.get('LOCALAPPDATA',str(Path.cwd())))/'HololiveFishingAuto'/'sessions'
+        return diagnostics_dir('fishing')
 
     def show_developer_help(self):
         if self._developer_help_dialog and self._developer_help_dialog.winfo_exists():
@@ -562,7 +563,8 @@ class FishingApp:
             args.target_catches, args.stop_hotkey = target,stop_key.strip()
             args.start_source = source
             if diagnostics:
-                args.debug_dir = str(self.diagnostic_base()/(time.strftime('%Y-%m-%d_%H-%M-%S')+f'-{time.time_ns()%1000000000:09d}'))
+                stamp = time.strftime('%Y-%m-%d_%H-%M-%S') + f'-{time.time_ns()%1000000000:09d}'
+                args.debug_dir = str(self.diagnostic_base()/f'{STAGING_PREFIX}{stamp}')
             self.session_args = args
             self.stop_event.clear()
             info = (run_id,args,language_name,source)
@@ -613,7 +615,7 @@ class FishingApp:
         self._append_log(tr(log_lang,'started',language=language_name))
         self._append_log(tr(log_lang,'start_source',source=tr(log_lang,'source_'+source),build=APP_BUILD))
         if args.debug_dir:
-            self._append_log(tr(log_lang,'diagnostic_path',path=args.debug_dir))
+            self._append_log(tr(log_lang,'diagnostic_path',path=self.diagnostic_base()))
 
     def _set_controls(self,running):
         self._controls_running=running
@@ -636,14 +638,19 @@ class FishingApp:
             self.messages.put((run_id,'error',str(exc)))
         finally:
             self.messages.put((run_id,'done',None))
-            startup_log(f'{APP_BUILD} run={run_id} finished', args.debug_dir)
             if args.debug_dir:
                 folder = Path(args.debug_dir)
-                if ((folder/'startup.log').is_file() and not any(folder.glob('diagnostics-*.zip'))
+                staged_archive = staging_archive_path(folder, 'fishing')
+                already_archived = (staged_archive is not None and staged_archive.is_file()) or (folder.is_dir() and any(folder.glob('diagnostics-*.zip')))
+                if not already_archived:
+                    startup_log(f'{APP_BUILD} run={run_id} finished', args.debug_dir)
+                if ((folder/'startup.log').is_file() and not already_archived
                         and not (folder/'trace.csv').exists() and not (folder/'diagnostics.json').exists()):
                     try:
                         from diagnostics import DiagnosticWriter
-                        DiagnosticWriter(folder).close()
+                        archive = DiagnosticWriter(folder).close()
+                        if archive:
+                            self.messages.put((run_id,'log',tr(log_language(args.language),'diagnostic_archive',path=archive)))
                     except Exception as exc:
                         self.messages.put((run_id,'log',str(exc)))
 

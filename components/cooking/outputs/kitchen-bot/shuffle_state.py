@@ -12,7 +12,7 @@ def shuffle_state(canonical, phase):
     cap=canonical[731:748,224:247].astype('float32')
     b,g,r=cv2.split(cap)
     cream_fraction=float(((r>205)&(g>200)&(r>=g-8)&(g>b+6)).mean())
-    ready = gold_fraction >= .025 and blue_fraction >= .145 and cream_fraction >= .65
+    ready = gold_fraction >= .025 and blue_fraction >= .095 and cream_fraction >= .65
     return {'ready': ready, 'gold_fraction': round(gold_fraction, 4),
             'blue_fraction': round(blue_fraction, 4),
             'reason': 'ready_button' if ready else 'cooldown_or_obscured'}

@@ -33,7 +33,7 @@ class Planner:
         if r['overlay']:
             self.staged=False;self.pending=None
             self.burst_next_order = None
-            return {'kind':'continue','reason':'order/transition overlay',**self.point(r,760,760)}
+            return {'kind':'continue','reason':'order/transition overlay',**self.point(r,760,700)}
         counters=[v['remaining'] for v in r['counters']]
         if all(n is None for n in counters):
             self.burst_next_order = None

@@ -244,11 +244,15 @@ class RaftBoardModelTests(unittest.TestCase):
             self.assertNotIn("alice", json.dumps(details))
             archive = rec.finalize(status="completed")
             self.assertTrue(archive.is_file())
+            self.assertFalse(rec.directory.exists())
+            self.assertEqual(list(Path(tmp).iterdir()), [archive])
             with zipfile.ZipFile(archive) as zf:
                 names = set(zf.namelist())
                 self.assertIn("summary.json", names)
                 self.assertIn("events.jsonl", names)
                 self.assertTrue(any(n.endswith("overlay.jpg") for n in names))
+                self.assertTrue(any(n.endswith("frame.jpg") for n in names))
+                self.assertTrue(any(n.endswith("prev-1.jpg") for n in names))
 
     def test_offline_analyzer_processes_screenshot_and_builds_html_report(self):
         from tools import analyze_raft_vision
@@ -322,9 +326,11 @@ class RaftBoardModelTests(unittest.TestCase):
 
                 res_on = diagnostics.capture_and_inspect_live(base=diag_root, save_files=True)
                 self.assertTrue(res_on["saved"])
-                self.assertTrue(res_on["overlay"].is_file())
-                self.assertTrue((res_on["directory"] / "frame.jpg").is_file())
-                self.assertTrue((res_on["directory"] / "details.json").is_file())
+                self.assertTrue(res_on["archive"].is_file())
+                self.assertEqual(list(diag_root.iterdir()), [res_on["archive"]])
+                with zipfile.ZipFile(res_on["archive"]) as zf:
+                    self.assertIsNone(zf.testzip())
+                    self.assertEqual(set(zf.namelist()), {"frame.jpg", "overlay.jpg", "details.json"})
 
 
 if __name__ == "__main__":

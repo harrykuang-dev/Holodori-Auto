@@ -1,3 +1,4 @@
+from holodori.diagnostic_io import staging_archive_path
 from datetime import datetime
 import os
 from pathlib import Path
@@ -13,6 +14,9 @@ def startup_log(message, directory=None):
     try:
         with _lock:
             base = Path(directory)
+            staged_archive = staging_archive_path(base, 'fishing')
+            if staged_archive is not None and staged_archive.is_file():
+                return
             if base.exists() and any(base.glob('diagnostics-*.zip')):
                 return
             base.mkdir(parents=True, exist_ok=True)

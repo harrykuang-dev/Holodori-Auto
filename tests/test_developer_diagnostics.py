@@ -12,7 +12,15 @@ import zipfile
 import cv2
 import numpy as np
 
-from holodori.diagnostic_io import lower_thread_priority, scrub_user_paths
+from holodori.diagnostic_io import (
+    GITHUB_ISSUE_ARCHIVE_LIMIT,
+    STAGING_PREFIX,
+    collect_environment_metadata,
+    diagnostics_dir,
+    lower_thread_priority,
+    prune_old_archives,
+    scrub_user_paths,
+)
 from holodori.modules import ROOT
 
 
@@ -248,16 +256,182 @@ class DeveloperDiagnosticsPerformanceContractTests(unittest.TestCase):
                 self.assertIsNotNone(snap)
                 archive = rec.finalize(status='completed')
 
-            self.assertTrue((snap / 'frame.jpg').is_file())
-            self.assertTrue((snap / 'overlay.jpg').is_file())
-            self.assertTrue((snap / 'prev-1.jpg').is_file())
-            self.assertTrue((snap / 'details.json').is_file())
+            self.assertFalse(rec.directory.exists())
+            self.assertEqual(list(Path(folder).iterdir()), [archive])
             with zipfile.ZipFile(archive) as zf:
                 self.assertIsNone(zf.testzip())
+                names = set(zf.namelist())
+                self.assertIn(f'{snap.name}/frame.jpg', names)
+                self.assertIn(f'{snap.name}/overlay.jpg', names)
+                self.assertIn(f'{snap.name}/prev-1.jpg', names)
+                self.assertIn(f'{snap.name}/details.json', names)
                 jpgs = [info for info in zf.infolist() if info.filename.endswith('.jpg')]
                 self.assertGreaterEqual(len(jpgs), 3)
                 for info in jpgs:
                     self.assertEqual(info.compress_type, zipfile.ZIP_STORED)
+
+    def test_unified_diagnostics_paths_and_legacy_untouched(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {'LOCALAPPDATA': tmp}):
+            base = Path(tmp)
+            legacy_dirs = [
+                base / 'HololiveFishingAuto' / 'sessions',
+                base / 'HololiveJumpRopeAuto' / 'sessions',
+                base / 'CollectCookingAuto' / 'sessions',
+                base / 'Holodori-Auto' / 'puka_puka' / 'diagnostics',
+            ]
+            for folder in legacy_dirs:
+                folder.mkdir(parents=True, exist_ok=True)
+                (folder / 'legacy-marker.txt').write_text('keep', encoding='utf-8')
+
+            for mode in ('fishing', 'jump_rope', 'cooking', 'puka_puka'):
+                expected = base / 'Holodori-Auto' / 'diagnostics' / mode
+                self.assertEqual(diagnostics_dir(mode), expected)
+
+            with self.assertRaises(ValueError):
+                diagnostics_dir('unknown_mode')
+
+            env = collect_environment_metadata()
+            self.assertIn('app_version', env)
+            self.assertIn('displays', env)
+            self.assertIsInstance(env['displays'], list)
+
+            for folder in legacy_dirs:
+                self.assertTrue((folder / 'legacy-marker.txt').is_file())
+
+    def test_prune_old_archives_keeps_newest_and_ignores_other_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for idx in range(5):
+                item = root / f'mode-20261214-00000{idx}.zip'
+                item.write_bytes(b'PK\x05\x06' + b'\x00' * 18)
+                os.utime(item, (1_700_000_000 + idx, 1_700_000_000 + idx))
+            keep_note = root / 'keep.txt'
+            keep_note.write_text('preserve', encoding='utf-8')
+            removed = prune_old_archives(root, keep=2)
+            self.assertEqual(removed, 3)
+            remaining = sorted(p.name for p in root.iterdir())
+            self.assertEqual(remaining, ['keep.txt', 'mode-20261214-000003.zip', 'mode-20261214-000004.zip'])
+
+    def test_all_four_modes_single_zip_cleanup_and_budget_cap(self):
+        rng = np.random.default_rng(42)
+        noisy = rng.integers(0, 256, (360, 640, 3), dtype=np.uint8)
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {'LOCALAPPDATA': tmp, 'USERPROFILE': r'C:\Users\SecretTester'}):
+            fish_dir = diagnostics_dir('fishing')
+            fish_stage = fish_dir / f'{STAGING_PREFIX}20261214-150000'
+            fish_mod = _load_module('test_u_fish_diag', ROOT / 'components' / 'fishing' / 'diagnostics.py')
+            fw = fish_mod.DiagnosticWriter(fish_stage)
+            for idx in range(8):
+                fw.submit(f'{idx:06d}_waiting.jpg', noisy)
+                with fw._condition:
+                    fw._condition.wait_for(lambda n=idx + 1: fw.written >= n, timeout=3)
+            fw.submit('latest.jpg', noisy)
+            fish_zip = fw.close(limit=350_000)
+            self.assertEqual(fish_zip.parent, fish_dir)
+            self.assertFalse(fish_stage.exists())
+            self.assertEqual(list(fish_dir.iterdir()), [fish_zip])
+            self.assertLessEqual(fish_zip.stat().st_size, 350_000)
+            with zipfile.ZipFile(fish_zip) as zf:
+                self.assertIsNone(zf.testzip())
+                self.assertIn('latest.jpg', zf.namelist())
+                meta = json.loads(zf.read('diagnostics.json'))
+                self.assertIn('environment', meta)
+                self.assertNotIn('SecretTester', zf.read('diagnostics.json').decode('utf-8'))
+
+            jr_path = str(ROOT / 'components' / 'jump_rope')
+            jr_added = jr_path not in sys.path
+            if jr_added:
+                sys.path.insert(0, jr_path)
+            self.addCleanup(lambda: sys.path.remove(jr_path) if jr_added and jr_path in sys.path else None)
+            saved_jr = {k: sys.modules.get(k) for k in ('session_diagnostics',)}
+            self.addCleanup(lambda: [sys.modules.__setitem__(k, v) if v is not None else sys.modules.pop(k, None) for k, v in saved_jr.items()])
+            jr_sd = _load_module('session_diagnostics', ROOT / 'components' / 'jump_rope' / 'session_diagnostics.py')
+            jr_dir = diagnostics_dir('jump_rope')
+            jr_stage = jr_dir / f'{STAGING_PREFIX}20261214-150001'
+            jr_sess = jr_sd.SessionDiagnostics(jr_stage, {'app_version': '1.3.3'})
+            jr_sess.event('focus', path=r'C:\Users\SecretTester\file.exe')
+            _, jpg_bytes = cv2.imencode('.jpg', noisy, [cv2.IMWRITE_JPEG_QUALITY, 80])
+            raw_jpg = jpg_bytes.tobytes()
+            for idx in range(5):
+                jr_sess.image(jr_stage / 'screenshots' / f'{idx:06d}-raw.jpg', raw_jpg, priority=1)
+            jr_sess.image(jr_stage / 'failure-window' / '000099.jpg', raw_jpg, priority=2)
+            jr_sess.close(stop_reason='round_finished')
+            jr_zip = jr_sess.package(limit=250_000)
+            self.assertEqual(jr_zip.parent, jr_dir)
+            self.assertFalse(jr_stage.exists())
+            self.assertEqual(list(jr_dir.iterdir()), [jr_zip])
+            self.assertLessEqual(jr_zip.stat().st_size, 250_000)
+            with zipfile.ZipFile(jr_zip) as zf:
+                self.assertIsNone(zf.testzip())
+                self.assertIn('failure-window/000099.jpg', zf.namelist())
+                doc_text = zf.read('diagnostics.json').decode('utf-8')
+                self.assertNotIn('SecretTester', doc_text)
+                self.assertIn('environment', json.loads(doc_text))
+
+            cook_path = str(ROOT / 'components' / 'cooking' / 'outputs' / 'kitchen-bot')
+            cook_added = cook_path not in sys.path
+            if cook_added:
+                sys.path.insert(0, cook_path)
+            self.addCleanup(lambda: sys.path.remove(cook_path) if cook_added and cook_path in sys.path else None)
+            import diagnostic_store as cook_diag
+            cook_dir = diagnostics_dir('cooking')
+            cook_stage = cook_dir / f'{STAGING_PREFIX}20261214-150002'
+            with patch.object(cook_diag, 'MAX_ARCHIVE_BYTES', 300_000):
+                store = cook_diag.Store(cook_stage, {'version': '1.1.2'})
+                store.log_record(cook_stage / 'runs/standalone-1/decisions.jsonl', {'action': {'kind': 'wait', 'reason': 'stall'}, 'private': r'C:\Users\SecretTester\a.png'})
+                store.offer_frame(cook_stage / 'runs/standalone-1/frame-00015-stall.jpg', noisy)
+                store.jobs.join()
+                for idx in range(6):
+                    store.last_regular = 0
+                    store.offer_frame(cook_stage / f'runs/standalone-1/frame-{idx+20:05d}.jpg', noisy)
+                    store.jobs.join()
+                cook_zip = store.finish()
+            self.assertEqual(cook_zip.parent, cook_dir)
+            self.assertFalse(cook_stage.exists())
+            self.assertEqual(list(cook_dir.iterdir()), [cook_zip])
+            self.assertLessEqual(cook_zip.stat().st_size, 300_000)
+            with zipfile.ZipFile(cook_zip) as zf:
+                self.assertIsNone(zf.testzip())
+                names = set(zf.namelist())
+                self.assertIn('screenshots/runs/standalone-1/frame-00015-stall.jpg', names)
+                self.assertFalse(any(n.endswith('.jpg.jpg') for n in names))
+                self.assertNotIn('SecretTester', zf.read('trace.jsonl').decode('utf-8'))
+                self.assertIn('environment', json.loads(zf.read('diagnostic.json')))
+
+            puka_path = str(ROOT / 'components' / 'puka_puka')
+            puka_added = puka_path not in sys.path
+            if puka_added:
+                sys.path.insert(0, puka_path)
+            self.addCleanup(lambda: sys.path.remove(puka_path) if puka_added and puka_path in sys.path else None)
+            saved_pk = {k: sys.modules.get(k) for k in ('vision', 'diagnostics')}
+            self.addCleanup(lambda: [sys.modules.__setitem__(k, v) if v is not None else sys.modules.pop(k, None) for k, v in saved_pk.items()])
+            sys.modules.pop('vision', None)
+            sys.modules.pop('diagnostics', None)
+            pk_diag = _load_module('test_u_puka_diag', ROOT / 'components' / 'puka_puka' / 'diagnostics.py')
+            pk_vis = sys.modules['vision']
+            board_frame = rng.integers(0, 256, (pk_vis.HEIGHT, pk_vis.WIDTH, 3), dtype=np.uint8)
+            fake_insp = {'rows': 3, 'scene': 'board', 'ready': True, 'latency_ms': 3.0, 'hands': [[], []], 'full_inventory': True, 'error': None, 'summary': None}
+            puka_dir = diagnostics_dir('puka_puka')
+            rec = pk_diag.RaftDiagnosticsRecorder(base=puka_dir, label='stress', async_snapshots=False)
+            with patch.object(pk_vis, 'inspect_frame', return_value=fake_insp):
+                rec.save_keyframe('match_start', board_frame, rows=3)
+                rec.save_keyframe('match_end', board_frame, rows=3)
+                rec.save_snapshot('reply_lowconf', board_frame, rows=3, extra={'p': r'C:\Users\SecretTester\x.png'}, cooldown=0.0)
+            puka_zip = rec.finalize(status='completed', limit=500_000)
+            self.assertEqual(puka_zip.parent, puka_dir)
+            self.assertFalse(rec.directory.exists())
+            self.assertEqual(list(puka_dir.iterdir()), [puka_zip])
+            self.assertLessEqual(puka_zip.stat().st_size, 500_000)
+            self.assertLessEqual(puka_zip.stat().st_size, GITHUB_ISSUE_ARCHIVE_LIMIT)
+            with zipfile.ZipFile(puka_zip) as zf:
+                self.assertIsNone(zf.testzip())
+                names = set(zf.namelist())
+                self.assertIn('summary.json', names)
+                self.assertTrue(any(n.startswith('snap-001-reply_lowconf/') for n in names))
+                summary_text = zf.read('summary.json').decode('utf-8')
+                self.assertNotIn('SecretTester', summary_text)
+                summary_doc = json.loads(summary_text)
+                self.assertIn('environment', summary_doc)
+                self.assertEqual(summary_doc['keyframes'], 2)
 
 
 if __name__ == '__main__':
