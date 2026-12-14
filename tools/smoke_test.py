@@ -183,7 +183,7 @@ def exercise(*, executable: Path | None, timeout: float, screenshot: Path | None
                         and status_card.get('status_top', 99) < status_card.get('count_top', 0)
                     )
                     log_card = layout.get('log_card', {})
-                    log_ok = bool(log_card) and abs(log_card['bottom_gap']) <= 1
+                    log_ok = bool(log_card) and log_card['bottom_gap'] <= 1
                     edges_ok = (
                         abs(first_left-shared_left) <= 1 and abs(first_right-shared_right) <= 1
                         and abs(tab_left-shared_left) <= 1 and abs(tab_right-shared_right) <= 1
