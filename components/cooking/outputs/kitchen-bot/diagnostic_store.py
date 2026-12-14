@@ -10,6 +10,7 @@ from holodori.diagnostic_io import (
     prune_old_archives,
     scrub_user_paths,
     staging_archive_path,
+    stop_worker_queue,
 )
 from holodori.storage import write_bytes
 from collections import Counter, OrderedDict
@@ -104,6 +105,7 @@ class Store:
         self.dropped = Counter();self.counts = Counter();self.waits = Counter()
         self.labels = {};self.last_regular = 0;self.closed = False
         self.archives = []
+        self._stop_event = threading.Event()
         self.thread = threading.Thread(target=self.encode, daemon=True);self.thread.start()
 
     def relative(self, path):
@@ -191,7 +193,7 @@ class Store:
         while True:
             item=self.jobs.get()
             try:
-                if item is None:return
+                if item is None or self._stop_event.is_set():return
                 name,frame,priority,captured_at=item
                 original=[frame.shape[1],frame.shape[0]]
                 ratio=min(1,1536/max(original))
@@ -279,8 +281,6 @@ class Store:
             self.round_file.write(json.dumps(row,ensure_ascii=False,separators=(',',':')).encode('utf8')+b'\n')
             self.round_file.flush()
             self.round_count+=1
-            if report.get('inference'):
-                self.details.update(device=report['inference']['backend'],inference=report['inference'])
         return row
 
     def _cleanup_staged_files(self):
@@ -291,25 +291,36 @@ class Store:
             if target.is_dir():
                 shutil.rmtree(target, ignore_errors=True)
 
-    def finish(self, error=None):
+    def finish(self, error=None, *, worker_timeout=10.0):
         if self.closed:return self.archives[0] if self.archives else None
         with self.lock:
             self.closed=True
             self.trace_file.close();self.event_file.close();self.round_file.close()
-        self.jobs.put(None);self.jobs.join();self.thread.join()
+        worker_stopped = stop_worker_queue(self.jobs, self.thread, worker_timeout, self._stop_event)
         self.root.mkdir(parents=True,exist_ok=True)
-        if error:self.details['exception']=error
-        self.details.update(ended_at=time.time(),mode='compact',archive_target_bytes=MAX_ARCHIVE_BYTES,
-                            log_retention='critical inputs and round results kept in full; trace.jsonl bounded head+tail only if text exceeds 25 MB',
-                            round_retention='all result text; screenshots evict routine frames before anomaly and final frames',
-                            final_screenshot_retention='capacity-limited; protected ahead of routine frames',
-                            archive_hard_limit_bytes=MAX_ARCHIVE_BYTES,
-                            overflow_policy='single bounded ZIP capped at 25 MB',
-                            final_screenshots=len(self.final_images),
-                            rounds_recorded=self.round_count,
-                            screenshots='sampled game frames plus stall/anomaly/final evidence; no full video',
-                            dropped=dict(self.dropped),actions=dict(self.counts),wait_reasons=dict(self.waits),
-                            per_food=self.labels)
+        with self.lock:
+            if not worker_stopped:
+                self.dropped['worker_timeout'] += 1
+                self.details['worker_timeout'] = True
+            if error:self.details['exception']=error
+            self.details.update(ended_at=time.time(),mode='compact',archive_target_bytes=MAX_ARCHIVE_BYTES,
+                                log_retention='critical inputs and round results kept in full; trace.jsonl bounded head+tail only if text exceeds 25 MB',
+                                round_retention='all result text; screenshots evict routine frames before anomaly and final frames',
+                                final_screenshot_retention='capacity-limited; protected ahead of routine frames',
+                                archive_hard_limit_bytes=MAX_ARCHIVE_BYTES,
+                                overflow_policy='single bounded ZIP capped at 25 MB',
+                                final_screenshots=len(self.final_images),
+                                rounds_recorded=self.round_count,
+                                screenshots='sampled game frames plus stall/anomaly/final evidence; no full video',
+                                dropped=dict(self.dropped),actions=dict(self.counts),wait_reasons=dict(self.waits),
+                                per_food=self.labels)
+            for name in (*self.images, *self.final_images):
+                self.media_order.setdefault(name, 0)
+            final_images = dict(self.final_images)
+            images = dict(self.images)
+            media_order = dict(self.media_order)
+            dropped_base = Counter(self.dropped)
+            details_base = dict(self.details)
 
         entries = [
             ArchiveEntry('inputs.jsonl', self.root / 'inputs.jsonl', tier=0, trimmable_text=False),
@@ -331,24 +342,21 @@ class Store:
                 tail = self.scrub(stream.read().decode('utf8','replace')).encode('utf8')
             entries.append(ArchiveEntry('launcher-tail.txt', tail, tier=0, compressible=True))
 
-        for name in (*self.images,*self.final_images):
-            self.media_order.setdefault(name,0)
-
         arcname_to_key = {}
         key_to_arcname = {}
-        for name, info in self.final_images.items():
+        for name, info in final_images.items():
             arc = info['file']
             arcname_to_key[arc] = name
             key_to_arcname[name] = arc
-            order = float(self.media_order.get(name, 0.0)) + 1e6
+            order = float(media_order.get(name, 0.0)) + 1e6
             entries.append(ArchiveEntry(arc, self.root / arc, tier=1, order=order, compressible=False))
-        for name, (data, info) in self.images.items():
+        for name, (data, info) in images.items():
             arc = 'screenshots/' + normalize_jpeg_arcname(name)
             arcname_to_key[arc] = name
             key_to_arcname[name] = arc
             prio = info.get('priority', 0)
             tier = 1 if prio >= 1 else 2
-            order = float(self.media_order.get(name, 0.0)) + (5e5 if prio >= 2 else 0.0)
+            order = float(media_order.get(name, 0.0)) + (5e5 if prio >= 2 else 0.0)
             entries.append(ArchiveEntry(arc, data, tier=tier, order=order, compressible=False))
 
         staged_target = staging_archive_path(self.root, 'cooking')
@@ -356,24 +364,24 @@ class Store:
 
         def finalize_manifest(kept, evicted, truncated):
             kept_set = set(kept)
-            evicted_finals = sum(1 for arc in evicted if arcname_to_key.get(arc) in self.final_images)
-            dropped_snapshot = Counter(self.dropped)
+            evicted_finals = sum(1 for arc in evicted if arcname_to_key.get(arc) in final_images)
+            dropped_snapshot = Counter(dropped_base)
             if evicted:
                 dropped_snapshot['old_images'] += len(evicted)
             if evicted_finals:
                 dropped_snapshot['old_final_images'] += evicted_finals
             index = {}
-            for name, info in self.final_images.items():
+            for name, info in final_images.items():
                 if info['file'] in kept_set:
                     index[name] = dict(info)
-            for name, (_data, info) in self.images.items():
+            for name, (_data, info) in images.items():
                 arc = key_to_arcname[name]
                 if arc in kept_set:
                     index[name] = {'file': arc, **info}
             details_snapshot = dict(
-                self.details,
+                details_base,
                 dropped=dict(dropped_snapshot),
-                final_screenshots=sum(1 for name in self.final_images if self.final_images[name]['file'] in kept_set),
+                final_screenshots=sum(1 for name in final_images if final_images[name]['file'] in kept_set),
                 truncated_text=truncated,
             )
             return [
@@ -389,18 +397,19 @@ class Store:
             finalize_manifest=finalize_manifest,
         )
 
-        for arc in result.evicted:
-            key = arcname_to_key.get(arc)
-            if key is not None:
-                self.remove_image(key)
-        self.details['dropped'] = dict(self.dropped)
-        self.details['final_screenshots'] = len(self.final_images)
-        self.details['truncated_text'] = result.truncated_text
-        self.archives = [output]
+        with self.lock:
+            for arc in result.evicted:
+                key = arcname_to_key.get(arc)
+                if key is not None:
+                    self.remove_image(key)
+            self.details['dropped'] = dict(self.dropped)
+            self.details['final_screenshots'] = len(self.final_images)
+            self.details['truncated_text'] = result.truncated_text
+            self.archives = [output]
 
         if staged_target is not None:
             self._cleanup_staged_files()
-            prune_old_archives(output.parent)
+            prune_old_archives(output.parent, mode='cooking')
             if not any(self.root.iterdir()):
                 cleanup_staging_dir(self.root)
         return output

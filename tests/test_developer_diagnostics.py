@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from unittest.mock import patch
 import zipfile
@@ -13,8 +14,10 @@ import cv2
 import numpy as np
 
 from holodori.diagnostic_io import (
+    ArchiveEntry,
     GITHUB_ISSUE_ARCHIVE_LIMIT,
     STAGING_PREFIX,
+    build_bounded_diagnostic_zip,
     collect_environment_metadata,
     diagnostics_dir,
     lower_thread_priority,
@@ -302,15 +305,241 @@ class DeveloperDiagnosticsPerformanceContractTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             for idx in range(5):
-                item = root / f'mode-20261214-00000{idx}.zip'
+                item = root / f'fishing-20261214-00000{idx}.zip'
                 item.write_bytes(b'PK\x05\x06' + b'\x00' * 18)
                 os.utime(item, (1_700_000_000 + idx, 1_700_000_000 + idx))
+            other_mode = root / 'cooking-20261214-000000.zip'
+            other_mode.write_bytes(b'PK\x05\x06' + b'\x00' * 18)
+            os.utime(other_mode, (1_699_999_000, 1_699_999_000))
+            user_zip = root / 'user-backup.zip'
+            user_zip.write_bytes(b'PK\x05\x06' + b'\x00' * 18)
+            os.utime(user_zip, (1_699_998_000, 1_699_998_000))
             keep_note = root / 'keep.txt'
             keep_note.write_text('preserve', encoding='utf-8')
-            removed = prune_old_archives(root, keep=2)
+            removed = prune_old_archives(root, keep=2, mode='fishing')
             self.assertEqual(removed, 3)
             remaining = sorted(p.name for p in root.iterdir())
-            self.assertEqual(remaining, ['keep.txt', 'mode-20261214-000003.zip', 'mode-20261214-000004.zip'])
+            self.assertEqual(remaining, [
+                'cooking-20261214-000000.zip',
+                'fishing-20261214-000003.zip',
+                'fishing-20261214-000004.zip',
+                'keep.txt',
+                'user-backup.zip',
+            ])
+            removed_all = prune_old_archives(root, keep=1)
+            self.assertEqual(removed_all, 2)
+            remaining_all = sorted(p.name for p in root.iterdir())
+            self.assertEqual(remaining_all, [
+                'fishing-20261214-000004.zip',
+                'keep.txt',
+                'user-backup.zip',
+            ])
+            with self.assertRaises(ValueError):
+                prune_old_archives(root, keep=1, mode='invalid')
+
+    def test_truncated_jsonl_and_json_always_parse_validly_under_tight_limits(self):
+        rng = np.random.default_rng(7)
+        jsonl_lines = [
+            json.dumps({
+                'seq': idx,
+                'payload': rng.bytes(180).hex(),
+                'kind': 'frame',
+            }, separators=(',', ':'))
+            for idx in range(120)
+        ]
+        jsonl_bytes = ('\n'.join(jsonl_lines) + '\n').encode('utf-8')
+        json_with_events = json.dumps({
+            'component': 'jump_rope',
+            'app_version': '1.4.1',
+            'stop_reason': 'round_finished',
+            'events': [{'i': idx, 'blob': rng.bytes(140).hex()} for idx in range(80)],
+        }, indent=2).encode('utf-8')
+        json_without_events = json.dumps({
+            'component': 'fishing',
+            'status': 'completed',
+            'huge_blob': rng.bytes(12_000).hex(),
+            'extra_notes': rng.bytes(6_000).hex(),
+        }, indent=2).encode('utf-8')
+        csv_lines = ['seconds,state,detail\n'] + [
+            f'{idx},reel,{rng.bytes(48).hex()}\n' for idx in range(120)
+        ]
+        csv_bytes = ''.join(csv_lines).encode('utf-8')
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for limit in (8_000, 2_000, 600):
+                out_jsonl = root / f'trace-{limit}.zip'
+                build_bounded_diagnostic_zip(
+                    out_jsonl,
+                    [ArchiveEntry('trace.jsonl', jsonl_bytes, tier=0, trimmable_text=True)],
+                    limit=limit,
+                )
+                self.assertLessEqual(out_jsonl.stat().st_size, limit)
+                with zipfile.ZipFile(out_jsonl) as zf:
+                    self.assertIsNone(zf.testzip())
+                    raw_lines = [ln for ln in zf.read('trace.jsonl').decode('utf-8').splitlines() if ln.strip()]
+                    self.assertTrue(raw_lines)
+                    parsed = [json.loads(ln) for ln in raw_lines]
+                    self.assertTrue(any(item.get('truncated') is True for item in parsed))
+
+                for label, payload in (('events', json_with_events), ('no-events', json_without_events)):
+                    out_json = root / f'diag-{label}-{limit}.zip'
+                    build_bounded_diagnostic_zip(
+                        out_json,
+                        [ArchiveEntry('diagnostics.json', payload, tier=0, trimmable_text=True)],
+                        limit=limit,
+                    )
+                    self.assertLessEqual(out_json.stat().st_size, limit)
+                    with zipfile.ZipFile(out_json) as zf:
+                        self.assertIsNone(zf.testzip())
+                        parsed = json.loads(zf.read('diagnostics.json').decode('utf-8'))
+                        self.assertIsInstance(parsed, dict)
+
+                out_csv = root / f'trace-csv-{limit}.zip'
+                build_bounded_diagnostic_zip(
+                    out_csv,
+                    [ArchiveEntry('trace.csv', csv_bytes, tier=0, trimmable_text=True)],
+                    limit=limit,
+                )
+                self.assertLessEqual(out_csv.stat().st_size, limit)
+                with zipfile.ZipFile(out_csv) as zf:
+                    self.assertIsNone(zf.testzip())
+                    text = zf.read('trace.csv').decode('utf-8')
+                    self.assertTrue(text)
+
+    def test_puka_and_cooking_finish_bounded_when_worker_stalls_with_full_queue(self):
+        puka_path = str(ROOT / 'components' / 'puka_puka')
+        puka_added = puka_path not in sys.path
+        if puka_added:
+            sys.path.insert(0, puka_path)
+        self.addCleanup(lambda: sys.path.remove(puka_path) if puka_added and puka_path in sys.path else None)
+        saved_pk = {k: sys.modules.get(k) for k in ('vision', 'diagnostics')}
+        self.addCleanup(lambda: [sys.modules.__setitem__(k, v) if v is not None else sys.modules.pop(k, None) for k, v in saved_pk.items()])
+        sys.modules.pop('vision', None)
+        sys.modules.pop('diagnostics', None)
+        pk_diag = _load_module('test_puka_timeout_diag', ROOT / 'components' / 'puka_puka' / 'diagnostics.py')
+        pk_vis = sys.modules['vision']
+        board_frame = np.zeros((pk_vis.HEIGHT, pk_vis.WIDTH, 3), dtype=np.uint8)
+
+        entered = threading.Event()
+        release = threading.Event()
+        self.addCleanup(release.set)
+
+        with tempfile.TemporaryDirectory() as folder:
+            rec = pk_diag.RaftDiagnosticsRecorder(base=Path(folder), label='stall', async_snapshots=True)
+            def blocked_write(*_args, **_kwargs):
+                entered.set()
+                release.wait(timeout=5.0)
+            rec._write_snapshot = blocked_write
+            self.assertIsNotNone(rec.save_snapshot('first', board_frame, cooldown=0.0))
+            self.assertTrue(entered.wait(timeout=2.0))
+            for idx in range(8):
+                self.assertIsNotNone(rec.save_snapshot(f'queued_{idx}', board_frame, cooldown=0.0))
+            started = time.monotonic()
+            archive = rec.finalize(status='stopped', worker_timeout=0.2)
+            elapsed = time.monotonic() - started
+            self.assertLess(elapsed, 1.5)
+            self.assertTrue(rec.worker_timed_out)
+            with zipfile.ZipFile(archive) as zf:
+                self.assertIsNone(zf.testzip())
+                summary = json.loads(zf.read('summary.json').decode('utf-8'))
+                self.assertTrue(summary['worker_timed_out'])
+            release.set()
+            rec._worker.join(timeout=2.0)
+
+        cook_path = str(ROOT / 'components' / 'cooking' / 'outputs' / 'kitchen-bot')
+        cook_added = cook_path not in sys.path
+        if cook_added:
+            sys.path.insert(0, cook_path)
+        self.addCleanup(lambda: sys.path.remove(cook_path) if cook_added and cook_path in sys.path else None)
+        import diagnostic_store as cook_diag
+
+        cook_entered = threading.Event()
+        cook_release = threading.Event()
+        self.addCleanup(cook_release.set)
+        frame = np.zeros((64, 96, 3), dtype=np.uint8)
+
+        with tempfile.TemporaryDirectory() as folder:
+            stage = Path(folder) / f'{STAGING_PREFIX}20261214-160000'
+            def blocked_encode(img, quality):
+                cook_entered.set()
+                cook_release.wait(timeout=5.0)
+                return cv2.imencode('.jpg', img, [cv2.IMWRITE_JPEG_QUALITY, quality])
+            with patch.object(cook_diag, 'encode_jpeg', side_effect=blocked_encode):
+                store = cook_diag.Store(stage, {'version': '1.1.2'})
+                store.offer_frame(stage / 'runs/standalone-1/frame-00001-stall.jpg', frame)
+                self.assertTrue(cook_entered.wait(timeout=2.0))
+                store.offer_frame(stage / 'runs/standalone-1/frame-00002-stall.jpg', frame)
+                store.offer_frame(stage / 'runs/standalone-1/frame-00003-stall.jpg', frame)
+                started = time.monotonic()
+                archive = store.finish(worker_timeout=0.2)
+                elapsed = time.monotonic() - started
+                self.assertLess(elapsed, 1.5)
+                with zipfile.ZipFile(archive) as zf:
+                    self.assertIsNone(zf.testzip())
+                    details = json.loads(zf.read('diagnostic.json').decode('utf-8'))
+                    self.assertTrue(details.get('worker_timeout'))
+                    self.assertEqual(details['dropped'].get('worker_timeout'), 1)
+                cook_release.set()
+                store.thread.join(timeout=2.0)
+
+    def test_puka_queue_full_does_not_leak_snapshot_or_keyframe_quota(self):
+        puka_path = str(ROOT / 'components' / 'puka_puka')
+        puka_added = puka_path not in sys.path
+        if puka_added:
+            sys.path.insert(0, puka_path)
+        self.addCleanup(lambda: sys.path.remove(puka_path) if puka_added and puka_path in sys.path else None)
+        saved_pk = {k: sys.modules.get(k) for k in ('vision', 'diagnostics')}
+        self.addCleanup(lambda: [sys.modules.__setitem__(k, v) if v is not None else sys.modules.pop(k, None) for k, v in saved_pk.items()])
+        sys.modules.pop('vision', None)
+        sys.modules.pop('diagnostics', None)
+        pk_diag = _load_module('test_puka_quota_diag', ROOT / 'components' / 'puka_puka' / 'diagnostics.py')
+        pk_vis = sys.modules['vision']
+        board_frame = np.zeros((pk_vis.HEIGHT, pk_vis.WIDTH, 3), dtype=np.uint8)
+
+        entered = threading.Event()
+        release = threading.Event()
+        self.addCleanup(release.set)
+
+        with tempfile.TemporaryDirectory() as folder:
+            rec = pk_diag.RaftDiagnosticsRecorder(base=Path(folder), label='quota', async_snapshots=True)
+            def gated_write(*_args, **_kwargs):
+                entered.set()
+                release.wait(timeout=5.0)
+            rec._write_snapshot = gated_write
+            self.assertIsNotNone(rec.save_snapshot('blocker', board_frame, cooldown=0.0))
+            self.assertTrue(entered.wait(timeout=2.0))
+            for idx in range(8):
+                self.assertIsNotNone(rec.save_snapshot(f'fill_{idx}', board_frame, cooldown=0.0))
+            self.assertEqual(rec.snapshot_count, 9)
+            self.assertEqual(rec.keyframe_count, 0)
+            meta_before = dict(rec._folder_meta)
+
+            self.assertIsNone(rec.save_snapshot('retry_reason', board_frame, cooldown=10.0))
+            self.assertIsNone(rec.save_keyframe('match_end', board_frame))
+            self.assertEqual(rec.snapshot_count, 9)
+            self.assertEqual(rec.keyframe_count, 0)
+            self.assertEqual(rec.dropped_snapshots, 1)
+            self.assertEqual(rec.dropped_keyframes, 1)
+            self.assertNotIn('retry_reason', rec._last_snapshot_by_reason)
+            self.assertEqual(rec._folder_meta, meta_before)
+
+            release.set()
+            rec._jobs.join()
+
+            snap_after = rec.save_snapshot('retry_reason', board_frame, cooldown=10.0)
+            kf_after = rec.save_keyframe('match_end', board_frame)
+            self.assertIsNotNone(snap_after)
+            self.assertIsNotNone(kf_after)
+            self.assertEqual(rec.snapshot_count, 10)
+            self.assertEqual(rec.keyframe_count, 1)
+            archive = rec.finalize(status='completed')
+            with zipfile.ZipFile(archive) as zf:
+                summary = json.loads(zf.read('summary.json').decode('utf-8'))
+                self.assertEqual(summary['snapshots'], 10)
+                self.assertEqual(summary['keyframes'], 1)
+                self.assertEqual(summary['dropped_snapshots'], 1)
+                self.assertEqual(summary['dropped_keyframes'], 1)
 
     def test_all_four_modes_single_zip_cleanup_and_budget_cap(self):
         rng = np.random.default_rng(42)

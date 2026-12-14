@@ -153,9 +153,10 @@ class StrategyTests(unittest.TestCase):
              patch.object(bot, 'read_screen_number', side_effect=read_initial), \
              patch.object(bot, 'read_result_number', side_effect=lambda *a: current[1]), \
              patch.object(bot, 'find_and_click_icon', side_effect=click), \
-             patch.object(bot, 'load_daily_data', return_value=(0, 0)), \
-             patch.object(bot, 'load_daily_stage', return_value=stage), \
-             patch.object(bot, 'load_daily_wins', return_value=(0, True)), \
+             patch.object(bot, 'load_daily_state', return_value=dict(
+                 coins=0, fails=0, wins=0, wins_complete=True,
+                 phased_stage=stage, phased_adaptive=False, profit_baseline=0,
+             )), \
              patch.object(bot, 'save_daily_data', side_effect=save), \
              patch.object(bot, 'record_day', side_effect=lambda: '2026-10-11' if rollover_at is not None and clock[0]>=rollover_at else '2026-10-10'), \
              patch.object(bot.time, 'sleep', side_effect=sleep), \

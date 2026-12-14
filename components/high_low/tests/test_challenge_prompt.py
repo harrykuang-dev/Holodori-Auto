@@ -45,9 +45,10 @@ class ChallengePromptTests(unittest.TestCase):
                      patch.object(bot,'capture_game_window',side_effect=capture), \
                      patch.object(bot,'find_and_click_icon',return_value=True) as click, \
                      patch.object(bot,'PhasedStrategy',return_value=policy), \
-                     patch.object(bot,'load_daily_data',return_value=(0,0)), \
-                     patch.object(bot,'load_daily_wins',return_value=(0,True)), \
-                     patch.object(bot,'load_daily_stage',return_value=stage), \
+                     patch.object(bot,'load_daily_state',return_value=dict(
+                         coins=0, fails=0, wins=0, wins_complete=True,
+                         phased_stage=stage, phased_adaptive=False, profit_baseline=0,
+                     )), \
                      patch.object(bot,'save_daily_data') as save, \
                      patch.object(bot.time,'sleep'), \
                      patch.object(bot.time,'monotonic',side_effect=lambda:clock[0]), \

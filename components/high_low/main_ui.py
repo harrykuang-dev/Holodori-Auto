@@ -92,10 +92,10 @@ class HololiveBotUI:
     @staticmethod
     def read_stats():
         day = record_day()
-        auto_bot.ensure_daily_data(day)
-        coins, fails = auto_bot.load_daily_data(day)
-        wins, complete = auto_bot.load_daily_wins(day)
-        baseline = 0 if coins == 0 else auto_bot.load_daily_baseline(day)
+        state = auto_bot.ensure_daily_data(day)
+        coins, fails = state['coins'], state['fails']
+        wins, complete = state['wins'], state['wins_complete']
+        baseline = 0 if coins == 0 else state['profit_baseline']
         return dict(coins=coins, fails=fails, wins=wins, complete=complete,
                     profit=net_profit(coins, fails, wins, complete, baseline), day=day)
 

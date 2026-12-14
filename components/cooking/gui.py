@@ -713,7 +713,7 @@ class CookingApp:
                         self.append(self.log_tr('diagnostic_saved').format(path=archive))
                         if self.session.name.startswith(STAGING_PREFIX) and archive.parent != self.session:
                             cleanup_staging_dir(self.session)
-                            prune_old_archives(self.diagnostic_base())
+                            prune_old_archives(self.diagnostic_base(), mode='cooking')
                 elif self.session.parent == Path(tempfile.gettempdir()) and self.session.name.startswith('cooking-run-'):
                     shutil.rmtree(self.session, ignore_errors=True)
                 self.set_state('finished' if code == 0 else 'error')

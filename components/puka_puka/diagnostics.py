@@ -25,6 +25,7 @@ from holodori.diagnostic_io import (
     lower_thread_priority,
     prune_old_archives,
     scrub_user_paths,
+    stop_worker_queue,
 )
 from holodori.storage import write_bytes, write_json
 
@@ -266,6 +267,9 @@ class RaftDiagnosticsRecorder:
         self._last_reply_ts = -1e9
         self.snapshot_count = 0
         self.keyframe_count = 0
+        self.dropped_snapshots = 0
+        self.dropped_keyframes = 0
+        self.worker_timed_out = False
         self.event_count = 0
         self.latencies_ms: list[float] = []
         self.anomalies: list[dict] = []
@@ -276,6 +280,8 @@ class RaftDiagnosticsRecorder:
         self._event_buffer: list[str] = []
         self._last_events_flush = self.started_at
         self._closed = False
+        self._events_closed = False
+        self._stop_event = threading.Event()
         self._jobs: queue.Queue | None = None
         self._worker: threading.Thread | None = None
         if async_snapshots:
@@ -297,7 +303,7 @@ class RaftDiagnosticsRecorder:
         while True:
             job = self._jobs.get()
             try:
-                if job is None:
+                if job is None or self._stop_event.is_set():
                     return
                 self._write_snapshot(*job)
             except Exception:
@@ -355,6 +361,8 @@ class RaftDiagnosticsRecorder:
             ensure_ascii=False,
         )
         with self._lock:
+            if self._events_closed:
+                return
             self.event_count += 1
             self._event_buffer.append(line + "\n")
             if len(self._event_buffer) >= 32 or now - self._last_events_flush >= 1.0:
@@ -468,21 +476,24 @@ class RaftDiagnosticsRecorder:
         if not isinstance(frame, np.ndarray) or frame.ndim != 3:
             return None
         now = time.monotonic()
+        safe_reason = "".join(ch if ch.isalnum() or ch in ("_", "-") else "_" for ch in reason)[:48]
         with self._lock:
             if self._closed or self.keyframe_count >= MAX_KEYFRAMES_PER_SESSION:
                 return None
-            self.keyframe_count += 1
-            kf_index = self.keyframe_count
-            safe_reason = "".join(ch if ch.isalnum() or ch in ("_", "-") else "_" for ch in reason)[:48]
+            kf_index = self.keyframe_count + 1
             snap_dir = self.directory / f"keyframe-{kf_index:03d}-{safe_reason}"
+            job = (snap_dir, kf_index, reason, frame, rows, extra, move_label, [], now, 2)
+            if self._worker is not None and self._jobs is not None:
+                try:
+                    self._jobs.put_nowait(job)
+                except queue.Full:
+                    self.dropped_keyframes += 1
+                    return None
+                self.keyframe_count = kf_index
+                self._folder_meta[snap_dir.name] = (2, float(kf_index))
+                return snap_dir
+            self.keyframe_count = kf_index
             self._folder_meta[snap_dir.name] = (2, float(kf_index))
-        job = (snap_dir, kf_index, reason, frame, rows, extra, move_label, [], now, 2)
-        if self._worker is not None and self._jobs is not None:
-            try:
-                self._jobs.put_nowait(job)
-            except queue.Full:
-                return None
-            return snap_dir
         self._write_snapshot(*job)
         return snap_dir
 
@@ -497,39 +508,58 @@ class RaftDiagnosticsRecorder:
         cooldown: float = 1.5,
     ) -> Path | None:
         now = time.monotonic()
+        safe_reason = "".join(ch if ch.isalnum() or ch in ("_", "-") else "_" for ch in reason)[:48]
         with self._lock:
             if self._closed or self.snapshot_count >= MAX_SNAPSHOTS_PER_SESSION:
                 return None
             last = self._last_snapshot_by_reason.get(reason, -1e9)
             if now - last < cooldown:
                 return None
-            self._last_snapshot_by_reason[reason] = now
-            self.snapshot_count += 1
-            snap_index = self.snapshot_count
+            snap_index = self.snapshot_count + 1
             history = list(self._ring)
-            safe_reason = "".join(ch if ch.isalnum() or ch in ("_", "-") else "_" for ch in reason)[:48]
             snap_dir = self.directory / f"snap-{snap_index:03d}-{safe_reason}"
+            job = (snap_dir, snap_index, reason, frame, rows, extra, move_label, history, now, 1)
+            if self._worker is not None and self._jobs is not None:
+                try:
+                    self._jobs.put_nowait(job)
+                except queue.Full:
+                    self.dropped_snapshots += 1
+                    return None
+                self._last_snapshot_by_reason[reason] = now
+                self.snapshot_count = snap_index
+                self._folder_meta[snap_dir.name] = (1, float(snap_index))
+                return snap_dir
+            self._last_snapshot_by_reason[reason] = now
+            self.snapshot_count = snap_index
             self._folder_meta[snap_dir.name] = (1, float(snap_index))
-
-        job = (snap_dir, snap_index, reason, frame, rows, extra, move_label, history, now, 1)
-        if self._worker is not None and self._jobs is not None:
-            try:
-                self._jobs.put_nowait(job)
-            except queue.Full:
-                return None
-            return snap_dir
         self._write_snapshot(*job)
         return snap_dir
 
-    def finalize(self, *, status: str = "completed", error: str | None = None, limit: int = ARCHIVE_LIMIT) -> Path:
+    def finalize(
+        self,
+        *,
+        status: str = "completed",
+        error: str | None = None,
+        limit: int = ARCHIVE_LIMIT,
+        worker_timeout: float = 15.0,
+    ) -> Path:
         with self._lock:
             self._closed = True
-        if self._worker is not None and self._jobs is not None:
-            self._jobs.put(None)
-            self._jobs.join()
-            self._worker.join(timeout=15)
+        worker_stopped = stop_worker_queue(self._jobs, self._worker, worker_timeout, self._stop_event)
         with self._lock:
+            self.worker_timed_out = not worker_stopped
             self._flush_events_locked()
+            self._events_closed = True
+            folder_meta = dict(self._folder_meta)
+            anomalies = list(self.anomalies)
+            keyframes = list(self.keyframes)
+            latencies_ms = list(self.latencies_ms)
+            event_count = self.event_count
+            snapshot_count = self.snapshot_count
+            keyframe_count = self.keyframe_count
+            dropped_snapshots = self.dropped_snapshots
+            dropped_keyframes = self.dropped_keyframes
+            worker_timed_out = self.worker_timed_out
 
         entries = []
         manifest_file = self.directory / "manifest.json"
@@ -545,7 +575,7 @@ class RaftDiagnosticsRecorder:
             if rel in ("manifest.json", "events.jsonl", "summary.json", "diagnostics.zip"):
                 continue
             top_folder = rel.split("/", 1)[0]
-            tier, order = self._folder_meta.get(
+            tier, order = folder_meta.get(
                 top_folder,
                 (2 if top_folder.startswith("keyframe-") else 1, 0.0),
             )
@@ -564,21 +594,24 @@ class RaftDiagnosticsRecorder:
                 "status": status,
                 "error": error,
                 "duration_s": round(time.monotonic() - self.started_at, 2),
-                "events": self.event_count,
-                "snapshots": self.snapshot_count,
-                "keyframes": self.keyframe_count,
+                "events": event_count,
+                "snapshots": snapshot_count,
+                "keyframes": keyframe_count,
+                "dropped_snapshots": dropped_snapshots,
+                "dropped_keyframes": dropped_keyframes,
+                "worker_timed_out": worker_timed_out,
                 "retained_media": len(kept),
                 "evicted_media": len(evicted),
                 "truncated_text": truncated,
                 "archive_limit_bytes": limit,
                 "latency_ms": {
-                    "count": len(self.latencies_ms),
-                    "median": round(float(np.median(self.latencies_ms)), 2) if self.latencies_ms else None,
-                    "p95": round(float(np.percentile(self.latencies_ms, 95)), 2) if self.latencies_ms else None,
-                    "max": round(float(np.max(self.latencies_ms)), 2) if self.latencies_ms else None,
+                    "count": len(latencies_ms),
+                    "median": round(float(np.median(latencies_ms)), 2) if latencies_ms else None,
+                    "p95": round(float(np.percentile(latencies_ms, 95)), 2) if latencies_ms else None,
+                    "max": round(float(np.max(latencies_ms)), 2) if latencies_ms else None,
                 },
-                "anomalies": self.anomalies,
-                "keyframe_records": self.keyframes,
+                "anomalies": anomalies,
+                "keyframe_records": keyframes,
             }
             payload = (json.dumps(scrub_user_paths(summary, root=self.directory, match_windows_users=True),
                                   ensure_ascii=False, indent=2) + "\n").encode("utf-8")
@@ -592,7 +625,7 @@ class RaftDiagnosticsRecorder:
             finalize_manifest=finalize_manifest,
         )
         cleanup_staging_dir(self.directory)
-        prune_old_archives(self.root, keep=MAX_SESSIONS)
+        prune_old_archives(self.root, keep=MAX_SESSIONS, mode="puka_puka")
         return self.archive_path
 
 
@@ -657,7 +690,7 @@ def capture_and_inspect_live(
                                 ensure_ascii=False, indent=2) + "\n").encode("utf-8")
     entries.append(ArchiveEntry("details.json", details_bytes, tier=0, compressible=True))
     build_bounded_diagnostic_zip(archive_path, entries, limit=ARCHIVE_LIMIT, compresslevel=1)
-    prune_old_archives(root, keep=MAX_SESSIONS)
+    prune_old_archives(root, keep=MAX_SESSIONS, mode="puka_puka")
     return {
         "directory": None,
         "overlay": None,

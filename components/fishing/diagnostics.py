@@ -209,7 +209,7 @@ class DiagnosticWriter:
         if not self.error:
             if staged_target is not None:
                 cleanup_staging_dir(self.directory)
-                prune_old_archives(output.parent)
+                prune_old_archives(output.parent, mode='fishing')
             else:
                 try:
                     cleanup_archived_files(output)

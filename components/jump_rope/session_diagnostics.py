@@ -264,7 +264,7 @@ class SessionDiagnostics:
             build_bounded_diagnostic_zip(self.archive, entries, limit=limit, compresslevel=1)
         if self._staged_archive is not None and self.archive == self._staged_archive:
             cleanup_staging_dir(self.directory)
-            prune_old_archives(self.archive.parent)
+            prune_old_archives(self.archive.parent, mode='jump_rope')
         return self.archive
 
     def _zip(self, path, files):

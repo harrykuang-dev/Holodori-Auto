@@ -17,12 +17,9 @@ def empty_record(day=None):
                 phased_stage=0, phased_adaptive=False, profit_baseline=0)
 
 
-def read_record(path, today=None, now=None):
+def normalize_record(data, today=None, now=None):
     now = datetime.now() if now is None else now
     today = record_day(now) if today is None else today
-    if not path.exists():
-        return empty_record(today)
-    data = json.loads(path.read_text(encoding='utf-8'))
     if not isinstance(data, dict):
         raise ValueError('Invalid saved daily record')
     saved_day = data.get('date')
@@ -34,12 +31,20 @@ def read_record(path, today=None, now=None):
     return dict(data, date=today, day_start_hour=DAY_START_HOUR)
 
 
+def read_record(path, today=None, now=None):
+    now = datetime.now() if now is None else now
+    today = record_day(now) if today is None else today
+    if not path.exists():
+        return empty_record(today)
+    data = json.loads(path.read_text(encoding='utf-8'))
+    return normalize_record(data, today, now)
+
+
 def write_record(path, data):
     write_json(path, data)
 
 
-def load_wins(path, today=None):
-    data = read_record(path, today)
+def _parse_wins(data):
     wins = data.get('wins', 0)
     if type(wins) is not int or wins < 0:
         raise ValueError('Invalid saved win count')
@@ -49,20 +54,50 @@ def load_wins(path, today=None):
     return wins, complete
 
 
-def load_profit_baseline(path, today=None):
-    data = read_record(path, today)
+def _parse_stage(data):
+    stage = data.get('phased_stage', 0)
+    if type(stage) is not int or not 0 <= stage <= 3:
+        raise ValueError('保存的策略阶段无效，请检查 daily_coins.json')
+    return stage
+
+
+def _parse_profit_baseline(data):
     baseline = data.get('profit_baseline', 0)
     if type(baseline) is not int or baseline < 0:
         raise ValueError('Invalid saved profit baseline')
     return baseline
 
 
-def load_phased_adaptive(path, today=None):
-    data = read_record(path, today)
+def _parse_phased_adaptive(data):
     adaptive = data.get('phased_adaptive', False)
     if type(adaptive) is not bool:
         raise ValueError('Invalid saved strategy mode')
     return adaptive
+
+
+def parse_daily_state(data):
+    wins, complete = _parse_wins(data)
+    return dict(
+        coins=data.get('coins', 0),
+        fails=data.get('fails', 0),
+        wins=wins,
+        wins_complete=complete,
+        phased_stage=_parse_stage(data),
+        phased_adaptive=_parse_phased_adaptive(data),
+        profit_baseline=_parse_profit_baseline(data),
+    )
+
+
+def load_wins(path, today=None):
+    return _parse_wins(read_record(path, today))
+
+
+def load_profit_baseline(path, today=None):
+    return _parse_profit_baseline(read_record(path, today))
+
+
+def load_phased_adaptive(path, today=None):
+    return _parse_phased_adaptive(read_record(path, today))
 
 
 def net_profit(coins, fails, wins, complete=True, baseline=0):

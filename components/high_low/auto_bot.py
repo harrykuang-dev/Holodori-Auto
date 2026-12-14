@@ -29,8 +29,9 @@ from reward_vision import read_challenge_number, read_result_number as read_resu
 from challenge_reward import ChallengeRewardReader
 from phased_strategy import PhasedStrategy, infer_phased_stage
 from daily_accounting import (load_phased_adaptive, load_profit_baseline, load_wins,
-                              read_record, write_record, empty_record,
-                              record_day, net_profit as calculate_net_profit)
+                              normalize_record, parse_daily_state, read_record,
+                              write_record, empty_record, record_day,
+                              net_profit as calculate_net_profit)
 from user_storage import USER_DATA_DIR, prepare_user_data
 
 try:
@@ -386,17 +387,17 @@ def read_result_number(img, search_zone):
     return read_result_digits(img, search_zone, ocr)
 
 
+def load_daily_state(day=None):
+    return parse_daily_state(read_record(Path(DATA_FILE), day))
+
+
 def load_daily_data(day=None):
     data = read_record(Path(DATA_FILE), day)
     return data.get('coins', 0), data.get('fails', 0)
 
 
 def load_daily_stage(day=None):
-    data = read_record(Path(DATA_FILE), day)
-    stage = data.get('phased_stage', 0)
-    if type(stage) is not int or not 0 <= stage <= 3:
-        raise ValueError('保存的策略阶段无效，请检查 daily_coins.json')
-    return stage
+    return parse_daily_state(read_record(Path(DATA_FILE), day))['phased_stage']
 
 
 def load_daily_wins(day=None):
@@ -415,9 +416,11 @@ def ensure_daily_data(day=None):
     path = Path(DATA_FILE)
     if path.exists():
         original = json.loads(path.read_text(encoding='utf-8'))
-        current = read_record(path, day)
+        current = normalize_record(original, day)
         if current != original:
             write_record(path, current)
+        return parse_daily_state(current)
+    return parse_daily_state(empty_record(day))
 
 
 def reset_daily_data(day=None):
@@ -446,15 +449,13 @@ def calibrate_daily_data(coins, day=None):
 
 def save_daily_data(coins, fails, stage=None, wins=None, wins_complete=None, *, baseline=None, adaptive=None, day=None):
     day = record_day() if day is None else day
-    if stage is None:
-        stage = load_daily_stage(day)
-    previous_wins, previous_complete = load_daily_wins(day)
-    wins = previous_wins if wins is None else wins
-    wins_complete = previous_complete if wins_complete is None else wins_complete
-    if baseline is None:
-        baseline = load_daily_baseline(day)
-    if adaptive is None:
-        adaptive = load_daily_adaptive(day)
+    if any(value is None for value in (stage, wins, wins_complete, baseline, adaptive)):
+        previous = load_daily_state(day)
+        stage = previous['phased_stage'] if stage is None else stage
+        wins = previous['wins'] if wins is None else wins
+        wins_complete = previous['wins_complete'] if wins_complete is None else wins_complete
+        baseline = previous['profit_baseline'] if baseline is None else baseline
+        adaptive = previous['phased_adaptive'] if adaptive is None else adaptive
     data = empty_record(day)
     data.update(
         coins=coins,
@@ -480,11 +481,12 @@ def _play_loop(mode, notify):
     if mode not in ('legacy', 'phased'):
         raise ValueError('Unknown strategy mode')
     session_day = record_day()
-    daily_coins, daily_fails = load_daily_data(session_day)
-    daily_wins, wins_complete = load_daily_wins(session_day)
-    profit_baseline = 0 if daily_coins == 0 else load_daily_baseline(session_day)
-    phased_adaptive = False if daily_coins == 0 else load_daily_adaptive(session_day)
-    phased = PhasedStrategy(load_daily_stage(session_day), adaptive=phased_adaptive) if mode == 'phased' else None
+    state = load_daily_state(session_day)
+    daily_coins, daily_fails = state['coins'], state['fails']
+    daily_wins, wins_complete = state['wins'], state['wins_complete']
+    profit_baseline = 0 if daily_coins == 0 else state['profit_baseline']
+    phased_adaptive = False if daily_coins == 0 else state['phased_adaptive']
+    phased = PhasedStrategy(state['phased_stage'], adaptive=phased_adaptive) if mode == 'phased' else None
     net_profit = calculate_net_profit(daily_coins, daily_fails, daily_wins, wins_complete, profit_baseline)
     def emit(kind, **values):
         if notify is not None:

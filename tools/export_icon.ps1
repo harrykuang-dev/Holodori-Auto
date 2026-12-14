@@ -1,4 +1,3 @@
-# Export the approved artwork as transparent Windows application icon assets.
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
 $projectRoot = Split-Path -Parent $PSScriptRoot
@@ -10,7 +9,6 @@ $graphics.Clear([Drawing.Color]::Transparent)
 $graphics.SmoothingMode = [Drawing.Drawing2D.SmoothingMode]::AntiAlias
 $graphics.InterpolationMode = [Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
 $graphics.PixelOffsetMode = [Drawing.Drawing2D.PixelOffsetMode]::HighQuality
-# Standard icon padding and a clean rounded silhouette around the approved tile.
 $edge = 12
 $extent = 512 - 2 * $edge
 $diameter = 192

@@ -123,3 +123,41 @@ class AccountingTests(unittest.TestCase):
                 self.assertEqual(bot.load_daily_data(), (0, 0))
                 self.assertEqual(bot.load_daily_baseline(), 0)
                 self.assertFalse(bot.load_daily_adaptive())
+
+    def test_startup_save_and_read_stats_read_daily_file_once(self):
+        import contextlib
+        import io
+        import main_ui
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'daily_coins.json'
+            with patch.object(bot, 'DATA_FILE', path), \
+                 patch.object(bot, 'find_game_window', return_value=None), \
+                 patch.object(bot, 'capture_game_window', side_effect=AssertionError('should not capture')):
+                bot.calibrate_daily_data(20000)
+                with patch.object(bot, 'read_record', wraps=bot.read_record) as reads:
+                    bot.bot_running = True
+                    try:
+                        with contextlib.redirect_stdout(io.StringIO()):
+                            bot.auto_play_loop('phased')
+                    finally:
+                        bot.bot_running = False
+                    self.assertEqual(reads.call_count, 1)
+
+                with patch.object(bot, 'read_record', wraps=bot.read_record) as reads:
+                    bot.save_daily_data(20000, 1)
+                    self.assertEqual(reads.call_count, 1)
+
+                with patch.object(bot, 'read_record', wraps=bot.read_record) as reads:
+                    bot.save_daily_data(20000, 2, 2, 0, True, baseline=20000, adaptive=True)
+                    self.assertEqual(reads.call_count, 0)
+
+                orig_read_text = Path.read_text
+                text_reads = []
+                def spy_read_text(self_path, *args, **kwargs):
+                    if self_path == path:
+                        text_reads.append(self_path)
+                    return orig_read_text(self_path, *args, **kwargs)
+                with patch.object(Path, 'read_text', autospec=True, side_effect=spy_read_text):
+                    stats = main_ui.HololiveBotUI.read_stats()
+                self.assertEqual(len(text_reads), 1)
+                self.assertEqual(stats['coins'], 20000)

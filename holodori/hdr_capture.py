@@ -18,16 +18,14 @@ from dxcam._libs.dxgi import (
 )
 from dxcam.core.dxgi_duplicator import DXGIDuplicator
 
+from holodori.windows import query_display_configs
+
 DXGI_FORMAT_R16G16B16A16_FLOAT = 10
 D3D11_BIND_CONSTANT_BUFFER = 0x4
 D3D11_BIND_SHADER_RESOURCE = 0x8
 D3D11_BIND_RENDER_TARGET = 0x20
 D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST = 4
 SDR_WHITE_SCALE_TTL_SECONDS = 0.5
-
-QDC_ONLY_ACTIVE_PATHS = 0x00000002
-DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME = 1
-DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL = 11
 
 _VS_HLSL = b"""
 float4 main(uint id : SV_VertexID) : SV_Position {
@@ -58,78 +56,6 @@ float4 main(float4 pos : SV_Position) : SV_Target {
 """
 
 _SHADER_BYTECODE_CACHE = {}
-
-
-class _LUID(ctypes.Structure):
-    _fields_ = [("LowPart", wintypes.DWORD), ("HighPart", wintypes.LONG)]
-
-
-class _DISPLAYCONFIG_RATIONAL(ctypes.Structure):
-    _fields_ = [("Numerator", wintypes.UINT), ("Denominator", wintypes.UINT)]
-
-
-class _DISPLAYCONFIG_PATH_SOURCE_INFO(ctypes.Structure):
-    _fields_ = [
-        ("adapterId", _LUID),
-        ("id", wintypes.UINT),
-        ("modeInfoIdx", wintypes.UINT),
-        ("statusFlags", wintypes.UINT),
-    ]
-
-
-class _DISPLAYCONFIG_PATH_TARGET_INFO(ctypes.Structure):
-    _fields_ = [
-        ("adapterId", _LUID),
-        ("id", wintypes.UINT),
-        ("modeInfoIdx", wintypes.UINT),
-        ("outputTechnology", wintypes.UINT),
-        ("rotation", wintypes.UINT),
-        ("scaling", wintypes.UINT),
-        ("refreshRate", _DISPLAYCONFIG_RATIONAL),
-        ("scanLineOrdering", wintypes.UINT),
-        ("targetAvailable", wintypes.BOOL),
-        ("statusFlags", wintypes.UINT),
-    ]
-
-
-class _DISPLAYCONFIG_PATH_INFO(ctypes.Structure):
-    _fields_ = [
-        ("sourceInfo", _DISPLAYCONFIG_PATH_SOURCE_INFO),
-        ("targetInfo", _DISPLAYCONFIG_PATH_TARGET_INFO),
-        ("flags", wintypes.UINT),
-    ]
-
-
-class _DISPLAYCONFIG_MODE_INFO(ctypes.Structure):
-    _fields_ = [
-        ("infoType", wintypes.UINT),
-        ("id", wintypes.UINT),
-        ("adapterId", _LUID),
-        ("raw", ctypes.c_byte * 48),
-    ]
-
-
-class _DISPLAYCONFIG_DEVICE_INFO_HEADER(ctypes.Structure):
-    _fields_ = [
-        ("type", wintypes.UINT),
-        ("size", wintypes.UINT),
-        ("adapterId", _LUID),
-        ("id", wintypes.UINT),
-    ]
-
-
-class _DISPLAYCONFIG_SOURCE_DEVICE_NAME(ctypes.Structure):
-    _fields_ = [
-        ("header", _DISPLAYCONFIG_DEVICE_INFO_HEADER),
-        ("viewGdiDeviceName", wintypes.WCHAR * 32),
-    ]
-
-
-class _DISPLAYCONFIG_SDR_WHITE_LEVEL(ctypes.Structure):
-    _fields_ = [
-        ("header", _DISPLAYCONFIG_DEVICE_INFO_HEADER),
-        ("SDRWhiteLevel", wintypes.ULONG),
-    ]
 
 
 class D3D11_BUFFER_DESC(ctypes.Structure):
@@ -342,45 +268,9 @@ class _ID3D11DeviceContext(_ID3D11DeviceChild):
 def monitor_sdr_white_scale(device_name):
     if not device_name:
         return 1.0
-    try:
-        user32 = ctypes.WinDLL("user32", use_last_error=True)
-        num_paths = wintypes.UINT()
-        num_modes = wintypes.UINT()
-        if user32.GetDisplayConfigBufferSizes(
-            QDC_ONLY_ACTIVE_PATHS, ctypes.byref(num_paths), ctypes.byref(num_modes)
-        ) != 0:
-            return 1.0
-        paths = (_DISPLAYCONFIG_PATH_INFO * num_paths.value)()
-        modes = (_DISPLAYCONFIG_MODE_INFO * num_modes.value)()
-        if user32.QueryDisplayConfig(
-            QDC_ONLY_ACTIVE_PATHS,
-            ctypes.byref(num_paths),
-            paths,
-            ctypes.byref(num_modes),
-            modes,
-            None,
-        ) != 0:
-            return 1.0
-        for index in range(num_paths.value):
-            path = paths[index]
-            source_name = _DISPLAYCONFIG_SOURCE_DEVICE_NAME()
-            source_name.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME
-            source_name.header.size = ctypes.sizeof(source_name)
-            source_name.header.adapterId = path.sourceInfo.adapterId
-            source_name.header.id = path.sourceInfo.id
-            if user32.DisplayConfigGetDeviceInfo(ctypes.byref(source_name)) != 0:
-                continue
-            if source_name.viewGdiDeviceName != device_name:
-                continue
-            white_level = _DISPLAYCONFIG_SDR_WHITE_LEVEL()
-            white_level.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL
-            white_level.header.size = ctypes.sizeof(white_level)
-            white_level.header.adapterId = path.targetInfo.adapterId
-            white_level.header.id = path.targetInfo.id
-            if user32.DisplayConfigGetDeviceInfo(ctypes.byref(white_level)) == 0 and white_level.SDRWhiteLevel > 0:
-                return max(0.1, white_level.SDRWhiteLevel / 1000.0)
-    except OSError:
-        return 1.0
+    config = query_display_configs(include_advanced_color=False).get(device_name)
+    if config and "sdr_white_scale" in config:
+        return config["sdr_white_scale"]
     return 1.0
 
 

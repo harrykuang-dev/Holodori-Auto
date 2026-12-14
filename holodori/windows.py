@@ -281,3 +281,146 @@ def mouse_button(down, *, user32=None):
         event = Input(0, InputValue(mouse=MouseInput(0, 0, 0, flag, 0, 0)))
         if user32.SendInput(1, ctypes.byref(event), ctypes.sizeof(event)) != 1:
             raise ctypes.WinError(ctypes.get_last_error())
+
+
+_QDC_ONLY_ACTIVE_PATHS = 0x00000002
+_DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME = 1
+_DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO = 9
+_DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL = 11
+
+
+class _LUID(ctypes.Structure):
+    _fields_ = [('LowPart', wintypes.DWORD), ('HighPart', wintypes.LONG)]
+
+
+class _DisplayConfigRational(ctypes.Structure):
+    _fields_ = [('Numerator', wintypes.UINT), ('Denominator', wintypes.UINT)]
+
+
+class _DisplayConfigPathSourceInfo(ctypes.Structure):
+    _fields_ = [
+        ('adapterId', _LUID),
+        ('id', wintypes.UINT),
+        ('modeInfoIdx', wintypes.UINT),
+        ('statusFlags', wintypes.UINT),
+    ]
+
+
+class _DisplayConfigPathTargetInfo(ctypes.Structure):
+    _fields_ = [
+        ('adapterId', _LUID),
+        ('id', wintypes.UINT),
+        ('modeInfoIdx', wintypes.UINT),
+        ('outputTechnology', wintypes.UINT),
+        ('rotation', wintypes.UINT),
+        ('scaling', wintypes.UINT),
+        ('refreshRate', _DisplayConfigRational),
+        ('scanLineOrdering', wintypes.UINT),
+        ('targetAvailable', wintypes.BOOL),
+        ('statusFlags', wintypes.UINT),
+    ]
+
+
+class _DisplayConfigPathInfo(ctypes.Structure):
+    _fields_ = [
+        ('sourceInfo', _DisplayConfigPathSourceInfo),
+        ('targetInfo', _DisplayConfigPathTargetInfo),
+        ('flags', wintypes.UINT),
+    ]
+
+
+class _DisplayConfigModeInfo(ctypes.Structure):
+    _fields_ = [
+        ('infoType', wintypes.UINT),
+        ('id', wintypes.UINT),
+        ('adapterId', _LUID),
+        ('raw', ctypes.c_byte * 48),
+    ]
+
+
+class _DisplayConfigDeviceInfoHeader(ctypes.Structure):
+    _fields_ = [
+        ('type', wintypes.UINT),
+        ('size', wintypes.UINT),
+        ('adapterId', _LUID),
+        ('id', wintypes.UINT),
+    ]
+
+
+class _DisplayConfigSourceDeviceName(ctypes.Structure):
+    _fields_ = [
+        ('header', _DisplayConfigDeviceInfoHeader),
+        ('viewGdiDeviceName', wintypes.WCHAR * 32),
+    ]
+
+
+class _DisplayConfigAdvancedColorInfo(ctypes.Structure):
+    _fields_ = [
+        ('header', _DisplayConfigDeviceInfoHeader),
+        ('value', wintypes.UINT),
+        ('colorEncoding', wintypes.UINT),
+        ('bitsPerColorChannel', wintypes.UINT),
+    ]
+
+
+class _DisplayConfigSdrWhiteLevel(ctypes.Structure):
+    _fields_ = [
+        ('header', _DisplayConfigDeviceInfoHeader),
+        ('SDRWhiteLevel', wintypes.ULONG),
+    ]
+
+
+def query_display_configs(*, include_advanced_color=True):
+    configs = {}
+    try:
+        user32 = ctypes.WinDLL('user32', use_last_error=True)
+        num_paths = wintypes.UINT()
+        num_modes = wintypes.UINT()
+        if user32.GetDisplayConfigBufferSizes(
+            _QDC_ONLY_ACTIVE_PATHS, ctypes.byref(num_paths), ctypes.byref(num_modes)
+        ) != 0 or not num_paths.value:
+            return configs
+        paths = (_DisplayConfigPathInfo * num_paths.value)()
+        modes = (_DisplayConfigModeInfo * max(1, num_modes.value))()
+        if user32.QueryDisplayConfig(
+            _QDC_ONLY_ACTIVE_PATHS,
+            ctypes.byref(num_paths),
+            paths,
+            ctypes.byref(num_modes),
+            modes,
+            None,
+        ) != 0:
+            return configs
+        for index in range(num_paths.value):
+            path = paths[index]
+            source_name = _DisplayConfigSourceDeviceName()
+            source_name.header.type = _DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME
+            source_name.header.size = ctypes.sizeof(source_name)
+            source_name.header.adapterId = path.sourceInfo.adapterId
+            source_name.header.id = path.sourceInfo.id
+            if user32.DisplayConfigGetDeviceInfo(ctypes.byref(source_name)) != 0:
+                continue
+            device = source_name.viewGdiDeviceName
+            entry = configs.setdefault(device, {})
+            if include_advanced_color:
+                color = _DisplayConfigAdvancedColorInfo()
+                color.header.type = _DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO
+                color.header.size = ctypes.sizeof(color)
+                color.header.adapterId = path.targetInfo.adapterId
+                color.header.id = path.targetInfo.id
+                if user32.DisplayConfigGetDeviceInfo(ctypes.byref(color)) == 0:
+                    flags = int(color.value)
+                    entry['hdr_supported'] = bool(flags & 0x1)
+                    entry['hdr_enabled'] = bool(flags & 0x2)
+                    entry['wide_color_enforced'] = bool(flags & 0x4)
+                    entry['bits_per_channel'] = int(color.bitsPerColorChannel)
+            white = _DisplayConfigSdrWhiteLevel()
+            white.header.type = _DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL
+            white.header.size = ctypes.sizeof(white)
+            white.header.adapterId = path.targetInfo.adapterId
+            white.header.id = path.targetInfo.id
+            if user32.DisplayConfigGetDeviceInfo(ctypes.byref(white)) == 0 and white.SDRWhiteLevel > 0:
+                entry['sdr_white_scale'] = max(0.1, white.SDRWhiteLevel / 1000.0)
+    except Exception:
+        return configs
+    return configs
