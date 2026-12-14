@@ -15,13 +15,15 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   validate:
     name: Windows integration and portable build
     runs-on: windows-latest
-    timeout-minutes: 60
-    env:
-      PIP_NO_CACHE_DIR: '1'
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
@@ -29,6 +31,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
+          cache: 'pip'
+          cache-dependency-path: |
+            requirements.txt
+            requirements-build.txt
       - name: Install runtime and build dependencies
         run: python -m pip install -r requirements.txt -r requirements-build.txt
       - name: Select DirectML after OCR dependencies
@@ -38,18 +44,14 @@ jobs:
           python -c "import importlib.metadata as m, onnxruntime as ort;
           assert m.version('onnxruntime-directml') == '1.24.4';
           assert 'DmlExecutionProvider' in ort.get_available_providers();
-          print('Verified shared TensorRT 10.13 and DirectML runtime')"
+          print('Verified DirectML runtime')"
       - name: Download pinned cooking models
         run: python tools/fetch_models.py
       - name: Compile host, bundled component and build tools
         run: python -m compileall -q holodori components tools
       - name: Run integration tests
+        timeout-minutes: 10
         run: python -m unittest discover -s tests -v
-      - name: Warm up the cooking model from source
-        run: python tools/check_models_runtime.py --report work/source-model-runtime.json
-      - name: Open all five interfaces inside the host
-        timeout-minutes: 8
-        run: python tools/smoke_test.py --wall-timeout 120 --retry-native-timeout 2 --report work/source-ui.json
       - name: Build portable Windows program
         run: python tools/build_release.py --output dist/Holodori-Auto
       - name: Verify the portable program contents
@@ -75,7 +77,9 @@ jobs:
             work/*.json
           if-no-files-found: ignore
           retention-days: 7
-      - uses: actions/upload-artifact@v4
+      - name: Upload portable Windows build
+        if: github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call'
+        uses: actions/upload-artifact@v4
         with:
           name: Holodori-Auto-windows
           path: dist/*

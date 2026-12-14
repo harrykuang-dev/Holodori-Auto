@@ -262,7 +262,7 @@ class DeveloperDiagnosticsPerformanceContractTests(unittest.TestCase):
                 archive = rec.finalize(status='completed')
 
             self.assertFalse(rec.directory.exists())
-            self.assertEqual(list(Path(folder).iterdir()), [archive])
+            self.assertEqual([p.resolve() for p in Path(folder).iterdir()], [archive.resolve()])
             with zipfile.ZipFile(archive) as zf:
                 self.assertIsNone(zf.testzip())
                 names = set(zf.namelist())
@@ -576,9 +576,9 @@ class DeveloperDiagnosticsPerformanceContractTests(unittest.TestCase):
                     fw._condition.wait_for(lambda n=idx + 1: fw.written >= n, timeout=3)
             fw.submit('latest.jpg', noisy)
             fish_zip = fw.close(limit=350_000)
-            self.assertEqual(fish_zip.parent, fish_dir)
+            self.assertEqual(fish_zip.parent.resolve(), fish_dir.resolve())
             self.assertFalse(fish_stage.exists())
-            self.assertEqual(list(fish_dir.iterdir()), [fish_zip])
+            self.assertEqual([p.resolve() for p in fish_dir.iterdir()], [fish_zip.resolve()])
             self.assertLessEqual(fish_zip.stat().st_size, 350_000)
             with zipfile.ZipFile(fish_zip) as zf:
                 self.assertIsNone(zf.testzip())
@@ -606,9 +606,9 @@ class DeveloperDiagnosticsPerformanceContractTests(unittest.TestCase):
             jr_sess.image(jr_stage / 'failure-window' / '000099.jpg', raw_jpg, priority=2)
             jr_sess.close(stop_reason='round_finished')
             jr_zip = jr_sess.package(limit=250_000)
-            self.assertEqual(jr_zip.parent, jr_dir)
+            self.assertEqual(jr_zip.parent.resolve(), jr_dir.resolve())
             self.assertFalse(jr_stage.exists())
-            self.assertEqual(list(jr_dir.iterdir()), [jr_zip])
+            self.assertEqual([p.resolve() for p in jr_dir.iterdir()], [jr_zip.resolve()])
             self.assertLessEqual(jr_zip.stat().st_size, 250_000)
             with zipfile.ZipFile(jr_zip) as zf:
                 self.assertIsNone(zf.testzip())
@@ -635,9 +635,9 @@ class DeveloperDiagnosticsPerformanceContractTests(unittest.TestCase):
                     store.offer_frame(cook_stage / f'runs/standalone-1/frame-{idx+20:05d}.jpg', noisy)
                     store.jobs.join()
                 cook_zip = store.finish()
-            self.assertEqual(cook_zip.parent, cook_dir)
+            self.assertEqual(cook_zip.parent.resolve(), cook_dir.resolve())
             self.assertFalse(cook_stage.exists())
-            self.assertEqual(list(cook_dir.iterdir()), [cook_zip])
+            self.assertEqual([p.resolve() for p in cook_dir.iterdir()], [cook_zip.resolve()])
             self.assertLessEqual(cook_zip.stat().st_size, 300_000)
             with zipfile.ZipFile(cook_zip) as zf:
                 self.assertIsNone(zf.testzip())
@@ -667,9 +667,9 @@ class DeveloperDiagnosticsPerformanceContractTests(unittest.TestCase):
                 rec.save_keyframe('match_end', board_frame, rows=3)
                 rec.save_snapshot('reply_lowconf', board_frame, rows=3, extra={'p': r'C:\Users\SecretTester\x.png'}, cooldown=0.0)
             puka_zip = rec.finalize(status='completed', limit=500_000)
-            self.assertEqual(puka_zip.parent, puka_dir)
+            self.assertEqual(puka_zip.parent.resolve(), puka_dir.resolve())
             self.assertFalse(rec.directory.exists())
-            self.assertEqual(list(puka_dir.iterdir()), [puka_zip])
+            self.assertEqual([p.resolve() for p in puka_dir.iterdir()], [puka_zip.resolve()])
             self.assertLessEqual(puka_zip.stat().st_size, 500_000)
             self.assertLessEqual(puka_zip.stat().st_size, GITHUB_ISSUE_ARCHIVE_LIMIT)
             with zipfile.ZipFile(puka_zip) as zf:

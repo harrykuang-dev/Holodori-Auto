@@ -15,7 +15,8 @@ class BuildAssetTests(unittest.TestCase):
     def test_runtime_excludes_training_and_adjacent_gpu_copies(self):
         for path in ('annotations/images/game.png', 'training/train.py', 'archive/main_ui.py',
                      'accelerators/tensorrt/tensorrt_libs/nvinfer_10.dll', 'models/rope.pt',
-                     'models/rope.engine', 'outputs/kitchen-bot/segmenter.py'):
+                     'models/rope.engine', 'outputs/kitchen-bot/segmenter.py',
+                     'tools/__pycache__/collect_licenses.cpython-313.pyc'):
             with self.subTest(path=path):
                 self.assertFalse(build_release.runtime_file(Path(path)))
         for path in ('models/rope.fp16.onnx', 'models/rope.directml.onnx',

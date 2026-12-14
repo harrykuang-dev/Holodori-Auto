@@ -182,12 +182,14 @@ def exercise(*, executable: Path | None, timeout: float, screenshot: Path | None
                         and abs(status_card.get('status_left', 0) - status_card.get('count_left', 99)) <= 1
                         and status_card.get('status_top', 99) < status_card.get('count_top', 0)
                     )
+                    log_card = layout.get('log_card', {})
+                    log_ok = bool(log_card) and abs(log_card['bottom_gap']) <= 1
                     edges_ok = (
                         abs(first_left-shared_left) <= 1 and abs(first_right-shared_right) <= 1
                         and abs(tab_left-shared_left) <= 1 and abs(tab_right-shared_right) <= 1
                         and abs(footer_left-shared_left) <= 1 and abs(footer_right-shared_right) <= 1
                     )
-                    return edges_ok and gap == layout['card_gap'] and matching_actions and status_ok
+                    return edges_ok and gap == layout['card_gap'] and matching_actions and status_ok and log_ok
                 pump_until(aligned, module+' aligned margins and matching card gaps')
                 return dict(app.last_status['layout'])
 

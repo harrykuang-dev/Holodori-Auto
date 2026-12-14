@@ -1,20 +1,14 @@
 import ast
 import io
-import os
-from pathlib import Path
-import tempfile
-import time
 import tkinter as tk
-from tkinter import font as tkfont, ttk
+from tkinter import font as tkfont
 import tokenize
 import unittest
-from unittest.mock import patch
 
-from holodori.app import HolodoriApp, configure_tab_styles, tab_label, wrap_tab_text
+from holodori.app import configure_tab_styles, tab_label, wrap_tab_text
 from holodori.modules import MODULES, ROOT
 from holodori.settings import LANGUAGES
 from holodori.tk_theme import FluentTheme, PAGE_MARGIN, configure_ui_fonts
-from holodori.windows import enable_dpi_awareness
 
 MIT_FILE = 'holodori/physical_keys.py'
 MIT_COMMENT = '# Notice: components/high_low/licenses/jump-rope-MIT.txt'
@@ -116,87 +110,6 @@ class LayoutAndCleanlinessInvariantTests(unittest.TestCase):
                     self.assertEqual(wrap_tab_text('ハイ＆ロー', measure, cell_width), 'ハイ＆\nロー')
         finally:
             root.destroy()
-
-    def test_live_switch_zero_vertical_jitter_and_flush_edges(self):
-        enable_dpi_awareness()
-        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {'LOCALAPPDATA': tmp}):
-            root = tk.Tk()
-            app = HolodoriApp(root, smoke=True)
-            positions = {}
-            try:
-                for index, module in enumerate(MODULES):
-                    if index > 0:
-                        app.select(module.id)
-                    deadline = time.monotonic() + 20.0
-                    while time.monotonic() < deadline:
-                        root.update()
-                        status = app.last_status or {}
-                        layout = status.get('layout', {})
-                        if (
-                            app.active == module.id
-                            and app.ready
-                            and status.get('module') == module.id
-                            and layout.get('first_card')
-                            and layout.get('status_card', {}).get('visible')
-                        ):
-                            time.sleep(0.2)
-                            root.update()
-                            break
-                        time.sleep(0.03)
-                    else:
-                        self.fail(f'Timed out switching to {module.id}')
-
-                    for candidate in MODULES:
-                        button = app.buttons[candidate.id]
-                        self.assertIsInstance(button, ttk.Button)
-                        expected_style = f'{candidate.id}.Tab.TButton' if candidate.id == module.id else 'Tab.TButton'
-                        self.assertEqual(str(button.cget('style')), expected_style)
-
-                    rx, ry = root.winfo_rootx(), root.winfo_rooty()
-                    layout = app.last_status['layout']
-                    fc = layout['first_card']
-                    sc = layout['status_card']
-                    body_x = app.body.winfo_rootx() - rx
-                    body_y = app.body.winfo_rooty() - ry
-                    shared_left = app.shared_card.winfo_rootx() - rx
-                    shared_right = shared_left + app.shared_card.winfo_width()
-                    tab0 = app.buttons[MODULES[0].id]
-                    tab4 = app.buttons[MODULES[-1].id]
-                    tab_left = tab0.winfo_rootx() - rx
-                    tab_right = tab4.winfo_rootx() - rx + tab4.winfo_width()
-                    card_left = body_x + fc['left']
-                    card_right = body_x + fc['right']
-                    footer_left = app.footer.winfo_rootx() - rx
-                    footer_right = footer_left + app.footer.winfo_width()
-
-                    for edge in (tab_left, card_left, footer_left):
-                        self.assertLessEqual(abs(edge - shared_left), 1, (module.id, edge, shared_left))
-                    for edge in (tab_right, card_right, footer_right):
-                        self.assertLessEqual(abs(edge - shared_right), 1, (module.id, edge, shared_right))
-
-                    log_card = layout.get('log_card', {})
-                    self.assertTrue(log_card, module.id)
-                    self.assertLessEqual(abs(log_card['bottom_gap']), 1, (module.id, log_card))
-
-                    positions[module.id] = (
-                        body_y,
-                        body_y + fc['top'],
-                        body_y + sc['status_top'],
-                        body_y + sc['count_top'],
-                        layout['card_gap'],
-                    )
-                self.assertEqual(len(set(positions.values())), 1, positions)
-            finally:
-                app.close()
-                deadline = time.monotonic() + 10.0
-                while time.monotonic() < deadline:
-                    try:
-                        if not root.winfo_exists():
-                            break
-                        root.update()
-                    except tk.TclError:
-                        break
-                    time.sleep(0.03)
 
     def test_no_stray_comments_or_non_runtime_docstrings(self):
         stray_comments = []

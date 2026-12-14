@@ -54,6 +54,8 @@ def sha256(path: Path) -> str:
 
 def runtime_file(relative: Path) -> bool:
     name = relative.name.lower()
+    if "__pycache__" in relative.parts or relative.suffix.lower() in {".pyc", ".pyo"}:
+        return False
     if "license" in name or "notice" in name or name == "copying":
         return ".git" not in relative.parts
     if name in {'point-classifier-resnet18.onnx', 'point-classifier-resnet18.json'}:

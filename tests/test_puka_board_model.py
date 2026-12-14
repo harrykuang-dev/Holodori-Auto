@@ -245,7 +245,7 @@ class RaftBoardModelTests(unittest.TestCase):
             archive = rec.finalize(status="completed")
             self.assertTrue(archive.is_file())
             self.assertFalse(rec.directory.exists())
-            self.assertEqual(list(Path(tmp).iterdir()), [archive])
+            self.assertEqual([p.resolve() for p in Path(tmp).iterdir()], [archive.resolve()])
             with zipfile.ZipFile(archive) as zf:
                 names = set(zf.namelist())
                 self.assertIn("summary.json", names)
@@ -327,7 +327,7 @@ class RaftBoardModelTests(unittest.TestCase):
                 res_on = diagnostics.capture_and_inspect_live(base=diag_root, save_files=True)
                 self.assertTrue(res_on["saved"])
                 self.assertTrue(res_on["archive"].is_file())
-                self.assertEqual(list(diag_root.iterdir()), [res_on["archive"]])
+                self.assertEqual([p.resolve() for p in diag_root.iterdir()], [res_on["archive"].resolve()])
                 with zipfile.ZipFile(res_on["archive"]) as zf:
                     self.assertIsNone(zf.testzip())
                     self.assertEqual(set(zf.namelist()), {"frame.jpg", "overlay.jpg", "details.json"})
