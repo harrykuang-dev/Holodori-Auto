@@ -10,7 +10,9 @@
 ## Coding Style & Cleanliness
 
 - Never write `#` comments or non-runtime docstrings in code. The only allowed exceptions are legally required third-party license notices (such as `holodori/physical_keys.py`) and module docstrings consumed at runtime via `__doc__` (such as `argparse` CLI descriptions).
-- Keep code concise and free of duplication: place shared Windows, capture, theme, hotkey and diagnostic logic in `holodori/`, and actively clean up dead code, unused imports, duplicate helpers and legacy clutter without altering functionality or performance.
+- Keep code concise, unambiguous and single-source-of-truth: place shared Windows, capture, theme, hotkey and diagnostic logic in `holodori/`, avoid speculative abstractions or thin one-use wrappers, and actively remove dead code, unused imports, duplicate helpers and legacy branches without altering functionality or performance.
+- Favor clean diffs and accurate stack traces: keep one statement per line (no `;` chaining), use explicit searchable names and flat control flow, and avoid unrelated reformatting of untouched legacy files.
+- Enforce Windows/runtime safety by default: use `pathlib.Path` (with `.resolve()` on path comparisons for 8.3 short paths), pass explicit `encoding='utf-8'` on text I/O, and bound every blocking wait, worker join or subprocess call with an explicit timeout.
 
 ## UI, Typography & Runtime Logs
 
