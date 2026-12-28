@@ -1,6 +1,8 @@
 import contextlib
 import io
+import json
 from pathlib import Path
+import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -9,6 +11,11 @@ import cv2
 import numpy as np
 
 import auto_bot as bot
+from flip_tracker import (
+    FlipDebugLogger,
+    FlipTracker,
+    HIGH_LOW_SEARCH_ZONE,
+)
 from poker_core import JOKER_ID, card_id
 from recognizer import CardRecognizer, RecognizedCard
 
@@ -614,6 +621,71 @@ class FlipReadingBehaviorTests(unittest.TestCase):
         self.assertEqual(sequences['correct_2'], sequences['unknown'])
         self.assertEqual([tpl for st, _r, tpl in sequences['correct_2'] if st == 'ASK_CHALLENGE'],
                          ['tpl_check.png', 'tpl_cross.png'])
+
+
+class FlipTrackerUnitTests(unittest.TestCase):
+    REF_RECT = (55, 365, 274, 390)
+    NEW_A = (353, 345, 302, 430)
+    NEW_B = (377, 362, 278, 396)
+
+    def test_tracker_distinguishes_oscillating_conflict_timeout_state_change_and_exception(self):
+        frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+        seq = iter([
+            _recognized('8', 'H', rank_score=0.84, rank_margin=0.18),
+            _recognized('4', 'H', rank_score=0.84, rank_margin=0.18),
+            _recognized('8', 'H', rank_score=0.84, rank_margin=0.18),
+        ])
+        rec = SimpleNamespace(_card_face_score=lambda *_: 0.92, recognize_card=lambda *_: next(seq))
+        tracker = FlipTracker(self.REF_RECT, search_zone=HIGH_LOW_SEARCH_ZONE, started_at=1.0)
+        self.assertIsNone(tracker.observe(frame, 1.1, state='HIGH_LOW', rects=[self.REF_RECT, self.NEW_A], recognizer=rec))
+        self.assertIsNone(tracker.observe(frame, 1.2, state='HIGH_LOW', rects=[self.REF_RECT, self.NEW_B], recognizer=rec))
+        self.assertIsNone(tracker.observe(frame, 1.3, state='HIGH_LOW', rects=[self.REF_RECT, self.NEW_B], recognizer=rec))
+        res = tracker.finalize('timeout', 2.2)
+        self.assertEqual(res.status, 'unknown')
+        self.assertEqual(res.reason, 'conflict')
+        self.assertIsNone(res.value)
+
+        tracker_state = FlipTracker(self.REF_RECT, search_zone=HIGH_LOW_SEARCH_ZONE, started_at=1.0)
+        res_state = tracker_state.observe(frame, 1.1, state='ASK_CHALLENGE', rects=[], recognizer=rec)
+        self.assertIsNotNone(res_state)
+        self.assertEqual(res_state.status, 'unknown')
+        self.assertEqual(res_state.reason, 'state_changed')
+
+        def boom(*_args):
+            raise RuntimeError('decode failure')
+
+        bad_rec = SimpleNamespace(_card_face_score=lambda *_: 0.92, recognize_card=boom)
+        tracker_exc = FlipTracker(self.REF_RECT, search_zone=HIGH_LOW_SEARCH_ZONE, started_at=1.0)
+        self.assertIsNone(tracker_exc.observe(frame, 1.1, state='HIGH_LOW', rects=[self.REF_RECT, self.NEW_A], recognizer=bad_rec))
+        res_exc = tracker_exc.finalize('timeout', 2.2)
+        self.assertEqual(res_exc.status, 'unknown')
+        self.assertEqual(res_exc.reason, 'exception')
+
+    def test_debug_logger_is_silent_when_disabled_and_saves_only_card_crops_when_enabled(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            disabled = FlipDebugLogger(enabled=False, base_dir=root)
+            frame = np.full((1080, 1920, 3), 240, dtype=np.uint8)
+            self.assertIsNone(disabled.save_card_crop(1, 1, 1, frame, self.NEW_A))
+            self.assertEqual(list(root.iterdir()), [])
+
+            enabled = FlipDebugLogger(enabled=True, base_dir=root)
+            crop_name = enabled.save_card_crop(47, 1, 2, frame, self.NEW_A)
+            self.assertIsNotNone(crop_name)
+            crop_img = cv2.imread(str(enabled.session_dir / crop_name))
+            self.assertIsNotNone(crop_img)
+            self.assertEqual(crop_img.shape[:2], (self.NEW_A[3], self.NEW_A[2]))
+            tracker = FlipTracker(self.REF_RECT, search_zone=HIGH_LOW_SEARCH_ZONE, started_at=1.0)
+            res = tracker.finalize('timeout', 2.2)
+            enabled.log_flip_result(hand_id=47, guess_index=1, result=res, crops=[crop_name])
+            records = [
+                json.loads(line)
+                for line in enabled.events_path.read_text(encoding='utf-8').splitlines()
+            ]
+            self.assertEqual(len(records), 1)
+            self.assertEqual(records[0]['hand_id'], 47)
+            self.assertEqual(records[0]['guess_index'], 1)
+            self.assertEqual(records[0]['crops'], [crop_name])
 
 
 if __name__ == '__main__':

@@ -2,7 +2,6 @@ import win32api
 import cv2
 import ctypes
 from holodori.capture import CaptureUnavailable, ClientCapture
-from holodori.storage import read_image
 from holodori.windows import (
     bind_mouse_api,
     client_geometry,
@@ -22,6 +21,20 @@ from pathlib import Path
 import ddddocr
 
 from recognizer import CardRecognizer, read_template_image
+from flip_tracker import (
+    DEFAULT_MAX_POLLS,
+    DEFAULT_POLL_INTERVAL_S,
+    DEFAULT_TRACK_TIMEOUT_S,
+    FlipDebugLogger,
+    FlipReadResult,
+    FlipTracker,
+    HIGH_LOW_SEARCH_ZONE,
+    TERMINAL_FLIP_STATES,
+    evaluate_legacy_challenge,
+    parse_card_value,
+    select_new_card_rect,
+    select_reference_card_rect,
+)
 from poker_core import calculate_best, JOKER_ID
 from settlement import SettlementReader
 from reward_vision import read_challenge_number, read_result_number as read_result_digits
@@ -81,43 +94,23 @@ _user32.SetForegroundWindow.argtypes = [wintypes.HWND]
 _user32.SetForegroundWindow.restype = wintypes.BOOL
 
 CARD_WIDTH = 260
-HIGH_LOW_SEARCH_ZONE = (42, 358, 1256, 451)
 
 REWARD_ZONE = (606, 389, 870, 253)
 
 RESULT_REWARD_ZONE = (990, 290, 600, 150)
 
 upcoming_card_val = None
+_GRAY_TEMPLATE_CACHE = {}
+_QUARTER_TEMPLATE_CACHE = {}
 
 
 def get_real_card_value(card):
     if card.card_id == JOKER_ID:
         return 0
-
-    raw = str(card.rank).upper().strip()
-    if "." in raw:
-        raw = raw.split(".")[-1]
-
-    robust_map = {
-        "2": 2, "TWO": 2,
-        "3": 3, "THREE": 3,
-        "4": 4, "FOUR": 4,
-        "5": 5, "FIVE": 5,
-        "6": 6, "SIX": 6,
-        "7": 7, "SEVEN": 7,
-        "8": 8, "EIGHT": 8,
-        "9": 9, "NINE": 9,
-        "10": 10, "TEN": 10,
-        "11": 11, "J": 11, "JACK": 11,
-        "12": 12, "Q": 12, "QUEEN": 12,
-        "13": 13, "K": 13, "KING": 13,
-        "14": 14, "A": 14, "ACE": 14, "1": 14
-    }
-
-    if raw in robust_map:
-        return robust_map[raw]
-
-    print(f"[警告] 识别器输出了无法解析的 Rank: '{raw}', ID: {card.card_id}")
+    value = parse_card_value(card)
+    if value is not None:
+        return value
+    print(f"[警告] 识别器输出了无法解析的 Rank: '{card.rank}', ID: {card.card_id}")
     return 8
 
 
@@ -332,6 +325,30 @@ def find_and_click_icon(screen_bgr, tpl_path, win_left, win_top, threshold=0.80)
     return False
 
 
+def _load_gray_template(tpl_path):
+    key = os.fspath(tpl_path)
+    if key in _GRAY_TEMPLATE_CACHE:
+        return _GRAY_TEMPLATE_CACHE[key]
+    if not os.path.exists(key):
+        return None
+    tpl_img = read_template_image(key, cv2.IMREAD_GRAYSCALE)
+    _GRAY_TEMPLATE_CACHE[key] = tpl_img
+    return tpl_img
+
+
+def _load_quarter_template(tpl_path):
+    key = os.fspath(tpl_path)
+    if key in _QUARTER_TEMPLATE_CACHE:
+        return _QUARTER_TEMPLATE_CACHE[key]
+    full = _load_gray_template(key)
+    if full is None:
+        return None
+    th, tw = full.shape[:2]
+    small = cv2.resize(full, (max(1, tw // 4), max(1, th // 4)), interpolation=cv2.INTER_AREA)
+    _QUARTER_TEMPLATE_CACHE[key] = small
+    return small
+
+
 def is_success_prompt(screen_bgr):
     gray = cv2.cvtColor(screen_bgr, cv2.COLOR_BGR2GRAY)
     scores = {'chance': -1.0, 'success': -1.0}
@@ -339,27 +356,151 @@ def is_success_prompt(screen_bgr):
         kind = os.path.basename(path).split('_', 1)[0]
         if kind not in scores:
             continue
-        template = read_image(path, cv2.IMREAD_GRAYSCALE)
+        template = _load_gray_template(path)
         if template is not None and template.shape[0] <= gray.shape[0] and template.shape[1] <= gray.shape[1]:
             score = cv2.minMaxLoc(cv2.matchTemplate(gray, template, cv2.TM_CCOEFF_NORMED))[1]
             scores[kind] = max(scores[kind], score)
     return scores['success'] >= .85 and scores['success'] >= scores['chance']
 
 
-def detect_game_state(screen_bgr):
+def _detect_game_state_impl(screen_bgr):
     screen_gray = cv2.cvtColor(screen_bgr, cv2.COLOR_BGR2GRAY)
-    THRESHOLD = 0.85
+    threshold = 0.85
 
     for state, tpl_paths in ICON_TEMPLATES.items():
         for tpl_path in tpl_paths:
-            if not os.path.exists(tpl_path):
+            tpl_img = _load_gray_template(tpl_path)
+            if tpl_img is None:
                 continue
-            tpl_img = read_template_image(tpl_path, cv2.IMREAD_GRAYSCALE)
+            if tpl_img.shape[0] > screen_gray.shape[0] or tpl_img.shape[1] > screen_gray.shape[1]:
+                continue
             res = cv2.matchTemplate(screen_gray, tpl_img, cv2.TM_CCOEFF_NORMED)
             _, max_val, _, _ = cv2.minMaxLoc(res)
-            if max_val >= THRESHOLD:
+            if max_val >= threshold:
                 return state
     return "UNKNOWN"
+
+
+detect_game_state = _detect_game_state_impl
+
+
+def detect_flip_terminal_state(screen_bgr):
+    if detect_game_state is not _detect_game_state_impl:
+        state = detect_game_state(screen_bgr)
+        return state if state in TERMINAL_FLIP_STATES else None
+    gray = cv2.cvtColor(screen_bgr, cv2.COLOR_BGR2GRAY)
+    gh, gw = gray.shape[:2]
+    roi = gray[int(gh * 0.11) : int(gh * 0.58), int(gw * 0.14) : int(gw * 0.86)]
+    if roi.size == 0:
+        return None
+    small_roi = cv2.resize(
+        roi,
+        (max(1, roi.shape[1] // 4), max(1, roi.shape[0] // 4)),
+        interpolation=cv2.INTER_AREA,
+    )
+    for state in ("ASK_CHALLENGE", "FAIL", "RESULT"):
+        for tpl_path in ICON_TEMPLATES[state]:
+            small_tpl = _load_quarter_template(tpl_path)
+            if small_tpl is None:
+                continue
+            if small_tpl.shape[0] > small_roi.shape[0] or small_tpl.shape[1] > small_roi.shape[1]:
+                continue
+            score = cv2.minMaxLoc(cv2.matchTemplate(small_roi, small_tpl, cv2.TM_CCOEFF_NORMED))[1]
+            if score >= 0.85:
+                full_tpl = _load_gray_template(tpl_path)
+                if full_tpl is not None and full_tpl.shape[0] <= gray.shape[0] and full_tpl.shape[1] <= gray.shape[1]:
+                    exact = cv2.minMaxLoc(cv2.matchTemplate(gray, full_tpl, cv2.TM_CCOEFF_NORMED))[1]
+                    if exact >= 0.85:
+                        return state
+    return None
+
+
+def _track_flipped_card(ref_rect, card_rec, debug_logger, hand_id, guess_index):
+    started = time.monotonic()
+    deadline = started + DEFAULT_TRACK_TIMEOUT_S
+    tracker = FlipTracker(ref_rect, search_zone=HIGH_LOW_SEARCH_ZONE, started_at=started)
+    crops = []
+    seen_capture = _capture_source is not None
+
+    for _ in range(DEFAULT_MAX_POLLS):
+        if not bot_running:
+            return tracker.finalize('cancelled', time.monotonic()), crops
+        now = time.monotonic()
+        if now >= deadline:
+            return tracker.finalize('timeout', now), crops
+        time.sleep(DEFAULT_POLL_INTERVAL_S)
+        if not bot_running:
+            return tracker.finalize('cancelled', time.monotonic()), crops
+
+        had_capture = seen_capture or (_capture_source is not None)
+        flip_img, _, _ = capture_game_window(fresh=True)
+        if flip_img is None:
+            if had_capture and _capture_source is None:
+                return tracker.finalize('focus_lost', time.monotonic()), crops
+            continue
+        seen_capture = seen_capture or (_capture_source is not None)
+
+        frame_ts = _capture_timestamp if _capture_timestamp is not None else time.monotonic()
+        try:
+            terminal = detect_flip_terminal_state(flip_img)
+            frame_state = terminal if terminal is not None else 'HIGH_LOW'
+            new_rects = [] if terminal is not None else find_all_card_rects(flip_img, HIGH_LOW_SEARCH_ZONE)
+            prev_len = len(tracker.samples)
+            result = tracker.observe(
+                flip_img,
+                frame_ts,
+                state=frame_state,
+                rects=new_rects,
+                recognizer=card_rec,
+            )
+            if debug_logger.enabled and len(tracker.samples) > prev_len:
+                sample = tracker.samples[-1]
+                if sample.rect is not None:
+                    crop_name = debug_logger.save_card_crop(
+                        hand_id,
+                        guess_index,
+                        len(tracker.samples),
+                        flip_img,
+                        sample.rect,
+                    )
+                    if crop_name is not None:
+                        crops.append(crop_name)
+            if result is not None:
+                return result, crops
+        except Exception as exc:
+            print(f"[翻牌读值] 跟踪帧异常: {exc}")
+            return tracker.finalize('exception', time.monotonic()), crops
+
+    return tracker.finalize('timeout', time.monotonic()), crops
+
+
+def _wait_high_low_transition(ref_rect):
+    started = time.monotonic()
+    deadline = started + DEFAULT_TRACK_TIMEOUT_S
+    seen_capture = _capture_source is not None
+
+    for _ in range(DEFAULT_MAX_POLLS):
+        if not bot_running or time.monotonic() >= deadline:
+            return
+        time.sleep(DEFAULT_POLL_INTERVAL_S)
+        if not bot_running:
+            return
+        had_capture = seen_capture or (_capture_source is not None)
+        flip_img, _, _ = capture_game_window(fresh=True)
+        if flip_img is None:
+            if had_capture and _capture_source is None:
+                return
+            continue
+        seen_capture = seen_capture or (_capture_source is not None)
+        try:
+            if detect_flip_terminal_state(flip_img) is not None:
+                return
+            rects = find_all_card_rects(flip_img, HIGH_LOW_SEARCH_ZONE)
+            new_rect, _ = select_new_card_rect(rects, ref_rect, HIGH_LOW_SEARCH_ZONE)
+            if new_rect is not None:
+                return
+        except Exception:
+            return
 
 
 def find_all_card_rects(img, search_zone):
@@ -469,9 +610,11 @@ def save_daily_data(coins, fails, stage=None, wins=None, wins_complete=None, *, 
 
 
 def auto_play_loop(mode='legacy', notify=None):
+    global upcoming_card_val
     try:
         return _play_loop(mode, notify)
     finally:
+        upcoming_card_val = None
         close_game_capture()
 
 
@@ -523,6 +666,18 @@ def _play_loop(mode, notify):
     reward_reader = ChallengeRewardReader()
     expected_cashout = None
     has_recorded_fail = False
+    debug_logger = FlipDebugLogger()
+    hand_id = 0
+    guess_index = 0
+    round_guessed = False
+    last_flip_result: FlipReadResult | None = None
+
+    def reset_flip_state():
+        nonlocal round_guessed, last_flip_result
+        global upcoming_card_val
+        round_guessed = False
+        last_flip_result = None
+        upcoming_card_val = None
 
     def request_cashout(frame, left, top, cash):
         nonlocal expected_cashout
@@ -560,6 +715,8 @@ def _play_loop(mode, notify):
                 phased.reset_round()
         elif current_state in ('HIGH_LOW', 'FAIL', 'RESULT'):
             reward_reader.reset_prompt()
+        if current_state in ("START_BET", "HOLD_CARDS", "TAP_TO_PROCEED", "FAIL", "RESULT"):
+            reset_flip_state()
         if current_state != "FAIL":
             has_recorded_fail = False
 
@@ -569,8 +726,10 @@ def _play_loop(mode, notify):
 
         if current_state == "START_BET":
             print("\n[状态] 初始下注")
+            hand_id += 1
+            guess_index = 0
             counter.reset()
-            upcoming_card_val = None
+            reset_flip_state()
 
             for tpl in ICON_TEMPLATES["START_BET"]:
                 if find_and_click_icon(img, tpl, win_left, win_top):
@@ -637,73 +796,34 @@ def _play_loop(mode, notify):
             current_cashout = next_reward // 2
             print(f"\n[账房] 当前在手现金: {current_cashout} | 挑战成功后将变为: {next_reward}")
 
-            if upcoming_card_val is not None:
-
-                _, win_rate = counter.get_best_choice_and_rate(upcoming_card_val)
-
-                print(f"[风控] 基于预判，下一轮真实胜率为: {win_rate:.2%}")
-
+            success_prompt = is_success_prompt(img)
+            is_first_round = (not round_guessed) and (not success_prompt)
+            decision = evaluate_legacy_challenge(
+                daily_coins,
+                current_cashout,
+                next_reward,
+                is_first_round=is_first_round,
+                flip_result=last_flip_result,
+                counter=counter,
+                target_limit=TARGET_LIMIT,
+            )
+            for line in decision.log_lines:
+                print(line)
+            debug_logger.log_challenge_decision(
+                hand_id=hand_id,
+                guess_index=guess_index,
+                is_first_round=is_first_round,
+                daily_coins=daily_coins,
+                current_cashout=current_cashout,
+                next_reward=next_reward,
+                flip_result=last_flip_result,
+                deck=counter.deck,
+                decision=decision,
+            )
+            if decision.action == 'cashout':
+                request_cashout(img, win_left, win_top, current_cashout)
             else:
-
-                win_rate = 1.0
-
-                print("[风控] 第一轮或盲盒状态，默认直接挑战！")
-
-
-            if daily_coins >= 19800:
-
-                if current_cashout >= 10000:
-
-                    print(f"🎉 终极目标达成！在手奖金已达 {current_cashout} (超1w)，安全提现大丰收！")
-
-                    request_cashout(img, win_left, win_top, current_cashout)
-
-                else:
-
-                    print(f"🚀 冲刺期继续追击（无视胜率，目标在手1w）！当前在手仅 {current_cashout}，冲刺 {next_reward}！")
-
-                    find_and_click_icon(img, TPL_CHECK, win_left, win_top, threshold=0.55)
-
-
-            else:
-
-
-                if daily_coins + current_cashout <= 19800 and daily_coins + next_reward > 19800:
-
-                    print(
-                        f"🛑 警报：提现(+{current_cashout})在安全线内，但再翻倍(+{next_reward})总额将达 {daily_coins + next_reward} 提前破限！果断收手垫刀！")
-
-                    request_cashout(img, win_left, win_top, current_cashout)
-
-
-                elif daily_coins + current_cashout > 19800:
-
-                    if current_cashout >= 10000:
-
-                        print(f"🎉 意外天胡！垫刀途中在手直接达 {current_cashout} (超1w)，直接收手大丰收！")
-
-                        request_cashout(img, win_left, win_top, current_cashout)
-
-                    else:
-
-                        print(
-                            f"⚠️ 提现此笔(+{current_cashout})总额将达 {daily_coins + current_cashout} 破限且未破万！拒绝提现，强行搏翻倍！")
-
-                        find_and_click_icon(img, TPL_CHECK, win_left, win_top, threshold=0.55)
-
-
-                elif win_rate < 0.60:
-
-                    print(f"🛑 发育局胜率太低 ({win_rate:.2%})，提现 {current_cashout} 垫刀！")
-
-                    request_cashout(img, win_left, win_top, current_cashout)
-
-
-                else:
-
-                    print(f"🔥 利润安全且再翻倍不会超限，普通局继续追击翻倍！")
-
-                    find_and_click_icon(img, TPL_CHECK, win_left, win_top, threshold=0.55)
+                find_and_click_icon(img, TPL_CHECK, win_left, win_top, threshold=0.55)
 
             time.sleep(0.6)
         elif current_state == "HIGH_LOW":
@@ -711,16 +831,21 @@ def _play_loop(mode, notify):
                 raise RuntimeError('当前已在翻倍途中，无法恢复本局成功次数。请从新一局开始。')
             try:
                 rects = find_all_card_rects(img, HIGH_LOW_SEARCH_ZONE)
+                current_rect = select_reference_card_rect(rects, HIGH_LOW_SEARCH_ZONE)
 
-                if rects:
-                    rects.sort(key=lambda r: r[0])
-                    current_rect = rects[-1]
-
-                    old_right_x = current_rect[0]
-
+                if current_rect is not None:
                     single_card = card_rec.recognize_card(img, current_rect)
                     if single_card.card_id != JOKER_ID:
                         current_card_val = get_real_card_value(single_card)
+                        prev_flip = last_flip_result
+                        if (
+                            prev_flip is not None
+                            and prev_flip.status == 'confirmed'
+                            and prev_flip.value != current_card_val
+                        ):
+                            print(
+                                f"[翻牌读值] 正式明牌 ({single_card.rank}) 与先前翻牌读值 ({prev_flip.rank}) 不一致，以正式明牌为准。"
+                            )
                         best_choice, rate = counter.get_best_choice_and_rate(current_card_val)
 
                         print(f"\n明牌: {single_card.rank}, 选: {best_choice.upper()} (胜率: {rate:.2%})")
@@ -733,40 +858,56 @@ def _play_loop(mode, notify):
                             time.sleep(.6)
                             continue
                         counter.remove_cards([current_card_val])
-                        if phased is not None:
-                            phased.guess_clicked()
-
-                        print("[预判] 启动多帧对比追踪...")
+                        guess_index += 1
+                        round_guessed = True
+                        debug_logger.log_guess_click(
+                            hand_id=hand_id,
+                            guess_index=guess_index,
+                            shown_rank=str(single_card.rank),
+                            shown_value=current_card_val,
+                            choice=best_choice,
+                            shown_win_rate=rate,
+                            prev_flip=prev_flip,
+                            deck=counter.deck,
+                        )
+                        last_flip_result = None
                         upcoming_card_val = None
 
-                        for i in range(25):
-                            if not bot_running:
-                                break
-                            time.sleep(0.04)
-                            flip_img, _, _ = capture_game_window(fresh=True)
-
-                            if flip_img is not None:
-                                try:
-                                    new_rects = find_all_card_rects(flip_img, HIGH_LOW_SEARCH_ZONE)
-                                    if new_rects:
-                                        new_rects.sort(key=lambda r: r[0])
-                                        newest_rect = new_rects[-1]
-
-                                        if newest_rect[0] > old_right_x + 50:
-                                            newest_card = card_rec.recognize_card(flip_img, newest_rect)
-                                            if newest_card.card_id != JOKER_ID:
-                                                upcoming_card_val = get_real_card_value(newest_card)
-                                                print(
-                                                    f"[预判] 第 {i + 1} 帧追踪到新卡牌！下一张将是: {newest_card.rank}")
-
-                                                break
-                                except Exception:
-                                    continue
-
-                        if upcoming_card_val is None:
-                            print("[预判] 连拍追踪超时，未能看清下一张牌。")
-
-                        time.sleep(0.6)
+                        if phased is not None:
+                            phased.guess_clicked()
+                            _wait_high_low_transition(current_rect)
+                            if bot_running:
+                                time.sleep(0.6)
+                        else:
+                            print("[翻牌读值] 启动多帧对比追踪...")
+                            last_flip_result, crops = _track_flipped_card(
+                                current_rect,
+                                card_rec,
+                                debug_logger,
+                                hand_id,
+                                guess_index,
+                            )
+                            upcoming_card_val = (
+                                last_flip_result.value if last_flip_result.status == 'confirmed' else None
+                            )
+                            if last_flip_result.status == 'confirmed':
+                                print(
+                                    f"[翻牌读值] 已确认新牌: {last_flip_result.rank} "
+                                    f"(连续 {last_flip_result.confirmed_frames} 帧, 耗时 {last_flip_result.elapsed_ms:.0f} ms)"
+                                )
+                            else:
+                                print(
+                                    f"[翻牌读值] 未能确认新牌 "
+                                    f"(原因: {last_flip_result.reason}, 有效帧: {last_flip_result.confirmed_frames}, 耗时 {last_flip_result.elapsed_ms:.0f} ms)"
+                                )
+                            debug_logger.log_flip_result(
+                                hand_id=hand_id,
+                                guess_index=guess_index,
+                                result=last_flip_result,
+                                crops=crops,
+                            )
+                            if bot_running:
+                                time.sleep(0.6)
                 else:
                     print("\n[警告] 画面中未识别到任何白色卡牌，请确认画面处于 HIGH_LOW 状态且搜索区正常。")
             except Exception as e:

@@ -74,7 +74,7 @@ class CardRecognizer:
         cleaned = mask.copy()
         for component in range(1, count):
             x, y, _w, _h, area = (int(v) for v in stats[component])
-            if x == 0 and y == 0 and area < max(24, int(largest_area * 0.25)):
+            if (x == 0 or y == 0) and area < max(24, int(largest_area * 0.25)):
                 cleaned[labels == component] = 0
         return cleaned
 
