@@ -31,6 +31,7 @@ from flip_tracker import (
     HIGH_LOW_SEARCH_ZONE,
     TERMINAL_FLIP_STATES,
     evaluate_legacy_challenge,
+    has_unstacked_pair,
     parse_card_value,
     select_new_card_rect,
     select_reference_card_rect,
@@ -831,6 +832,9 @@ def _play_loop(mode, notify):
                 raise RuntimeError('当前已在翻倍途中，无法恢复本局成功次数。请从新一局开始。')
             try:
                 rects = find_all_card_rects(img, HIGH_LOW_SEARCH_ZONE)
+                if has_unstacked_pair(rects, HIGH_LOW_SEARCH_ZONE):
+                    time.sleep(0.15)
+                    continue
                 current_rect = select_reference_card_rect(rects, HIGH_LOW_SEARCH_ZONE)
 
                 if current_rect is not None:

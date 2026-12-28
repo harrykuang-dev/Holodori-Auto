@@ -115,6 +115,17 @@ def is_valid_card_rect(
     return True, 'ok'
 
 
+def has_unstacked_pair(
+    rects: list[tuple[int, int, int, int]],
+    search_zone: tuple[int, int, int, int] = HIGH_LOW_SEARCH_ZONE,
+) -> bool:
+    valid = sorted(
+        (rect for rect in rects if is_valid_card_rect(rect, search_zone)[0]),
+        key=lambda rect: rect[0],
+    )
+    return len(valid) >= 2 and (valid[-1][0] - valid[-2][0]) > MIN_NEW_CARD_OFFSET_X
+
+
 def select_reference_card_rect(
     rects: list[tuple[int, int, int, int]],
     search_zone: tuple[int, int, int, int] = HIGH_LOW_SEARCH_ZONE,
@@ -257,6 +268,21 @@ class FlipTracker:
         if state in TERMINAL_FLIP_STATES:
             self.samples.append(FlipFrameSample(ts, state, False, 'state_changed'))
             return self.finalize('state_changed', ts)
+
+        if not self.accepted_values and self.streak_count == 0:
+            valid_rects = [rect for rect in rects if is_valid_card_rect(rect, self.search_zone)[0]]
+            if len(valid_rects) == 1:
+                only = valid_rects[0]
+                rx, ry, rw, rh = self.ref_rect
+                if (
+                    only[0] < rx - MIN_NEW_CARD_OFFSET_X
+                    and MIN_REL_SCALE * rw <= only[2] <= MAX_REL_SCALE * rw
+                    and MIN_REL_SCALE * rh <= only[3] <= MAX_REL_SCALE * rh
+                    and abs((only[1] + only[3] / 2.0) - (ry + rh / 2.0)) <= MAX_CENTER_Y_DIFF
+                ):
+                    self.ref_rect = only
+                    self.samples.append(FlipFrameSample(ts, state, False, 'reanchored_ref', rect=only))
+                    return None
 
         rect, rect_reason = select_new_card_rect(rects, self.ref_rect, self.search_zone)
         if rect is None:

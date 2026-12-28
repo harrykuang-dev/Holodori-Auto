@@ -622,6 +622,46 @@ class FlipReadingBehaviorTests(unittest.TestCase):
         self.assertEqual([tpl for st, _r, tpl in sequences['correct_2'] if st == 'ASK_CHALLENGE'],
                          ['tpl_check.png', 'tpl_cross.png'])
 
+    def test_high_low_waits_for_unstacked_pair_before_clicking_and_tracking(self):
+        unstacked_left = (99, 365, 274, 390)
+        unstacked_right = (427, 365, 275, 390)
+        settled_ref = (142, 365, 275, 390)
+        flipped_zoom = (446, 346, 302, 429)
+        flipped_settled = (474, 365, 275, 391)
+        main_steps = [
+            dict(
+                state='HIGH_LOW',
+                rects=[unstacked_left, unstacked_right],
+                cards={unstacked_right: _recognized('Q', 'C')},
+            ),
+            dict(
+                state='HIGH_LOW',
+                rects=[settled_ref],
+                cards={settled_ref: _recognized('Q', 'C')},
+            ),
+            dict(state='ASK_CHALLENGE', reward=3200, success=True),
+            dict(state='ASK_CHALLENGE', reward=3200, success=True),
+        ]
+        flip_batches = [[
+            dict(
+                timestamp=10.80,
+                state='HIGH_LOW',
+                rects=[settled_ref, flipped_zoom],
+                cards={flipped_zoom: _recognized('2', 'D', rank_score=0.86, rank_margin=0.25)},
+            ),
+            dict(
+                timestamp=10.84,
+                state='HIGH_LOW',
+                rects=[settled_ref, flipped_settled],
+                cards={flipped_settled: _recognized('2', 'D', rank_score=0.86, rank_margin=0.25)},
+            ),
+        ]]
+        clicks, _, _, _ = _run_loop(main_steps, flip_batches)
+        hl_clicks = [tpl for st, _r, tpl in clicks if st == 'HIGH_LOW']
+        ask_clicks = [tpl for st, _r, tpl in clicks if st == 'ASK_CHALLENGE']
+        self.assertEqual(hl_clicks, ['tpl_low.png'])
+        self.assertEqual(ask_clicks, ['tpl_check.png'])
+
 
 class FlipTrackerUnitTests(unittest.TestCase):
     REF_RECT = (55, 365, 274, 390)
@@ -686,6 +726,30 @@ class FlipTrackerUnitTests(unittest.TestCase):
             self.assertEqual(records[0]['hand_id'], 47)
             self.assertEqual(records[0]['guess_index'], 1)
             self.assertEqual(records[0]['crops'], [crop_name])
+
+    def test_tracker_reanchors_if_reference_card_slides_left_before_flip(self):
+        frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+        pre_slide_ref = (427, 365, 275, 390)
+        settled_ref = (142, 365, 275, 390)
+        new_zoom = (446, 346, 302, 429)
+        new_settled = (474, 365, 275, 391)
+        rec = SimpleNamespace(
+            _card_face_score=lambda *_: 0.96,
+            recognize_card=lambda *_: _recognized('8', 'C', rank_score=0.80, rank_margin=0.13),
+        )
+        tracker = FlipTracker(pre_slide_ref, search_zone=HIGH_LOW_SEARCH_ZONE, started_at=1.0)
+        self.assertIsNone(tracker.observe(frame, 1.04, state='HIGH_LOW', rects=[settled_ref], recognizer=rec))
+        self.assertEqual(tracker.ref_rect, settled_ref)
+        self.assertIsNone(
+            tracker.observe(frame, 1.40, state='HIGH_LOW', rects=[settled_ref, new_zoom], recognizer=rec)
+        )
+        result = tracker.observe(
+            frame, 1.44, state='HIGH_LOW', rects=[settled_ref, new_settled], recognizer=rec
+        )
+        self.assertIsNotNone(result)
+        self.assertEqual(result.status, 'confirmed')
+        self.assertEqual(result.rank, '8')
+        self.assertEqual(result.confirmed_frames, 2)
 
 
 if __name__ == '__main__':
